@@ -705,7 +705,7 @@ export default function App() {
       </div>
       <SessionPicker value={session} sessions={sessions} disabled={!historyReady || changingSession || solving || !!retry.current} change={selectSession} create={createSession} manage={manageSession} />
       <details className="mt-3">
-        <summary>Inspection options<span className="ms-2" onClick={event => event.preventDefault()}><InfoTip id="inspection-help">{TOOLTIPS.app.inspection}</InfoTip></span></summary>
+        <summary className="timer-option-row inspection-options-summary"><span onClick={event => event.preventDefault()}><InfoTip id="inspection-help">{TOOLTIPS.app.inspection}</InfoTip></span><span className="timer-option-label">Inspection options</span></summary>
         <fieldset className="mt-3 ms-3">
           <legend className="visually-hidden">Inspection settings</legend>
           <label className="form-check"><input type="checkbox" className="form-check-input" aria-describedby="inspection-help" checked={inspection} disabled={solving} onChange={event => changePenalty('inspection', event.target.checked)} /><span className="form-check-label">15-second inspection</span></label>
@@ -716,22 +716,22 @@ export default function App() {
           <label className="form-check mt-3" htmlFor="inspection-readiness"><input id="inspection-readiness" type="checkbox" className="form-check-input" checked={inspectionReadiness} disabled={solving} onChange={event => changeInspectionReadiness(event.target.checked)} />Show inspection readiness instead of timer</label>
         </fieldset>
       </details>
-      <div className="d-flex align-items-center mt-3"><label className="form-check mb-0"><input type="checkbox" className="form-check-input" aria-describedby="over-turn-penalty-help" checked={overTurnPenalty} onChange={event => changePenalty('over-turn-penalty', event.target.checked)} /><span className="form-check-label">Extra-turn +2 penalty</span></label>
-        <InfoTip id="over-turn-penalty-help">{TOOLTIPS.app.overTurnPenalty}</InfoTip></div>
-      <ReplayHighlightOptions />
-      <div className="d-flex align-items-center mt-3"><label className="form-check mb-0"><input type="checkbox" className="form-check-input" aria-describedby="long-pb-notifications-help" checked={showEveryLongPb} onChange={event => changeLongPbNotifications(event.target.checked)} /><span className="form-check-label">Notify for every Ao100/Ao1000 PB</span></label>
-        <InfoTip id="long-pb-notifications-help">{TOOLTIPS.app.pbNotifications}</InfoTip></div>
+      <div className="timer-option-row mt-3"><input id="over-turn-penalty" type="checkbox" className="form-check-input m-0" aria-describedby="over-turn-penalty-help" checked={overTurnPenalty} onChange={event => changePenalty('over-turn-penalty', event.target.checked)} />
+        <InfoTip id="over-turn-penalty-help">{TOOLTIPS.app.overTurnPenalty}</InfoTip><label htmlFor="over-turn-penalty" className="timer-option-label">Extra-turn +2 penalty</label></div>
+      <div className="timer-option-row mt-3"><input id="long-pb-notifications" type="checkbox" className="form-check-input m-0" aria-describedby="long-pb-notifications-help" checked={showEveryLongPb} onChange={event => changeLongPbNotifications(event.target.checked)} />
+        <InfoTip id="long-pb-notifications-help">{TOOLTIPS.app.pbNotifications}</InfoTip><label htmlFor="long-pb-notifications" className="timer-option-label">Notify for every Ao100/Ao1000 PB</label></div>
       <details className="mt-3">
-        <summary className="visuals-summary d-flex align-items-center gap-2">
+        <summary className="visuals-summary timer-option-row">
           <input type="checkbox" className="form-check-input m-0" aria-labelledby="hide-visuals-title" aria-describedby="hide-visuals-help" checked={allVisualsHidden} ref={element => { if (element) element.indeterminate = someVisualsHidden && !allVisualsHidden; }} onClick={event => event.stopPropagation()} onChange={event => changeHiddenVisuals({ timer: event.target.checked, cube: event.target.checked, progressBar: event.target.checked })} />
-          <span id="hide-visuals-title">Hide distracting visuals</span>
           <span onClick={event => event.preventDefault()}><InfoTip id="hide-visuals-help">{TOOLTIPS.app.solvingVisuals}</InfoTip></span>
+          <span id="hide-visuals-title" className="timer-option-label">Hide distracting visuals</span>
         </summary>
         <fieldset className="mt-3 ms-3">
           <legend className="visually-hidden">Visuals hidden while solving</legend>
           {hiddenVisualOptions.map(([key, label]) => <label key={key} className="form-check"><input type="checkbox" className="form-check-input" checked={hiddenVisuals[key]} onChange={event => changeHiddenVisuals({ ...hiddenVisuals, [key]: event.target.checked })} /><span className="form-check-label">{label}</span></label>)}
         </fieldset>
       </details>
+      <ReplayHighlightOptions />
       {(error.startsWith('Visual preference changed') || error.startsWith('Penalty preference changed') || error.startsWith('PB notification preference changed')) && <p role="alert" className="text-warning mt-3 mb-0">{error}</p>}
     </dialog>
     {(!navigator.bluetooth || !window.isSecureContext) && <p className="alert alert-info">Bluetooth needs a supported browser and HTTPS or localhost. Try Chrome/Edge on Windows.</p>}

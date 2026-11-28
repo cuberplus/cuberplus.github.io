@@ -297,7 +297,8 @@ test('replay prioritizes time and playback while keeping solution, analysis and 
   expect(container.querySelector('.replay-scramble a')!.textContent).toBe('Retry');
   expect(header.querySelector('[aria-label="Solve date"]')).not.toBeNull();
   expect(Array.from(container.querySelectorAll('[aria-label="Solve penalties and deletion"] button'), element => element.textContent)).toEqual(['Share', 'Delete']);
-  expect(header.querySelector('h2')!.textContent).toBe('Solve replay');
+  expect(header.querySelector('h2')).toBeNull();
+  expect(header.textContent).not.toContain('Solve replay');
   expect(header.textContent).not.toMatch(/complete|host timing|quarter turns/i);
   const solution = container.querySelector('[aria-label="Solution steps"]')!.closest('details')!;
   expect(solution.open).toBe(false);

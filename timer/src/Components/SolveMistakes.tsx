@@ -64,7 +64,7 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
   const loss = (seconds: number) => `~${formatSeconds(seconds)}s estimated loss`;
   return <section ref={feedback} className="mt-3 solve-mistakes" aria-label="Solve mistakes" aria-live="polite">
     <p className="mb-1">{solve.status !== 'complete' ? 'Incomplete solve - mistakes could not be fully assessed.' : failure === solve ? 'Solve mistakes could not be assessed.' : !analysis ? 'Analyzing solve mistakes...' : unlearned.length || nonFavorites.length || mistakes.length
-      ? brief ? <><strong>Worst mistake: </strong>{worst.caseKey ? practiceButton(worst.caseKey, worst.label) : worst.label}</>
+      ? brief ? <><strong>Worst mistake: </strong>{worst.caseKey ? practiceButton(worst.caseKey, worst.label) : <span className="solve-mistake-chip is-static"><span>{worst.label}</span></span>}</>
         : <><strong>Potential time gain: </strong>~{formatSeconds(totalGain)}s <InfoTip>{TOOLTIPS.solveMistakes.estimatedLoss}</InfoTip></> : 'No clear mistakes detected.'}</p>
     {!brief && !!(unlearned.length || nonFavorites.length || mistakes.length) && <ul>
       {unlearned.map(use => <li key={`unlearn-${use.step}`}><strong>{practiceButton(use.caseKey, `${CFOP_STEPS[use.step]}: Unlearn algorithm (${caseKeyLabel(use.caseKey)})`)}</strong> ({loss(cost(use, true))})</li>)}

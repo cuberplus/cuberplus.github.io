@@ -226,6 +226,10 @@ test('shows only the worst mistake after finishing and clears it during the next
   expect(feedback.textContent).not.toContain('estimated loss');
   expect(feedback.textContent).not.toMatch(/~\d+\.\d{2}s/);
   expect(feedback.querySelector('ul')).toBeNull();
+  const mistake = feedback.querySelector('.solve-mistake-chip.is-static')!;
+  expect(mistake.tagName).toBe('SPAN');
+  expect(mistake.hasAttribute('tabindex')).toBe(false);
+  expect(mistake.querySelector('button, svg')).toBeNull();
   await act(async () => resolveNext('F L2'));
   await act(async () => { move('F', 1600); move('L2', 1800); move('L2', 2000); });
   expect(container.querySelector('[aria-label="Solve mistakes"]')).toBeNull();

@@ -45,6 +45,7 @@ try {
   await latest.click();
   const replay = page.getByRole('dialog', { name: 'Solve replay', exact: true });
   await expect(replay).toBeVisible();
+  await expect(replay.getByText('Solve replay', { exact: true })).toHaveCount(0);
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     const spacing = await replay.locator('summary').evaluateAll(summaries => summaries

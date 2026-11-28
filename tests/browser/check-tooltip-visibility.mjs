@@ -8,6 +8,7 @@ const page = await context.newPage(), errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const tip = page.getByRole('tooltip');
 async function fitsViewport() {
+  expect(await tip.locator('.info-tooltip-content').evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
   await expect.poll(() => tip.evaluate(element => {
     const box = element.getBoundingClientRect();
     return box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
@@ -61,6 +62,11 @@ try {
   const modalTrigger = dialog.locator('.info-tip').first();
   await modalTrigger.focus();
   await modalTrigger.hover();
+  await modalTrigger.click();
+  const inspection = dialog.locator('.inspection-options-summary');
+  expect(await inspection.locator('..').getAttribute('open')).toBeNull();
+  await dialog.getByRole('heading', { name: 'Options', exact: true }).hover();
+  await modalTrigger.hover();
   await expect(tip).toBeVisible();
   await fitsViewport();
   expect(await tip.evaluate(element => !!element.closest('dialog') && element.matches(':popover-open'))).toBe(true);
@@ -70,6 +76,57 @@ try {
   })).toBe(true);
   await dismiss();
   await expect(dialog).toBeVisible();
+  await inspection.focus();
+  await inspection.press('Space');
+  await expect(dialog.getByRole('group', { name: 'Inspection settings', exact: true })).toBeVisible();
+  await inspection.press('Space');
+  await expect(dialog.getByRole('group', { name: 'Inspection settings', exact: true })).toBeHidden();
+  const penalty = dialog.getByRole('checkbox', { name: 'Extra-turn +2 penalty', exact: true });
+  await dialog.locator('label[for="over-turn-penalty"]').click();
+  await expect(penalty).toBeChecked();
+  await dialog.locator('label[for="over-turn-penalty"]').click();
+  await expect(penalty).not.toBeChecked();
+  const highlight = dialog.getByLabel('Replay highlight', { exact: true });
+  for (const width of [1200, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await highlight.scrollIntoViewIfNeeded();
+    const layout = await highlight.evaluate(select => {
+      const label = select.labels[0], row = label.parentElement, box = select.getBoundingClientRect(), heading = label.getBoundingClientRect(), help = row.querySelector('.info-tip').getBoundingClientRect();
+      const style = getComputedStyle(select), painter = document.createElement('canvas').getContext('2d');
+      painter.font = style.font;
+      const contentWidth = Math.max(...Array.from(select.options, option => painter.measureText(option.textContent).width))
+        + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+      return { last: select.closest('dialog').lastElementChild.contains(select), gap: box.left - heading.right,
+        aligned: Math.abs(box.top + box.height / 2 - heading.top - heading.height / 2) < 1,
+        fits: box.left >= 0 && box.right <= innerWidth && row.scrollWidth <= row.clientWidth, contentFits: contentWidth <= box.width + 1, helpBeforeLabel: help.right <= heading.left };
+    });
+    expect(layout.last).toBe(true);
+    expect(layout.gap).toBeGreaterThanOrEqual(4);
+    expect(layout.gap).toBeLessThan(16);
+    expect(layout.aligned).toBe(true);
+    expect(layout.fits).toBe(true);
+    expect(layout.contentFits).toBe(true);
+    expect(layout.helpBeforeLabel).toBe(true);
+    const columns = await dialog.locator('.timer-option-row').evaluateAll(rows => rows.map(row => {
+      const label = row.querySelector('.timer-option-label').getBoundingClientRect(), help = row.querySelector('.info-tip').getBoundingClientRect(), control = row.querySelector('input');
+      return { text: label.left, help: help.left, control: control?.getBoundingClientRect().left,
+        centered: Math.abs(label.top + label.height / 2 - help.top - help.height / 2) < 1 };
+    }));
+    expect(columns).toHaveLength(4);
+    for (const column of columns) {
+      expect(column.text).toBeCloseTo(columns[0].text, 0);
+      expect(column.help).toBeCloseTo(columns[0].help, 0);
+      expect(column.help).toBeLessThan(column.text);
+      expect(column.centered).toBe(true);
+      if (column.control !== undefined) expect(column.control).toBeCloseTo(columns[1].control, 0);
+    }
+  }
+  await highlight.selectOption('suggested');
+  await page.getByRole('button', { name: 'Close options', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await expect(highlight).toHaveValue('suggested');
+  await highlight.selectOption('current');
   await page.getByRole('button', { name: 'Close options', exact: true }).click();
   for (const width of [1200, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });

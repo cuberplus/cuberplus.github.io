@@ -2,6 +2,13 @@ h1 { font-weight: 800; letter-spacing: -2px; font-size: 2.8rem; margin: 0; }
 h2 { font-size: 1.1rem; font-weight: 650; margin-bottom: 0.8rem; }
 .panel { background: var(--cp-panel); border: 1px solid var(--cp-border); border-radius: 16px; padding: 1.5rem; }
 .options-dialog { width: min(480px, calc(100% - 2rem)); max-height: calc(100% - 2rem); margin: auto; overflow-y: auto; color: var(--cp-text); box-shadow: 0 16px 64px #0008; }
+.timer-option-row { display: grid; grid-template-columns: 1rem 1.75rem minmax(0, 1fr); align-items: center; column-gap: .5rem; }
+.timer-option-row .ms-2 { margin-inline-start: 0 !important; }
+.inspection-options-summary { list-style: none; }
+.inspection-options-summary::-webkit-details-marker { display: none; }
+.inspection-options-summary::before { content: ''; justify-self: center; inline-size: .5rem; block-size: .5rem; border-inline-end: 2px solid; border-block-end: 2px solid; transform: rotate(-45deg); }
+details[open] > .inspection-options-summary::before { transform: rotate(45deg); }
+.visuals-summary.timer-option-row { grid-template-columns: 1rem 1.75rem minmax(0, 1fr) .5rem; }
 .visuals-summary::-webkit-details-marker { display: none; }
 .visuals-summary::after { content: ''; width: 0.5rem; height: 0.5rem; margin-left: auto; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg); }
 details[open] > .visuals-summary::after { transform: rotate(225deg); }

@@ -122,7 +122,6 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   return <dialog ref={dialog} className="panel replay-dialog" aria-label="Solve replay" onCancel={event => { event.preventDefault(); if (!deleting) dismiss(); }}>
     <div className="replay-header">
       <div className="replay-summary">
-        <h2 className="replay-title">Solve replay</h2>
         <strong className="replay-time" aria-label="Solve time">{formatTime(solveTime(solve), precision)}s</strong>
         <span className="d-inline-flex align-items-baseline gap-3 flex-wrap">
           <span>{turns(solve)} turns</span>
