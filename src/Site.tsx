@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Mous
 import { links, PageLocation, PageVisible, SettingsProvider, type Tool } from '@cuberplus/navigation';
 import { useInstall } from './pwa/pwa';
 import { CloudNotice } from './cloud/CloudOptions';
+import { useScreenWakeLock } from '../timer/src/Hooks/useScreenWakeLock';
 
 const pages = {
   home: lazy(() => import('./Pages/Home/Home')),
@@ -25,6 +26,7 @@ function currentAddress() {
 }
 
 export default function Site() {
+  useScreenWakeLock();
   return <SettingsProvider><Router /></SettingsProvider>;
 }
 function Router() {

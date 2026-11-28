@@ -24,10 +24,9 @@ async function finishCase(kind, practice = false) {
   const auf = await current.getAttribute('data-auf');
   const preAuf = await current.getAttribute('data-pre-auf');
   const postAuf = await current.getAttribute('data-post-auf');
-  const colorFrame = await current.getAttribute('data-color-frame');
-  await page.evaluate(async ({ kind, label, auf, preAuf, postAuf, colorFrame, practice }) => {
-    const [{ algorithms }, { loadCube }, { cfopFrame }, { blitzPattern }] = await Promise.all([
-      import('/src/database/algorithms.ts'), import('/timer/src/Core/puzzle.ts'), import('/timer/src/Analysis/cfop.ts'), import('/src/trainer/blitz.ts'),
+  await page.evaluate(async ({ kind, label, auf, preAuf, postAuf, practice }) => {
+    const [{ algorithms }, { loadCube }, { blitzPattern }] = await Promise.all([
+      import('/src/database/algorithms.ts'), import('/timer/src/Core/puzzle.ts'), import('/src/trainer/blitz.ts'),
     ]);
     const cube = await loadCube(), entry = algorithms.find(entry => `${entry.category} ${entry.id}` === label);
     const { casePattern } = await import('/src/database/algorithms.ts'), { inverse } = await import('/timer/src/Core/puzzle.ts');
@@ -36,14 +35,13 @@ async function finishCase(kind, practice = false) {
     kind = practice ? entry.category : kind;
     const moves = await cube.solution(cube.facelets(pattern));
     for (const move of moves) {
-      const face = [...'URFDLB'].find(face => cfopFrame(cube, colorFrame)(face) === move[0]);
-      window.trainerEvent({ type: 'MOVE', move: face + move.slice(1) });
+      window.trainerEvent({ type: 'MOVE', move });
       pattern = pattern.applyMove(move);
       if ((kind === 'F2L' || kind === 'OLL' && [...cube.facelets(pattern).slice(0, 9)].every(face => face === 'U')) &&
         ['EDGES', 'CORNERS'].every(orbit => pattern.patternData[orbit].pieces.every((piece, i) =>
           i < 4 || piece === i && pattern.patternData[orbit].orientation[i] === 0))) break;
     }
-  }, { kind, label, auf, preAuf, postAuf, colorFrame, practice });
+  }, { kind, label, auf, preAuf, postAuf, practice });
 }
 try {
   await page.goto(`${base}/trainer/`);

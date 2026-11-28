@@ -1556,7 +1556,7 @@ test('scramble leads the timer card while cube-state controls stay in Bluetooth 
   await finishFirst();
   expect(panel.querySelector('[aria-label="View most recent solve"]')).not.toBeNull();
   await click('Bluetooth cube setup');
-  const setup = container.querySelector<HTMLDialogElement>('dialog[aria-labelledby="cube-setup-title"]')!;
+  const setup = container.querySelector<HTMLDialogElement>('.cube-setup-dialog')!;
   expect(setup.open).toBe(true);
   for (const label of ['Read cube state', "Recalibrate as solved ((R R') x3)"]) {
     const button = Array.from(setup.querySelectorAll('button')).find(button => button.textContent === label)!;
@@ -1950,7 +1950,7 @@ test('returning to solved removes corrections and displays the full original scr
 });
 
 test('Bluetooth setup owns MAC help, accepts keyboard submission, and closes after connecting', async () => {
-  const dialog = container.querySelector<HTMLDialogElement>('dialog[aria-labelledby="cube-setup-title"]')!;
+  const dialog = container.querySelector<HTMLDialogElement>('.cube-setup-dialog')!;
   const mac = container.querySelector('input[placeholder="AA:BB:CC:DD:EE:FF"]')!;
   expect(mac.closest('dialog')).toBe(dialog);
   const help = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent === "Find my cube's MAC address");
@@ -1982,7 +1982,7 @@ test('simulation remains hidden and connection details live in cube setup, not t
   await click('Connect cube');
   await act(async () => emit({ type: 'BATTERY', timestamp: 0, batteryLevel: 88 }));
   await click('Bluetooth cube setup');
-  const battery = container.querySelector('dialog[aria-labelledby="cube-setup-title"] .badge')!;
+  const battery = container.querySelector('.cube-setup-dialog .badge')!;
   expect(battery.textContent).toBe('88% battery');
   expect(battery.parentElement!.lastElementChild).toBe(battery);
   expect(container.querySelector('header .badge')).toBeNull();
@@ -2257,7 +2257,7 @@ test('options change timer and CFOP precision immediately and remember the prefe
   const dialog = container.querySelector<HTMLDialogElement>('dialog[aria-labelledby="options-title"]')!;
   expect(dialog.open).toBe(false);
   expect(container.querySelector('header select[aria-label="My cube"]')).toBeNull();
-  expect(container.querySelector('dialog[aria-labelledby="cube-setup-title"] select[aria-label="My cube"]')).not.toBeNull();
+  expect(container.querySelector('.cube-setup-dialog select[aria-label="My cube"]')).not.toBeNull();
   expect(container.querySelector('header select[aria-label="Session"]')).toBeNull();
   expect(container.textContent).not.toContain('Saved locally');
   expect(container.querySelectorAll('select[aria-label="Session"]')).toHaveLength(1);

@@ -164,7 +164,7 @@ try {
   await page.goto(`${base}/trainer/?case=Patterns-3`);
   await connectCube();
   await page.getByRole('button', { name: 'Start practice', exact: true }).click();
-  await expect(page.getByText('Hold your cube with white on top and green in front.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Hold your cube with white on top and green in front.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Target pattern', { exact: true })).toBeVisible();
   expect(await page.locator('.trainer-practice').getAttribute('data-color-frame')).not.toBe('');
   await page.evaluate(async () => {
@@ -179,7 +179,7 @@ try {
   await page.goto(`${base}/trainer/?case=OLL-27`);
   await connectCube();
   await page.getByRole('button', { name: 'Start practice', exact: true }).click();
-  await expect(page.getByText('Hold your cube with white on top and green in front.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Hold your cube with white on top and green in front.', { exact: true })).toHaveCount(0);
   await page.evaluate(async () => {
     const [{ algorithms }, { loadCube }, { algorithmMatcher }] = await Promise.all([
       import('/src/database/algorithms.ts'), import('/timer/src/Core/puzzle.ts'), import('/timer/src/Analysis/algorithmMatching.ts'),

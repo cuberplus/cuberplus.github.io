@@ -37,6 +37,24 @@ async function visit(name: string) {
   await screen.findByRole('link', { name, current: 'page' }, { timeout: 10000 });
   if (name === 'Options') await openGeneral();
 }
+test('a single wake lock covers direct Trainer entry and navigation without visiting Timer', async () => {
+  history.replaceState(null, '', '/trainer/');
+  const lock = Object.assign(new EventTarget(), { released: false, release: jest.fn(async () => {}) });
+  const request = jest.fn(async () => lock);
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+  try {
+    const view = render(<Site />);
+    await screen.findByRole('link', { name: 'Trainer', current: 'page' });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('screen');
+    await visit('Home');
+    await visit('Smartcube Analyzer');
+    await visit('Database');
+    expect(request).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  } finally { Reflect.deleteProperty(navigator, 'wakeLock'); }
+});
 
 test('General groups related options in their visual and keyboard order', async () => {
   render(<Site />);

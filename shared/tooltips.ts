@@ -64,7 +64,7 @@ export const TOOLTIPS = {
     reloadCuberPlusToUpdateThisDisconnectsAnyConnectedCube: "Reload CuberPlus to update. This disconnects any connected cube.",
   },
   casePractice: {
-    overview: "Smart-cube turns control the displayed virtual case. Do not scramble or reset your physical cube between cases. Recognition runs until your first turn; execution ends when the case is solved. Practice repeats until you stop, saving each completed attempt.",
+    overview: "Smart-cube turns control the displayed virtual case. Always hold the physical cube with white on top and green in front, regardless of the displayed colors. Do not scramble or reset your physical cube between cases. Recognition runs until your first turn; execution ends when the case is solved. Practice repeats until you stop, saving each completed attempt.",
     smartDrill: "Uses your selected session and recent-solve limit. Failures use Analyzer's case-failure definition: extra core moves and slower than your average for that case. Most failed ranks failure rate, then failure count, filling remaining places with other recognized cases. Slowest ranks average case time. Both balances the two rankings. The chosen number of unique cases is included per stage when enough recognized cases exist in your history. Review and edit the result before saving. Drill options, including random pre/post-AUF, apply to generated drills too.",
     retryAndSkip: "Retry records a DNF attempt and resets this virtual case. Skip records a DNF attempt and loads the next case. Keep turning your physical cube without resetting it.",
   },
@@ -78,7 +78,8 @@ export const TOOLTIPS = {
     recentAnswers: (value1: TooltipValue) => `Sort the latest ${value1} answers or review their exact cases. All saved results still contribute to case statistics.`,
   },
   trainer: {
-    blitz: "Bluetooth turns control the virtual cube in the displayed frame. Each completed case immediately loads the next virtual case; do not reset or scramble your physical cube. OLL finishes when F2L is intact and the top is oriented. Options independently controls random AUF before and after the algorithm in every drill; PLL includes the final U adjustment. Timing starts after the countdown and includes recognition. Random colors are chosen separately for each case.",
+    physicalOrientation: "Cross and front color options change the virtual case's sticker colors, not your physical grip. Your physical U and F turns always control the virtual top and front. Do not rotate, reset or scramble the physical cube between cases.",
+    blitz: "Bluetooth turns control the virtual cube. Always hold the physical cube with white on top and green in front, regardless of the displayed colors. Each completed case immediately loads the next virtual case; do not reset or scramble your physical cube. OLL finishes when F2L is intact and the top is oriented. Options independently controls random AUF before and after the algorithm in every drill; PLL includes the final U adjustment. Timing starts after the countdown and includes recognition. Random colors are chosen separately for each case.",
     retryAndSkip: "Retry records this attempt as DNF and resets the same virtual case. Its elapsed time still counts toward the Blitz total. Skip records a DNF, advances to the next case, and marks the overall Blitz DNF. Neither needs a physical cube reset.",
     recognitionTime: "Time from each case loading to its first turn, excluding the countdown. Older results without timing data show Not recorded.",
     executionTime: "Time from the first turn to case completion, including pauses between turns.",

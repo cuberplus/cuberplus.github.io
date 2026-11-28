@@ -69,10 +69,13 @@ test('unsupported browsers can still mount the app', async () => {
 });
 
 test('denied requests are harmless and a later interaction can retry', async () => {
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
   request.mockRejectedValueOnce(new Error('Not allowed')).mockResolvedValueOnce(sentinel());
   await mount();
-  await act(async () => { document.dispatchEvent(new Event('pointerdown')); });
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('may allow the screen to sleep'), expect.any(Error));
+  await act(async () => { document.dispatchEvent(new Event('keydown')); });
   expect(request).toHaveBeenCalledTimes(2);
+  warning.mockRestore();
 });
 
 test('waits until the page is visible before requesting a lock', async () => {
@@ -101,7 +104,6 @@ test('can reacquire after the system releases the lock', async () => {
   const lock = sentinel();
   request.mockResolvedValueOnce(lock).mockResolvedValueOnce(sentinel());
   await mount();
-  await lock.release();
-  await act(async () => { document.dispatchEvent(new Event('pointerdown')); });
+  await act(async () => { await lock.release(); });
   expect(request).toHaveBeenCalledTimes(2);
 });

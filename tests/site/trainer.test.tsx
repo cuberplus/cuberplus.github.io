@@ -101,11 +101,12 @@ test('Trainer shows Options only within a drill and keeps it last beside the tit
   const actions = view.container.querySelector('.page-heading > .page-actions')!;
   expect(screen.queryByRole('button', { name: 'Options', exact: true })).toBeNull();
   expect(actions.querySelector('[aria-label="Bluetooth cube setup"]')?.textContent).toContain('Cube');
-  const setup = view.container.querySelector<HTMLDialogElement>('#trainer-cube-title')!.closest('dialog')!;
+  const setup = view.container.querySelector<HTMLDialogElement>('.cube-setup-dialog')!;
   expect(setup.open).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Bluetooth cube setup' }));
   expect(setup.open).toBe(true);
   expect(within(setup).getByRole('button', { name: 'Connect cube' })).toBeDefined();
+  expect(within(setup).getByLabelText('Bluetooth MAC (only if needed)')).toBeDefined();
   setup.open = false;
   fireEvent.click(screen.getByRole('button', { name: 'PLL Blitz' }));
   expect(actions.lastElementChild?.getAttribute('aria-label')).toBe('Options');

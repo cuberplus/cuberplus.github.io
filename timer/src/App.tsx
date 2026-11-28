@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import Navigation, { Footer, PageLocation, PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
-import { CubeButton, CubePicker, CubeStateControls } from '../../shared/Components/CubeConnection';
+import { CubeButton, CubeSetupDialog, useCubeMac } from '../../shared/Components/CubeConnection';
 import { PageOptionsButton } from '../../shared/Components/PageOptionsButton';
 import { TimerEngine, inspectionPenalty, solveTime, type Solve } from './Core/engine';
 import { inverse, loadCube, movesOf, simplifyMoves, SOLVED, type Cube } from './Core/puzzle';
@@ -18,13 +18,11 @@ import { Replay } from './Components/Replay';
 import { SolveTimeline } from './Components/SolveTimeline';
 import { SolveMistakes } from './Components/SolveMistakes';
 import { ReplayHighlightOptions } from '../../shared/Components/ReplayHighlightOptions';
-import { useScreenWakeLock } from './Hooks/useScreenWakeLock';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { latestSolves } from '../../shared/Components/SolveLimit';
 import { SessionPicker } from './Components/SessionPicker';
 import { noteCloudSolve } from '../../src/cloud/backup';
 import { relativeTime } from './Data/relativeTime';
-import { MacAddressHelp } from '../../shared/Components/MacAddressHelp';
 import { BreakReminder } from './Components/BreakReminder';
 import { BREAK_ACTIVE, BREAK_CHANGED, BREAK_SETTINGS, breakReason, readBreakSettings, readTimerBreak } from './Core/breakReminder';
 import { TOOLTIPS } from '../../shared/tooltips';
@@ -87,7 +85,6 @@ export default function App() {
   const trainerActive = sharedCube.practicing || /^\/trainer(?:\/|$)/.test(address || location.pathname);
   const acceptingMoves = useRef(!trainerActive);
   acceptingMoves.current = !trainerActive;
-  useScreenWakeLock();
   const [, render] = useReducer((n: number) => n + 1, 0);
   const [cube, setCube] = useState<Cube | null>(null);
   const [history, setHistory] = useState<Solve[]>([]);
@@ -104,7 +101,7 @@ export default function App() {
   const [connecting, setConnecting] = useState(false);
   const [demo, setDemo] = useState(false);
   const [battery, setBattery] = useState<number | null>(null);
-  const [mac, setMac] = useState(() => { try { return localStorage.getItem('timer-last-cube-mac') ?? ''; } catch { return ''; } });
+  const [mac, setMac] = useCubeMac();
   const { precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions } = useContext(SettingsContext);
   const [overTurnPenalty, setOverTurnPenalty] = useState(() => { try { return localStorage.getItem('timer-over-turn-penalty') === 'true'; } catch { return false; } });
   const [inspection, setInspection] = useState(() => { try { return localStorage.getItem('timer-inspection') === 'true'; } catch { return false; } });
@@ -154,7 +151,6 @@ export default function App() {
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const setupDialog = useRef<HTMLDialogElement>(null);
   usePageDialog(optionsDialog, false);
-  usePageDialog(setupDialog, false);
   const bluetooth = useRef(cubeConnection.adapter);
   const writes = useRef(Promise.resolve());
   const queuedWrites = useRef(new Map<string, Solve>());
@@ -177,10 +173,6 @@ export default function App() {
   inspectionRef.current = inspection;
   const showEveryLongPbRef = useRef(showEveryLongPb);
   showEveryLongPbRef.current = showEveryLongPb;
-  useEffect(() => {
-    const selected = sharedCube.cubes.find(cube => cube.id === sharedCube.selected);
-    if (selected) setMac(selected.mac);
-  }, [sharedCube.selected, sharedCube.cubes]);
 
   function updateHistory(items: Solve[]) { historyRef.current = items; setHistory(items); }
   function sessionGenerator(name: string): Scrambler {
@@ -684,7 +676,6 @@ export default function App() {
   const hideTimer = solving && hiddenVisuals.timer, hideCube = solving && hiddenVisuals.cube, hideProgressBar = solving && hiddenVisuals.progressBar;
   const allVisualsHidden = Object.values(hiddenVisuals).every(Boolean), someVisualsHidden = Object.values(hiddenVisuals).some(Boolean);
   const connected = timer && timer.phase !== 'disconnected';
-  useEffect(() => { if (connected) setupDialog.current?.close(); }, [connected]);
   const canConnect = !!cube && !busy && !connecting && !sharedCube.connecting && !connected && !!navigator.bluetooth && window.isSecureContext;
   const simulate = (move: string) => receive({ type: 'MOVE', timestamp: performance.now(), move, face: 'URFDLB'.indexOf(move[0]), direction: move.endsWith("'") ? 1 : 0, localTimestamp: performance.now(), cubeTimestamp: null });
   return <div className="cuberplus-page">
@@ -699,20 +690,14 @@ export default function App() {
         <PageOptionsButton open={() => optionsDialog.current?.showModal()} />
       </div>
     </div>
-    <dialog ref={setupDialog} className="panel options-dialog" aria-labelledby="cube-setup-title">
-      <div className="d-flex justify-content-between align-items-center mb-3"><h2 id="cube-setup-title" className="mb-0">Bluetooth cube setup</h2><button className="btn-close" aria-label="Close cube setup" onClick={() => setupDialog.current?.close()} /></div>
-      <form onSubmit={event => { event.preventDefault(); if (canConnect) void connect(); }}>
-      <div className="page-actions">
-        <CubePicker disabled={!!connected || connecting || sharedCube.connecting} change={setMac} />
-        {connected ? <button type="button" className="btn btn-outline-secondary" onClick={() => void disconnect()}>Disconnect</button> :
-          <><button type="submit" className="btn btn-primary d-inline-flex align-items-center gap-2" disabled={!canConnect}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M7 7l10 10-5 5V2l5 5L7 17" /></svg>{connecting || sharedCube.connecting ? 'Connecting...' : 'Connect cube'}</button>
-          <button type="button" hidden className="btn btn-outline-secondary" disabled={!cube || busy || connecting} onClick={startDemo}>Try simulated cube</button></>}
-        {(sharedCube.battery ?? battery) !== null && <span className="badge text-bg-secondary">{sharedCube.battery ?? battery}% battery</span>}
-      </div>
-      {connected ? <CubeStateControls busy={busy || calibrating.current || sharedCube.calibrating} read={() => { setupDialog.current?.close(); cancelPreparation(); void resynchronize(); }} calibrate={() => { setupDialog.current?.close(); void calibrate(); }} /> : <div className="mt-3"><label className="d-block">Bluetooth MAC (only if needed)<input className="form-control mt-2" placeholder="AA:BB:CC:DD:EE:FF" value={mac} disabled={connecting} onChange={event => setMac(event.target.value)} /></label><MacAddressHelp /></div>}
-      </form>
-      {error && <p role="alert" className="text-danger mt-3 mb-0">{error}</p>}
-    </dialog>
+    <CubeSetupDialog dialog={setupDialog} connected={!!connected} connecting={connecting || sharedCube.connecting}
+      canConnect={canConnect} mac={mac} changeMac={setMac} battery={sharedCube.battery ?? battery}
+      stateBusy={busy || calibrating.current || sharedCube.calibrating} error={error}
+      connect={connect} disconnect={() => void disconnect()}
+      read={() => { setupDialog.current?.close(); cancelPreparation(); void resynchronize(); }}
+      calibrate={() => { setupDialog.current?.close(); void calibrate(); }}>
+      <button type="button" hidden className="btn btn-outline-secondary" disabled={!cube || busy || connecting} onClick={startDemo}>Try simulated cube</button>
+    </CubeSetupDialog>
     <dialog ref={optionsDialog} className="panel options-dialog" aria-labelledby="options-title">
       <div className="d-flex justify-content-between align-items-center mb-4">
         <h2 id="options-title" className="mb-0">Options</h2>
@@ -752,7 +737,6 @@ export default function App() {
     {(!navigator.bluetooth || !window.isSecureContext) && <p className="alert alert-info">Bluetooth needs a supported browser and HTTPS or localhost. Try Chrome/Edge on Windows.</p>}
     {error && <div className="alert alert-danger d-flex justify-content-between" role="alert">{error}<button className="btn-close" aria-label="Dismiss error" onClick={() => setError('')} /></div>}
     {!['Saved locally', 'Saving locally...'].includes(storage) && <p className="text-secondary small mb-3">{storage}</p>}
-    {!connected && <div className="alert alert-info timer-onboarding"><strong>Connect a smart cube to start timing.</strong><InfoTip>{TOOLTIPS.app.cubeSetup}</InfoTip><button className="btn btn-primary" onClick={() => setupDialog.current?.showModal()}>Set up a cube</button></div>}
     {timerBreak && <BreakReminder timerBreak={timerBreak} history={history} drills={breakSettings.drills} remaining={Math.max(0, Math.ceil((timerBreak.until - breakNow) / 1000))} />}
     <section hidden={!!timerBreak} className={`panel timer-panel ${!connected ? 'timer-disconnected ' : ''}${timer?.phase === 'ready' ? 'ready' : ''}`}>
       {retry.current && <p className="small text-secondary" role="status">Retry will be saved in Retries, then return to {retry.current.previousSession || 'Default'}.{' '}

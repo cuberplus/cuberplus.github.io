@@ -204,6 +204,29 @@ cloud data wins on restore, and local-only solves remain. Restore reloads the
 site. This is backup, not live sync; local deletions do not delete cloud copies.
 The site owner must configure public OAuth application IDs; see `.env.example`.
 
+## Trainer
+
+Blitzes and smart-cube drills always use a physical **white-top, green-front**
+grip, even when different or random cross/front colors are selected. Those
+options recolor the virtual cases only; do not reset or scramble the physical
+cube between cases.
+
+Use **Share result** on a completed Blitz, a saved Blitz run, or practice timings
+to share its case-by-case text summary through the device's share sheet, or copy
+the text. This needs no cloud account and does not publish a public file.
+
+The whole disconnected **Cube** button blinks on every page where it appears.
+Open cube setup to stop the animation; reduced-motion preferences keep the
+button static.
+Trainer and Timer use the same cube setup dialog, including saved-cube
+selection, the optional Bluetooth MAC address field and its help, and connected
+cube state controls.
+
+The visible site requests a screen wake lock on every page, including Blitz
+countdowns, drills, Timer and Analyzer. It releases the lock while hidden and
+reacquires it when visible again. Browsers without Screen Wake Lock support,
+permissions or power-saving settings can still allow the screen to sleep.
+
 ## Smartcube Analyzer
 
 Opening Analyzer immediately loads local saved solves. An empty database

@@ -83,8 +83,6 @@ th[aria-sort="ascending"] .history-sort::after { border-bottom: 6px solid curren
 th[aria-sort="descending"] .history-sort::after { border-top: 6px solid currentColor; }
 @media (max-width: 575px) { .panel { padding: 1rem; } }
 .history-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
-.timer-onboarding a { display: inline-block; margin-left: .75rem; }
-.timer-onboarding { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .timer-recent { display: flex; flex-direction: column; flex: 0 0 clamp(8rem, 22%, 12rem); gap: .5rem; min-inline-size: 0; padding: 1rem; }
 .timer-recent-heading h2 { margin: 0; font-size: .875rem; }
 .recent-times { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(5, minmax(0, 1fr)); gap: 4px; flex: 1; }

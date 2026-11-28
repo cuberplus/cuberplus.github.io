@@ -7,7 +7,7 @@ export function useScreenWakeLock() {
     let lock: WakeLockSentinel | null = null;
     let pending = false;
     let disposed = false;
-    const release = (sentinel: WakeLockSentinel) => { void sentinel.release().catch(() => {}); };
+    const release = (sentinel: WakeLockSentinel) => { void sentinel.release().catch(error => console.warn('Could not release the screen wake lock.', error)); };
 
     async function acquire() {
       if (disposed || pending || lock || document.visibilityState !== 'visible') return;
@@ -20,10 +20,14 @@ export function useScreenWakeLock() {
         }
         if (!sentinel.released) {
           lock = sentinel;
-          sentinel.addEventListener('release', () => { if (lock === sentinel) lock = null; }, { once: true });
+          sentinel.addEventListener('release', () => {
+            if (lock !== sentinel) return;
+            lock = null;
+            void acquire();
+          }, { once: true });
         }
-      } catch {
-        // Battery-saving settings or browser permissions can deny the request.
+      } catch (error) {
+        console.warn('Screen wake lock unavailable; the browser or power-saving settings may allow the screen to sleep.', error);
       } finally {
         pending = false;
       }
@@ -41,10 +45,12 @@ export function useScreenWakeLock() {
     void acquire();
     document.addEventListener('visibilitychange', visibilityChanged);
     document.addEventListener('pointerdown', acquire);
+    document.addEventListener('keydown', acquire);
     return () => {
       disposed = true;
       document.removeEventListener('visibilitychange', visibilityChanged);
       document.removeEventListener('pointerdown', acquire);
+      document.removeEventListener('keydown', acquire);
       if (lock) release(lock);
     };
   }, []);

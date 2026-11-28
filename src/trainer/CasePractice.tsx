@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useReducer, useRef, useState, type RefObject } from 'react';
 import { PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import type { Cube } from '../../timer/src/Core/puzzle';
-import { cfopFrame } from '../../timer/src/Analysis/cfop';
 import { CubeView } from '../../timer/src/Components/CubeView';
 import { cubeConnection, useCubeConnection } from '../../shared/cube/connection';
 import { InfoTip } from '../../shared/Components/InfoTip';
@@ -23,6 +22,7 @@ import { TOOLTIPS } from '../../shared/tooltips';
 import { DrillTable } from './DrillTable';
 import { DrillBackButton } from './DrillBackButton';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
+import { ShareResult } from './ShareResult';
 
 const seconds = (time: number) => `${formatMilliseconds(time)}s`;
 export function CasePractice({ cube, mode, initialCase, settings, back, fixedCase = false, changeSettings, optionsDialog }: {
@@ -68,12 +68,12 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
       if (!current) return;
       if (event.type === 'DISCONNECT' || event.type === 'CALIBRATE') { current.phase = 'cancelled'; setError(event.type === 'DISCONNECT' ? 'Cube disconnected. Reconnect and start again.' : 'Cube recalibrated. Start a new drill.'); render(); }
       if (event.type !== 'MOVE' || !active.current) return;
-      const attempt = current.move(mode === 'single' ? event.move : cfopFrame(current.cube, current.colorFrame)(event.move), performance.now());
+      const attempt = current.move(event.move, performance.now());
       record(attempt);
       render();
     });
     return unsubscribe;
-  }, [mode]);
+  }, []);
   const current = drill.current, shown = current?.phase === 'running' ? current.queue[0] : null;
   function record(attempt: PracticeAttempt | null) {
     if (!attempt) return;
@@ -99,7 +99,7 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
         <h2 id={`${id}-options-title`} className="mb-0">{mode === 'single' ? entry ? `${caseLabel(entry)} drill` : 'Single-case drill' : 'Custom drill'} options</h2>
         <button type="button" className="btn-close" aria-label="Close options" onClick={() => options.current?.close()} />
       </div>
-      <DrillSettings settings={settings} change={changeSettings} disabled={running || generating} fixedInput={mode === 'single'}
+      <DrillSettings settings={settings} change={changeSettings} disabled={running || generating}
         hidePLL={mode === 'single' ? entry?.category === 'OLL' : (editing ? chosen : training?.cases ?? []).some(key => findTrainingCase(key)?.category === 'OLL')} />
     </dialog>}
     <fieldset hidden={running || mode === 'single' && !!entry} disabled={running || generating} className={running || mode === 'single' && entry ? '' : 'd-grid gap-3 mb-3'}>
@@ -157,7 +157,6 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
         <InfoTip>{TOOLTIPS.casePractice.retryAndSkip}</InfoTip>
       </div>}
       {shown && <>
-        {mode === 'single' && <p className="mb-2">Hold your cube with white on top and green in front.</p>}
         {shown.category === 'Patterns' && <div className="trainer-practice-case-image"><DrillCaseImage cube={cube!} category={shown.category} id={shown.id} pattern={shown.target!} colorFrame={shown.colorFrame} /><span>Target pattern</span><InfoTip>Create this pattern from the solved virtual cube. Random pre/post-AUF is not applied to patterns.</InfoTip></div>}
         {settings.caseNames && <h3>{caseLabel(shown)}</h3>}
         <CubeView cube={cube!} facelets={cube!.facelets(current!.pattern)} moves={current!.moves} cross={3} colorFrame={current!.colorFrame} height={230}
@@ -188,6 +187,7 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
       try { unsaved.forEach(saveAttempt); setUnsaved([]); setError(''); } catch { setError('Timings still could not be saved.'); }
     }}>Retry saving timings</button>}
     {!!history.length && <section className="mt-4"><h3>Practice timings ({history.length})</h3>
+      <ShareResult attempts={history} title={mode === 'single' ? `${entry ? caseLabel(entry) : 'Single-case'} drill` : 'Custom drill'} />
       <DrillTable rows={history} rowKey={row => row.id} caption="Completed practice attempts" initialSort={{ column: 'date', ascending: false }} columns={[
         { key: 'case', label: 'Case', value: row => caseKeyLabel(row.caseKey) },
         { key: 'recognition', label: 'Recognition', numeric: true, value: row => row.recognitionMilliseconds, render: row => seconds(row.recognitionMilliseconds) },

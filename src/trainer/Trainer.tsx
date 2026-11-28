@@ -5,7 +5,6 @@ import { CubeConnectionMenu } from '../../shared/Components/CubeConnection';
 import { PageOptionsButton } from '../../shared/Components/PageOptionsButton';
 import { CubeView } from '../../timer/src/Components/CubeView';
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
-import { cfopFrame } from '../../timer/src/Analysis/cfop';
 import CaseImage from '../database/CaseImage';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { Blitz, BLITZ_SETTINGS_STORAGE, readBlitzRuns, readBlitzSettings, saveBlitzRun, type BlitzKind, type BlitzRun, type BlitzSettings } from './blitz';
@@ -20,6 +19,7 @@ import { DrillSettings } from './DrillSettings';
 import { OrientationFlashcards } from './OrientationFlashcards';
 import { DrillBackButton } from './DrillBackButton';
 import { TOOLTIPS } from '../../shared/tooltips';
+import { ShareResult } from './ShareResult';
 
 const seconds = (milliseconds: number) => `${formatMilliseconds(milliseconds)}s`;
 const recordedTime = (milliseconds?: number) => milliseconds === undefined ? 'Not recorded' : seconds(milliseconds);
@@ -83,7 +83,7 @@ export default function Trainer() {
     }
     if (event.type === 'MOVE' && active.current) {
       const current = drill.current;
-      if (current) current.move(cfopFrame(current.cube, current.queue[current.index]?.colorFrame ?? '')(event.move), performance.now());
+      if (current) current.move(event.move, performance.now());
       finishDrill();
     }
     render();
@@ -147,8 +147,8 @@ export default function Trainer() {
             {settings.solutionAlgorithms !== false && <SolutionProgress cube={current.cube} start={current.initialPattern} pattern={current.pattern}
               algorithm={`${entry!.preAuf ?? ''} ${entry!.algorithm} ${entry!.postAuf ?? ''}`.trim()} />}
           </>}
-          {!busy && <p id="blitz-prerequisite" role="status">{!connected ? 'Connect a smart cube above to start Blitz.' : !cube ? 'Loading puzzle tools...' : 'Cube connected. Ready for the countdown.'}</p>}
-          {!busy ? <button className="btn btn-primary align-self-center" aria-describedby="blitz-prerequisite" disabled={!connected || !cube} onClick={() => {
+          {!busy && (!connected || !cube) && <p id="blitz-prerequisite" role="status">{!connected ? 'Connect a smart cube above to start Blitz.' : 'Loading puzzle tools...'}</p>}
+          {!busy ? <button className="btn btn-primary align-self-center" aria-describedby={!connected || !cube ? 'blitz-prerequisite' : undefined} disabled={!connected || !cube} onClick={() => {
             try { drill.current = new Blitz(cube!, kind, Math.random, settings); drill.current.start(performance.now()); }
             catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not start Blitz.'); return; }
             setResult(null); setUnsaved(false); setError(''); setStatus(''); render();
@@ -158,7 +158,8 @@ export default function Trainer() {
       {!mode && kind && status && <p role="status" className="mt-3">{status}</p>}
       {error && <p role="alert" className="mt-3">{error}</p>}
       {result && <section className="card p-3 mt-4" aria-label="Blitz result"><h3>Blitz complete: {result.dnf ? 'DNF' : seconds(result.milliseconds)}</h3>
-        {unsaved ? <button className="btn btn-primary" onClick={() => persist(result)}>Retry saving result</button> : <p>Result and case splits saved.</p>}
+        <ShareResult run={result} />
+        {unsaved && <button className="btn btn-primary" onClick={() => persist(result)}>Retry saving result</button>}
         <Splits run={result} cube={cube} />
       </section>}
       {!mode && kind && !!visibleRuns.length && <section className="mt-4 trainer-history">
@@ -169,7 +170,7 @@ export default function Trainer() {
             <strong className="trainer-run-time">{run.dnf ? 'DNF' : seconds(run.milliseconds)}{!run.dnf && run.milliseconds === best[run.kind] && <span className="trainer-best">Best</span>}</strong>
             <time dateTime={run.date} title={new Date(run.date).toLocaleString()}>{relativeTime(run.date)}</time>
           </summary>
-          <div className="trainer-run-content"><Splits run={run} cube={cube} /></div>
+          <div className="trainer-run-content"><ShareResult run={run} /><Splits run={run} cube={cube} /></div>
         </details>)}
       </section>}
     </main><Footer />
