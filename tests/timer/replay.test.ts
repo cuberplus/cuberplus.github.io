@@ -80,12 +80,20 @@ test('unlearned algorithm feedback appears with non-favorite tracking turned off
   await feedbackReady();
   expect(container.querySelector('[aria-label="Solve mistakes"]')!.textContent).not.toContain('Unlearn algorithm');
 });
-test('a mistake opens an in-place case practice dialog and releases timer ownership on close', async () => {
+test.each([false, true])('a clickable mistake opens in-place practice and releases timer ownership (brief: %s)', async brief => {
   const entry = algorithms.find(entry => entry.category === 'PLL' && entry.id === 'T')!;
   localStorage.setItem(UNLEARN_KEY, JSON.stringify([favoriteId(entry, entry.algorithm)]));
-  await draw(recording(entry.algorithm.split(' ').reverse().map(inverse).join(' '), entry.algorithm));
+  const solve = recording(entry.algorithm.split(' ').reverse().map(inverse).join(' '), entry.algorithm);
+  if (brief) {
+    await act(async () => root.render(createElement(SettingsProvider, null, createElement(SolveMistakes, { solve, cube, brief }))));
+    await feedbackReady();
+  } else await draw(solve);
   const address = location.href;
   const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Solve mistakes"] button')).find(button => button.textContent?.includes('Unlearn algorithm'))!;
+  expect(button.classList.contains('solve-mistake-chip')).toBe(true);
+  expect(button.textContent).toBe('PLL: Unlearn algorithm (PLL T)');
+  expect(button.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+  expect(button.closest('[aria-label="Solve mistakes"]')!.textContent?.includes('estimated loss')).toBe(!brief);
   await act(async () => button.click());
   const dialog = container.querySelector<HTMLDialogElement>('.mistake-practice-dialog')!;
   expect(dialog.open).toBe(true);

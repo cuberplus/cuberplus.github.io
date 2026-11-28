@@ -223,7 +223,8 @@ test('shows only the worst mistake after finishing and clears it during the next
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(feedback.textContent).toContain('Worst mistake:');
   expect(feedback.textContent).not.toContain('Potential time gain:');
-  expect(feedback.textContent).toMatch(/~\d+\.\d{2}s/);
+  expect(feedback.textContent).not.toContain('estimated loss');
+  expect(feedback.textContent).not.toMatch(/~\d+\.\d{2}s/);
   expect(feedback.querySelector('ul')).toBeNull();
   await act(async () => resolveNext('F L2'));
   await act(async () => { move('F', 1600); move('L2', 1800); move('L2', 2000); });

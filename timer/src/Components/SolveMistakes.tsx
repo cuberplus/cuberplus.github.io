@@ -25,7 +25,9 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
   const [result, setResult] = useState<{ solve: Solve; analysis: AnalyzedSolve; nonFavorites: AlgorithmUse[]; unlearned: AlgorithmUse[]; observed: { step: string; caseKey: string }[] } | null>(null);
   const [failure, setFailure] = useState<Solve | null>(null);
   const [practice, setPractice] = useState<string | null>(null);
-  const practiceButton = (key: string, label: string) => <button type="button" className="btn btn-link p-0 border-0 text-start align-baseline" style={{ font: 'inherit' }} onClick={() => setPractice(key)}>{label}</button>;
+  const practiceButton = (key: string, label: string) => <button type="button" className="btn solve-mistake-chip text-start align-baseline" style={{ font: 'inherit' }} onClick={() => setPractice(key)}>
+    <span>{label}</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" focusable="false"><path d="m6 3 5 5-5 5" /></svg>
+  </button>;
   const analysis = result?.solve === solve ? result.analysis : null;
   const nonFavorites = result?.solve === solve && !disabledMistakes.includes('nonFavorite') ? result.nonFavorites : [], unlearned = result?.solve === solve && !disabledMistakes.includes('unlearn') ? result.unlearned : [];
   const favoriteLabel = (use: typeof nonFavorites[number]) => `${CFOP_STEPS[use.step]}: Non-favorite algorithm (${caseKeyLabel(use.caseKey)})`;
@@ -60,9 +62,9 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
   const steps = [StepName.Cross, StepName.F2L_1, StepName.F2L_2, StepName.F2L_3, StepName.F2L_4, StepName.OLL, StepName.PLL];
   const totalGain = analysis ? potentialGain({ ...analysis, mistakes }, algorithmCosts.map(({ use, seconds }) => ({ step: steps[use.step], seconds }))) : 0;
   const loss = (seconds: number) => `~${formatSeconds(seconds)}s estimated loss`;
-  return <section ref={feedback} className="mt-3" aria-label="Solve mistakes" aria-live="polite">
+  return <section ref={feedback} className="mt-3 solve-mistakes" aria-label="Solve mistakes" aria-live="polite">
     <p className="mb-1">{solve.status !== 'complete' ? 'Incomplete solve - mistakes could not be fully assessed.' : failure === solve ? 'Solve mistakes could not be assessed.' : !analysis ? 'Analyzing solve mistakes...' : unlearned.length || nonFavorites.length || mistakes.length
-      ? brief ? <><strong>Worst mistake: </strong>{worst.caseKey ? practiceButton(worst.caseKey, worst.label) : worst.label} ({loss(worst.seconds)})</>
+      ? brief ? <><strong>Worst mistake: </strong>{worst.caseKey ? practiceButton(worst.caseKey, worst.label) : worst.label}</>
         : <><strong>Potential time gain: </strong>~{formatSeconds(totalGain)}s <InfoTip>{TOOLTIPS.solveMistakes.estimatedLoss}</InfoTip></> : 'No clear mistakes detected.'}</p>
     {!brief && !!(unlearned.length || nonFavorites.length || mistakes.length) && <ul>
       {unlearned.map(use => <li key={`unlearn-${use.step}`}><strong>{practiceButton(use.caseKey, `${CFOP_STEPS[use.step]}: Unlearn algorithm (${caseKeyLabel(use.caseKey)})`)}</strong> ({loss(cost(use, true))})</li>)}

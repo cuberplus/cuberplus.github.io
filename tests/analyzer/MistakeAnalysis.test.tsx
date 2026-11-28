@@ -595,11 +595,11 @@ describe('recent mistake counts', () => {
         expect(label.classList.contains('text-decoration-none')).toBe(true);
     });
 
-    test('uses capitalized names and distinguishes possible algorithm mistakes from inefficient early steps', () => {
+    test('uses capitalized names and distinguishes incorrect algorithms from inefficient early steps', () => {
         for (const kind of ['crossMoves', 'f2lMoves'] as const) {
             expect(MISTAKES[kind].label).toMatch(/: Inefficient solution$/);
         }
-        for (const kind of ['ollMoves', 'pllMoves'] as const) expect(MISTAKES[kind].label).toContain('Possible incorrect');
+        for (const kind of ['ollMoves', 'pllMoves'] as const) expect(MISTAKES[kind].label).toMatch(/: Incorrect Algorithm$/);
         for (const { label } of Object.values(MISTAKES)) {
             expect(label).not.toMatch(/extra moves/i);
             expect(label.split(': ').pop()).toMatch(/^[A-Z]/);

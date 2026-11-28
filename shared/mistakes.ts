@@ -5,8 +5,8 @@ const EXTRA_LOOK_RULE = 'Gap above average + 3 standard deviations of prior stag
 export const MISTAKES = {
   crossMoves: { label: 'Cross: Inefficient solution', rule: TOOLTIPS.mistakes.crossMoves },
   f2lMoves: { label: 'F2L pair: Inefficient solution', rule: TOOLTIPS.mistakes.f2lMoves },
-  ollMoves: { label: 'OLL: Possible incorrect / inefficient algorithm', rule: CASE_MOVES_RULE },
-  pllMoves: { label: 'PLL: Possible incorrect / inefficient algorithm', rule: CASE_MOVES_RULE },
+  ollMoves: { label: 'OLL: Incorrect Algorithm', rule: CASE_MOVES_RULE },
+  pllMoves: { label: 'PLL: Incorrect Algorithm', rule: CASE_MOVES_RULE },
   f2lPause: { label: 'F2L: Long recognition gap', rule: TOOLTIPS.mistakes.f2lPause },
   ollRecognition: { label: 'OLL: Long recognition', rule: TOOLTIPS.mistakes.ollRecognition },
   pllRecognition: { label: 'PLL: Long recognition', rule: TOOLTIPS.mistakes.pllRecognition },
