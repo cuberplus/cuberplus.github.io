@@ -90,7 +90,7 @@ test('background reminders default off and request permission immediately when t
     expect(requestPermission).toHaveBeenCalledTimes(1);
   });
   expect(sync.register).toHaveBeenCalledWith('streak-reminder', { minInterval: 3600000 });
-  expect(screen.getByRole('status').textContent).toContain('Background reminders enabled');
+  expect(screen.queryByRole('status')).toBeNull();
   await act(async () => fireEvent.click(screen.getByRole('checkbox', { name: 'Daily streak reminders' })));
   expect(localStorage.getItem('streak-reminders')).toBe('false');
   expect(sync.unregister).toHaveBeenCalledWith('streak-reminder');
@@ -132,6 +132,7 @@ test.each(['denied', 'unsupported'])('enabling reminders respects %s notificatio
   await act(async () => fireEvent.click(screen.getByRole('checkbox', { name: 'Daily streak reminders' })));
   expect(requestPermission).not.toHaveBeenCalled();
   expect(sync.register).not.toHaveBeenCalled();
+  expect(screen.getByRole('status').textContent).toContain('supported browser');
 });
 test('unsupported background sync has no foreground notification fallback', async () => {
   reminderEnvironment();

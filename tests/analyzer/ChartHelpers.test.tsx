@@ -76,6 +76,17 @@ describe('createOptions - line charts', () => {
 });
 
 describe('createOptions - bar charts', () => {
+    test.each([false, true])('histogram axes display integer seconds and counts (logarithmic: %s)', useLogScale => {
+        const options = createOptions(ChartType.Bar, 'Time (s)', 'Count', useLogScale, true, false, true);
+        const x = options.scales!.x.ticks!.callback!;
+        const y = options.scales!.y.ticks!.callback!;
+        const labelScale = { getLabelForValue: () => '12' };
+        expect(x.call(labelScale, 0, 0, [])).toBe('12');
+        expect(y.call(labelScale, 3, 0, [])).toBe('3');
+        expect(y.call(labelScale, 0.5, 0, [])).toBe('');
+        expect(options.scales!.y.ticks!.precision).toBe(0);
+    });
+
     test('stacks both axes by default', () => {
         const options = createOptions(ChartType.Bar, 'Case', 'Seconds', false);
         expect(options.scales!.x.stacked).toBe(true);

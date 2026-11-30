@@ -16,7 +16,8 @@ interface ChartMockProps { children?: React.ReactNode }
 
 jest.mock('react-chartjs-2', () => ({
     Line: () => React.createElement('div', { 'data-chart': 'line' }),
-    Bar: () => React.createElement('div', { 'data-chart': 'bar' }),
+    Bar: ({ options, ...props }: { options: { plugins?: { tooltip?: { callbacks?: { title?: (items: { label: string }[]) => string[] } } } }; 'aria-label': string }) =>
+        React.createElement('div', { 'data-chart': 'bar', 'data-tooltip-title': props['aria-label'] === 'Count of Solves by How Long They Took' ? options.plugins?.tooltip?.callbacks?.title?.([{ label: '12' }]).join('') : undefined }),
     Doughnut: () => React.createElement('div', { 'data-chart': 'doughnut' }),
 }));
 
@@ -125,6 +126,12 @@ beforeAll(() => {
             matchMedia: () => ({ matches: false, addListener() { }, removeListener() { }, addEventListener() { }, removeEventListener() { } }),
         });
     }
+});
+
+test('histogram tooltip titles use integer seconds independently of time precision', async () => {
+    await renderCharts([makeSolve({ time: 12.75 })], MethodName.CFOP);
+    const histogram = screen.getByRole('region', { name: 'Count of Solves by How Long They Took' });
+    expect(histogram.querySelector('[data-chart="bar"]')!.getAttribute('data-tooltip-title')).toBe('12s');
 });
 
 describe('an Acubemy export viewed as Roux, which has no step timings', () => {

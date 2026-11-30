@@ -117,6 +117,9 @@ The controls below mistakes can rerun analysis or override the cross color.
 Derived analysis, estimated mistake costs, and replay boundaries are cached
 locally and regenerated after restoring a backup. Imported chart analysis reuses the supplied splits;
 recorded replay boundaries are derived and saved when a replay is opened.
+Insights show mistakes with drills as clickable chips and other mistakes as gray
+ovals. Analyzer solve histograms display whole-second bins and integer counts,
+independent of the site's time precision setting.
 
 History and raw move timings are saved in this browser's IndexedDB. Interrupted
 attempts remain DNFs. Current and best Single, Ao5, Ao12, Ao100, and Ao1000

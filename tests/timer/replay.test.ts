@@ -396,6 +396,10 @@ test('replay lists real undo mistakes without flagging sensor-split double turns
   expect(feedback.textContent).not.toContain('Redundant same-face turns');
   expect(feedback.textContent).not.toContain('Ranked by estimated impact');
   expect(feedback.querySelectorAll('li')).toHaveLength(1);
+  const chip = feedback.querySelector('li .solve-mistake-chip.is-static')!;
+  expect(chip.textContent).toContain('Single-move undo');
+  expect(chip.tagName).toBe('SPAN');
+  expect(chip.getAttribute('tabindex')).toBeNull();
   const explanation = "A move immediately cancelled by its inverse (R R') in the named step or AUF.";
   expect(feedback.textContent).not.toContain(explanation);
   const info = feedback.querySelector<HTMLButtonElement>('li .info-tip')!;

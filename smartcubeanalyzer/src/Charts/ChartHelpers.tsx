@@ -153,9 +153,8 @@ export function createOptions(chartType: ChartType, xAxis: string, yAxis: string
 
     let x: ScaleOptions = { title: { display: true, text: xAxis } };
     const y: ScaleOptions = { title: { display: true, text: yAxis } };
-    if (xAxis.endsWith('(s)')) x.ticks = { callback: function(this: { getLabelForValue(value: number): string }, value) { const label = this.getLabelForValue(Number(value)); return Number.isFinite(Number(label)) ? formatSeconds(Number(label)) : label; } };
-    if (yAxis.endsWith('(s)')) y.ticks = { callback: value => formatSeconds(Number(value)) };
-
+    if (xAxis.endsWith('(s)')) x.ticks = { callback: function(this: { getLabelForValue(value: number): string }, value) { const label = this.getLabelForValue(Number(value)); return Number.isFinite(Number(label)) ? yAxis === 'Count' ? String(Math.round(Number(label))) : formatSeconds(Number(label)) : label; } };
+    if (yAxis.endsWith('(s)')) y.ticks = { callback: value => formatSeconds(Number(value)) }; else if (yAxis === 'Count') y.ticks = { precision: 0, callback: value => Number.isInteger(Number(value)) ? String(value) : '' };
     if (chartType === ChartType.Line) {
         chartOptions.spanGaps = true;
         if (isDateChart) {

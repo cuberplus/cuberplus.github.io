@@ -73,7 +73,7 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
       </li>)}
       {mistakes.map(mistake => <li key={mistakeKey(mistake)}>
       {trainingKey(mistake) ? <strong>{practiceButton(trainingKey(mistake)!, mistakeLabel(mistake))}</strong> :
-        <strong>{mistakeLabel(mistake)}</strong>} ({loss(mistake.estimatedSeconds ?? 0)}){' '}
+        <strong><span className="solve-mistake-chip is-static"><span>{mistakeLabel(mistake)}</span></span></strong>} ({loss(mistake.estimatedSeconds ?? 0)}){' '}
       <InfoTip id={`replay-mistake-${mistakeKey(mistake)}`}>{MISTAKES[mistake.kind].rule}</InfoTip>
     </li>)}</ul>}
     {practice && <PracticeDialog key={practice} cube={cube} caseKey={practice} close={() => setPractice(null)} />}
