@@ -17,7 +17,7 @@ export function projectFace(face: number, col: number, row: number, floating = f
     [u, -1, -v], [-1, -v, u], [-u, -v, -1]][face];
   // More than one cube width clears the entire hidden face, not just its outer row.
   const [x, y, z] = position.map((value, axis) => value + (floating ? NORMALS[face][axis] * 2.25 : 0));
-  return [55 + 27 * (x - z), 55 + 13.5 * (x + z) - 27 * y];
+  return [55 + 13.5 * Math.sqrt(3) * (x - z), 55 + 13.5 * (x + z) - 27 * y];
 }
 
 export function diagramViewBox(faces: number[]): string {

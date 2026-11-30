@@ -60,6 +60,17 @@ test.each(['F2L', 'AF2L', 'OF2L'] as const)('%s floats full hidden faces with ac
   }
   for (const face of image.querySelectorAll('[data-mirrored-face]')) expect(face.querySelectorAll('polygon')).toHaveLength(9);
 });
+test('live cubes use equally scaled isometric edges, including floating faces', () => {
+  const { image } = renderF2L(algorithms.find(entry => entry.category === 'OF2L' && entry.id === '12')!.algorithm);
+  for (const tile of image.querySelectorAll('polygon')) {
+    const points = tile.getAttribute('points')!.split(' ').map(point => point.split(',').map(Number));
+    const edges = points.map(([x, y], i) => {
+      const next = points[(i + 1) % points.length];
+      return Math.hypot(next[0] - x, next[1] - y);
+    });
+    for (const edge of edges) expect(edge).toBeCloseTo(edges[0], 10);
+  }
+});
 test('cross pieces and hidden centers alone do not enable any floating face', () => {
   const { image, visibleStickers } = renderF2L("U R U' R'");
   expect(visibleStickers.some(index => index >= 27)).toBe(true);

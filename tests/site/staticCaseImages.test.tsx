@@ -58,6 +58,20 @@ test('database renders saved images rather than generating SVG geometry at runti
   expect(view.container.querySelector('svg')).toBeNull();
   expect(view.container.querySelector('img[alt=""]')!.getAttribute('src')).toBe('/case-images/F2L.svg');
 });
+test('saved cubes have equal projected edge lengths in every case and category preview', () => {
+  const container = document.createElement('div');
+  for (const name of [...algorithms.map(entry => `${entry.category}-${entry.id}`), ...categories]) {
+    container.innerHTML = readFileSync(resolve('public', 'case-images', `${name}.svg`), 'utf8');
+    for (const tile of container.querySelectorAll('polygon')) {
+      const points = tile.getAttribute('points')!.split(' ').map(point => point.split(',').map(Number));
+      const edges = points.map(([x, y], i) => {
+        const next = points[(i + 1) % points.length];
+        return Math.hypot(next[0] - x, next[1] - y);
+      });
+      for (const edge of edges) expect(edge).toBeCloseTo(edges[0], 10);
+    }
+  }
+});
 test('saved-image layout adds floating-face sizing only when a target piece is hidden', () => {
   const view = render(<CaseImage category="F2L" id="1" />);
   expect(screen.getByRole('img').classList.contains('database-case-image--mirrored')).toBe(false);
