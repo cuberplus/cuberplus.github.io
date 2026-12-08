@@ -7,6 +7,7 @@ import { SettingsSection } from '../../shared/Components/SettingsSection';
 import { TOOLTIPS } from '../../shared/tooltips';
 import { SharedOptions } from '../sharing/SharedOptions';
 import { estimatedBackupPercent, type BackupProgress } from './backupEstimate';
+import { NotificationClose } from '../../shared/Components/NotificationClose';
 
 function useCloud() {
   const [state, setState] = useState(cloudState);
@@ -71,9 +72,9 @@ export function CloudNotice() {
     return () => { window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume); };
   }, []);
   if (!state.message) return null;
-  return <aside className="position-fixed top-0 end-0 m-3 p-3 border rounded bg-body shadow" style={{ zIndex: 1100, maxWidth: 'min(26rem, calc(100vw - 2rem))' }}
+  return <aside className="position-fixed top-0 end-0 m-3 p-3 pe-5 border rounded bg-body shadow" style={{ zIndex: 1100, maxWidth: 'min(26rem, calc(100vw - 2rem))' }}
     role={state.error ? 'alert' : 'status'} aria-live={state.error ? 'assertive' : 'polite'}>
-    <button className="btn-close float-end ms-3" aria-label="Dismiss cloud backup notification" onClick={dismissCloudMessage} />
+    <NotificationClose label="Dismiss cloud backup notification" onClick={dismissCloudMessage} />
     <strong>Cloud backup</strong><p className="mb-0 mt-1">{state.message}</p>
     {state.backupProgress && <div className="mt-2" aria-live="off">
       <progress className="w-100" aria-label="Cloud backup progress" max={100} value={percent}

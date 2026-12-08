@@ -4,12 +4,13 @@ import type { Solve } from '../../timer/src/Core/engine';
 import { useAlgorithmPreferences } from './favorites';
 import { getAlgorithms } from './customAlgorithms';
 import './discovery.css';
+import { NotificationClose } from '../../shared/Components/NotificationClose';
 
 export interface AlgorithmNotice { message: string; missing?: string[]; failed?: boolean }
 export function AlgorithmNotification({ notice, close }: { notice: AlgorithmNotice | null; close: () => void }) {
   return notice && <aside className="algorithm-notification" aria-label="Algorithm notification">
     <div className="d-flex justify-content-between align-items-center gap-3 mb-2">
-      <strong>Algorithm update</strong><button type="button" className="btn-close" aria-label="Dismiss algorithm notification" onClick={close} />
+      <strong>Algorithm update</strong><NotificationClose label="Dismiss algorithm notification" onClick={close} />
     </div>
     <p role={notice.failed ? 'alert' : 'status'} className="mb-0">{notice.message}</p>
     {!!notice.missing?.length && <p role="alert" className="small text-warning mt-2 mb-0">

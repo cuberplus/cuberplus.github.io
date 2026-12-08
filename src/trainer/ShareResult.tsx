@@ -10,7 +10,7 @@ const seconds = (time: number) => `${formatMilliseconds(time)}s`;
 const timing = (recognition?: number, execution?: number) => recognition === undefined || execution === undefined ? '' :
   ` (recognition ${seconds(recognition)}, execution ${seconds(execution)})`;
 
-export function ShareResult(props: { run: BlitzRun } | { attempts: PracticeAttempt[]; title: string }) {
+export function ShareResult(props: ({ run: BlitzRun; onDelete?: () => void } | { attempts: PracticeAttempt[]; title: string }) & { showInfo?: boolean }) {
   const id = useId(), [expanded, setExpanded] = useState(false), [status, setStatus] = useState('');
   const resultText = useRef<HTMLTextAreaElement>(null);
   const title = 'run' in props ? `${props.run.kind} Blitz` : props.title;
@@ -45,9 +45,13 @@ export function ShareResult(props: { run: BlitzRun } | { attempts: PracticeAttem
   }, [copy]);
   const copyCommand = { command: '--copy', commandfor: `${id}-text` };
   return <div className="my-2">
-    <div className="d-flex align-items-center gap-2">
+    <div className="d-flex align-items-center flex-wrap gap-2">
       <button type="button" className="btn btn-outline-primary" aria-expanded={expanded} aria-controls={id} onClick={() => void share()}><ActionIcon action="share" />Share result</button>
-      <InfoTip>Share a text summary with case timings. No account or public upload is required. The summary excludes cube details, private training names and notes.</InfoTip>
+      {props.showInfo !== false && <InfoTip>Share a text summary with case timings. No account or public upload is required. The summary excludes cube details, private training names and notes.</InfoTip>}
+      {'run' in props && props.onDelete && <button type="button" className="btn btn-outline-danger" aria-label="Delete blitz" onClick={() => {
+        try { props.onDelete?.(); }
+        catch { setStatus('Could not delete this Blitz. Your saved results have not changed.'); }
+      }}><ActionIcon action="delete" />Delete</button>}
     </div>
     <div id={id} hidden={!expanded} className="mt-2">
       <label htmlFor={`${id}-text`}>Result to share</label>

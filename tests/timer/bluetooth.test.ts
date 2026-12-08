@@ -136,3 +136,27 @@ test('unavailable local storage does not prevent a verified connection', async (
   expect(connected).toHaveBeenCalledWith(connection);
   await adapter.disconnect();
 });
+
+test('physical snapshots, battery and unexpected disconnects retain a bounded raw event trail without per-move spam', async () => {
+  const stream = new Subject<SmartCubeEvent>(), connection = { ...verifiedConnection(), events$: stream };
+  connectSmartCube.mockResolvedValue(connection);
+  const adapter = new BluetoothCube(), events = jest.fn();
+  await adapter.connect('', events, () => {}, () => {});
+  const facelets = 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB';
+  stream.next({ type: 'FACELETS', timestamp: 0, facelets, serial: 1 });
+  expect(info).toHaveBeenCalledWith(expect.stringContaining('Physical cube snapshot received'), expect.objectContaining({ facelets, serial: 1 }));
+  stream.next({ type: 'BATTERY', timestamp: 0, batteryLevel: 42 });
+  expect(info).toHaveBeenCalledWith(expect.stringContaining('Battery level'), 42);
+  for (const logger of [info, errors, warnings, debug]) logger.mockClear();
+  for (let serial = 2; serial <= 61; serial++) {
+    stream.next({ type: 'MOVE', timestamp: serial, move: 'R', serial, face: 1, direction: 0, localTimestamp: serial, cubeTimestamp: serial });
+  }
+  for (const logger of [info, errors, warnings, debug]) expect(logger).not.toHaveBeenCalled();
+  stream.next({ type: 'DISCONNECT', timestamp: 62 });
+  const report = JSON.parse(String(warnings.mock.calls[0][1]));
+  expect(report).toMatchObject({ device: 'Test cube', protocol: connection.protocol });
+  expect(report.recentEvents).toHaveLength(40);
+  expect(report.recentEvents.at(-2)).toMatchObject({ type: 'MOVE', serial: 61 });
+  expect(report.recentEvents.at(-1)).toMatchObject({ type: 'DISCONNECT' });
+  await adapter.disconnect();
+});

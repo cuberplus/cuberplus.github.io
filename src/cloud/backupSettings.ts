@@ -70,6 +70,7 @@ const validators = {
   'timer-break-settings': json(validBreakSettings),
   'timer-over-turn-penalty': flag,
   'timer-show-every-long-pb': flag,
+  'timer-pb-notifications': json(fields(Object.fromEntries(['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'].map(name => [name, optional(oneOf('on', 'daily', 'off'))])))),
   'streak-reminders': flag,
   'timer-hide-distracting-visuals': json(value => boolean(value) || fields({ timer: optional(boolean), cube: optional(boolean), progressBar: optional(boolean) })(value)),
   'timer-sessions': json(array(value => typeof value === 'string' && !!value.trim() && value.length <= 100)),

@@ -136,6 +136,11 @@ try {
     Math.abs(split.recognitionMilliseconds + split.executionMilliseconds - split.milliseconds) < .001)).toBe(true);
   const result = page.getByRole('region', { name: 'Blitz result' });
   await expect(result).toHaveClass(/card/);
+  await expect(page.getByRole('article', { name: 'PLL Blitz personal best' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Blitz history', exact: true })).toBeVisible();
+  await expect(page.locator('.trainer-run-time').first()).toContainText('Best');
+  await expect(result.locator('details').first()).not.toHaveAttribute('open');
+  await result.getByText('Case breakdown', { exact: true }).click();
   await expect(result.locator('tbody svg')).toHaveCount(21);
   for (const setup of await result.locator('.trainer-case-setup > summary').all()) await setup.click();
   await expect(result.getByText(/^Pre-AUF:/)).toHaveCount(21);

@@ -54,3 +54,10 @@ test('cancelling the native share sheet is not reported as a failure', async () 
   await screen.findByLabelText('Result to share');
   expect(screen.getByRole('status').textContent).toBe('');
 });
+test('a failed delete keeps the result visible and explains that it has not changed', () => {
+  render(<ShareResult run={run} onDelete={() => { throw new Error('Storage blocked'); }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete blitz' }));
+  expect(screen.getByRole('status').textContent).toBe('Could not delete this Blitz. Your saved results have not changed.');
+  expect((screen.getByLabelText('Result to share') as HTMLTextAreaElement).value).toContain('CuberPlus PLL Blitz');
+});

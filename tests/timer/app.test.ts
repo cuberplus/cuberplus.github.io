@@ -87,6 +87,7 @@ beforeEach(async () => {
   ['timer-minimum-inspection', 'timer-break-settings', 'timer-break-active'].forEach(key => localStorage.removeItem(key));
   localStorage.removeItem('timer-pb-daily-records');
   localStorage.removeItem('timer-show-every-long-pb');
+  localStorage.removeItem('timer-pb-notifications');
   localStorage.removeItem('timer-hide-distracting-visuals');
   localStorage.removeItem('timer-non-favorite-mistakes');
   localStorage.removeItem('timer-non-favorite-categories');
@@ -1139,7 +1140,7 @@ test('successive PBs stay separately visible, while long-average notices reset a
   expect(second.textContent).toContain('Single: 0.20s');
   expect(notices[6].textContent).toContain('Ao5:');
   expect(notices[7].textContent).toContain('Ao12:');
-  expect(JSON.parse(localStorage.getItem('timer-pb-daily-records')!)).toEqual({ date: '2026-11-01', records: ['Ao100', 'Ao1000'] });
+  expect(JSON.parse(localStorage.getItem('timer-pb-daily-records')!)).toEqual({ date: '2026-11-01', records: ['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'] });
 
   jest.setSystemTime(new Date(2026, 10, 2, 0, 0, 1));
   await act(async () => { move('B', 3000); move('R2', 3100); move('R2', 3200); move("B'", 3300); });
@@ -1151,7 +1152,7 @@ test('successive PBs stay separately visible, while long-average notices reset a
   expect(third.textContent).toContain('Single: 0.10s');
   expect(allNotices[11].textContent).toContain('Ao100:');
   expect(allNotices[12].textContent).toContain('Ao1000:');
-  expect(JSON.parse(localStorage.getItem('timer-pb-daily-records')!)).toEqual({ date: '2026-11-02', records: ['Ao100', 'Ao1000'] });
+  expect(JSON.parse(localStorage.getItem('timer-pb-daily-records')!)).toEqual({ date: '2026-11-02', records: ['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'] });
   while (container.querySelector('[aria-label="Personal best"]')) await click('Dismiss personal best');
   expect(container.querySelector('[aria-label="Personal best"]')).toBeNull();
 });
@@ -1175,22 +1176,28 @@ test.each([
   expect(text.includes('Ao1000:')).toBe(ao1000);
 });
 
-test('every-long-average PB option defaults off, applies immediately and retains daily limits when disabled', async () => {
+const pbOption = (name: string, mode: string) => container.querySelector<HTMLInputElement>(`#pb-${name}-${mode}`)!;
+test('PB rows default to existing behavior, apply immediately, and retain daily limits after switching from On', async () => {
   await timedApp(Array.from({ length: 999 }, (_, i) => historySolve(999 - i, 10000 + i * 1000, 2)));
   jest.setSystemTime(new Date(2026, 10, 1, 12));
   await click('Options');
-  const setting = container.querySelector<HTMLInputElement>('input[aria-describedby="long-pb-notifications-help"]')!;
-  expect(setting.checked).toBe(false);
-  await act(async () => setting.click());
-  expect(localStorage.getItem('timer-show-every-long-pb')).toBe('true');
+  const disclosure = container.querySelector<HTMLDetailsElement>('.pb-notification-options')!;
+  expect(disclosure.open).toBe(false);
+  await act(async () => disclosure.querySelector('summary')!.click());
+  expect(disclosure.open).toBe(true);
+  for (const name of ['Single', 'Ao5', 'Ao12']) expect(pbOption(name, 'on').checked).toBe(true);
+  for (const name of ['Ao100', 'Ao1000']) {
+    expect(pbOption(name, 'daily').checked).toBe(true);
+    await act(async () => pbOption(name, 'on').click());
+  }
+  expect(JSON.parse(localStorage.getItem('timer-pb-notifications')!).Ao1000).toBe('on');
   await finishFirst();
   await act(async () => jest.advanceTimersByTime(501));
   await act(async () => resolveNext('F L2'));
   await act(async () => { move('F', 2000); move('L2', 2100); move('L2', 2200); move("F'", 2400); });
   await act(async () => jest.advanceTimersByTime(501));
   for (const name of ['Ao100', 'Ao1000']) expect(container.querySelectorAll(`[aria-label="View PB ${name}"]`)).toHaveLength(2);
-  await act(async () => setting.click());
-  expect(localStorage.getItem('timer-show-every-long-pb')).toBe('false');
+  for (const name of ['Ao100', 'Ao1000']) await act(async () => pbOption(name, 'daily').click());
   await act(async () => { move('B', 3000); move('R2', 3100); move('R2', 3200); move("B'", 3300); });
   await act(async () => jest.advanceTimersByTime(501));
   for (const name of ['Ao100', 'Ao1000']) expect(container.querySelectorAll(`[aria-label="View PB ${name}"]`)).toHaveLength(2);
@@ -1203,7 +1210,7 @@ test('saved every-long-average PB preference restores and overrides an already-u
   jest.setSystemTime(new Date(2026, 10, 1, 12));
   localStorage.setItem('timer-pb-daily-records', '{"date":"2026-11-01","records":["Ao100","Ao1000"]}');
   await click('Options');
-  expect(container.querySelector<HTMLInputElement>('input[aria-describedby="long-pb-notifications-help"]')!.checked).toBe(true);
+  for (const name of ['Ao100', 'Ao1000']) expect(pbOption(name, 'on').checked).toBe(true);
   await finishFirst();
   await act(async () => jest.advanceTimersByTime(501));
   for (const name of ['Ao100', 'Ao1000']) expect(container.querySelector(`[aria-label="View PB ${name}"]`)).not.toBeNull();
@@ -1214,17 +1221,39 @@ test('blocked storage keeps long-average PBs daily by default but still allows s
   jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
   await timedApp(Array.from({ length: 999 }, (_, i) => historySolve(999 - i, 10000 + i * 1000, 2)));
   await click('Options');
-  const setting = container.querySelector<HTMLInputElement>('input[aria-describedby="long-pb-notifications-help"]')!;
-  expect(setting.checked).toBe(false);
+  for (const name of ['Ao100', 'Ao1000']) expect(pbOption(name, 'daily').checked).toBe(true);
   await finishFirst();
   await act(async () => jest.advanceTimersByTime(501));
-  await act(async () => setting.click());
-  expect(setting.checked).toBe(true);
+  for (const name of ['Ao100', 'Ao1000']) {
+    await act(async () => pbOption(name, 'on').click());
+    expect(pbOption(name, 'on').checked).toBe(true);
+  }
   expect(container.querySelector('.options-dialog')?.textContent).toContain('PB notification preference changed');
   await act(async () => resolveNext('F L2'));
   await act(async () => { move('F', 2000); move('L2', 2100); move('L2', 2200); move("F'", 2400); });
   await act(async () => jest.advanceTimersByTime(501));
   for (const name of ['Ao100', 'Ao1000']) expect(container.querySelectorAll(`[aria-label="View PB ${name}"]`)).toHaveLength(2);
+});
+
+test('per-category choices restore, suppress Off, and reset Daily for short records at local midnight', async () => {
+  localStorage.setItem('timer-pb-notifications', '{"Single":"daily","Ao5":"daily","Ao12":"off","Ao100":"on","Ao1000":"off"}');
+  await timedApp(Array.from({ length: 999 }, (_, i) => historySolve(999 - i, 10000 + i * 1000, 2)));
+  jest.setSystemTime(new Date(2026, 10, 1, 23, 58));
+  await click('Options');
+  expect(pbOption('Single', 'daily').checked).toBe(true);
+  expect(pbOption('Ao12', 'off').checked).toBe(true);
+  await finishFirst();
+  await act(async () => jest.advanceTimersByTime(501));
+  await act(async () => resolveNext('F L2'));
+  await act(async () => { move('F', 2000); move('L2', 2100); move('L2', 2200); move("F'", 2400); });
+  await act(async () => jest.advanceTimersByTime(501));
+  const count = (name: string) => container.querySelectorAll(`[aria-label="View PB ${name}"]`).length;
+  expect(['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'].map(count)).toEqual([1, 1, 0, 2, 0]);
+  jest.setSystemTime(new Date(2026, 10, 2, 0, 0, 1));
+  await act(async () => { move('B', 3000); move('R2', 3100); move('R2', 3200); move("B'", 3300); });
+  await act(async () => jest.advanceTimersByTime(501));
+  expect(['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'].map(count)).toEqual([2, 2, 0, 3, 0]);
+  expect(save).toHaveBeenCalled();
 });
 
 test.each([1000, 3000])('penalty updates are included before comparing a solve against a %s ms PB', async previous => {

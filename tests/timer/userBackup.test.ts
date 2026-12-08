@@ -8,6 +8,7 @@ import { userBackupJSON, validateUserBackup } from '../../src/cloud/userBackup';
 import { excludedSettings, userSettings } from '../fixtures/userSettings';
 import { persistReplayAnalysis, solveAnalysis } from '../../timer/src/Analysis/analysis';
 import { readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
+import { defaultPbNotifications, readPbNotifications } from '../../timer/src/Core/pbNotifications';
 
 const values = new Map<string, string>();
 let cube: Cube;
@@ -65,6 +66,21 @@ test('manual import validates settings and solves before any mutation, and recov
   json.solves[0].duration = -1;
   expect(() => validateUserBackup(JSON.stringify(json), cube)).toThrow();
   expect(values.size).toBe(0);
+});
+test.each(['invalid JSON', 'null', '[]', '{"Single":"invalid","Ao5":"daily","Ao12":"off"}'])('notification settings safely restore partial or malformed data: %s', saved => {
+  localStorage.setItem('timer-pb-notifications', saved);
+  expect(readPbNotifications()).toEqual({
+    ...defaultPbNotifications,
+    ...(saved.includes('"Ao5"') ? { Ao5: 'daily', Ao12: 'off' } : {}),
+  });
+});
+test('new per-category choices override the legacy long-average preference and reject invalid backups', async () => {
+  localStorage.setItem('timer-show-every-long-pb', 'true');
+  expect(readPbNotifications()).toMatchObject({ Ao100: 'on', Ao1000: 'on' });
+  localStorage.setItem('timer-pb-notifications', '{"Ao100":"off"}');
+  expect(readPbNotifications()).toMatchObject({ Ao100: 'off', Ao1000: 'on' });
+  await expect(restoreSettings({ 'timer-pb-notifications': '{"Single":"sometimes"}' }, async () => {})).rejects.toThrow('timer-pb-notifications');
+  expect(localStorage.getItem('timer-pb-notifications')).toBe('{"Ao100":"off"}');
 });
 test('a failed settings write restores every original value and never saves solves', async () => {
   values.set('theme', 'dark'); values.set('timer-session-scramblers', 'pre-existing malformed value');

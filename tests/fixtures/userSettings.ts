@@ -18,6 +18,7 @@ export const userSettings: Settings = {
   'timer-break-settings': JSON.stringify({ ...breakDefaults, enabled: true }),
   'timer-over-turn-penalty': 'true',
   'timer-show-every-long-pb': 'true',
+  'timer-pb-notifications': '{"Single":"on","Ao5":"daily","Ao12":"off","Ao100":"daily","Ao1000":"on"}',
   'timer-hide-distracting-visuals': '{"timer":true,"cube":false,"progressBar":true}',
   'timer-sessions': '["Practice","Empty session"]',
   'timer-session-scramblers': '{"Practice":"easy-xcross","Empty session":"2-gen"}',

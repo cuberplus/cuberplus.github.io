@@ -524,6 +524,44 @@ test('counter gaps and disconnects retain incomplete attempts', () => {
   expect(second.engine.result?.status).toBe('incomplete');
 });
 
+test('desync diagnostics freeze the solve context, counter gap, and bounded recent turn history', () => {
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const { engine, turn } = create();
+    turn('R', 1); turn('U2', 2); turn('U', 3);
+    for (let serial = 4; serial <= 63; serial++) turn('R', serial);
+    const id = engine.active!.id, expectedFacelets = engine.facelets;
+    turn('U', 65);
+    const [message, serialized] = warning.mock.calls.find(([message]) => String(message).includes('counter gap'))!;
+    expect(message).toContain('Move counter gap or reset');
+    const report = JSON.parse(String(serialized));
+    expect(report).toMatchObject({ device: 'Test cube', phase: 'solving', solveId: id, recordedMoves: 61, lastSerial: 63, expectedFacelets });
+    expect(report.recentEvents).toHaveLength(40);
+    expect(report.recentEvents.at(-1)).toMatchObject({ type: 'MOVE', move: 'U', serial: 65, hostTime: expect.any(Number) });
+    expect(report.action).toContain('Read cube state');
+    engine.synchronize(SOLVED);
+    expect(JSON.parse(String(serialized)).expectedFacelets).toBe(expectedFacelets);
+  } finally { warning.mockRestore(); }
+});
+
+test('snapshot mismatch and disconnect diagnostics explain otherwise silent incomplete solves', () => {
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const { engine, turn } = create();
+    turn('R', 1); turn('U2', 2); turn('U', 3);
+    const expectedFacelets = engine.facelets;
+    engine.snapshot(SOLVED, 3);
+    const [, serialized] = warning.mock.calls.find(([message]) => String(message).includes('state differs'))!;
+    expect(JSON.parse(String(serialized))).toMatchObject({
+      phase: 'solving', expectedFacelets, lastSerial: 3,
+      recentEvents: expect.arrayContaining([{ type: 'FACELETS', facelets: SOLVED, serial: 3 }]),
+    });
+    const second = create();
+    second.turn('R'); second.turn('U2'); second.turn('U'); second.engine.disconnect();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('Cube disconnected during the solve'), expect.stringContaining(second.engine.result!.id));
+  } finally { warning.mockRestore(); }
+});
+
 test('counter wrap and stale snapshots across the wrap preserve the move stream', () => {
   const { engine, turn } = create();
   turn('R', 254); turn('U2', 255); turn('U', 0);

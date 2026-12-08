@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { beforeAll, beforeEach, expect, jest, test } from '@jest/globals';
 import { webcrypto } from 'node:crypto';
-import { Blitz, blitzOrientations, blitzPattern, BLITZ_SETTINGS_STORAGE, BLITZ_STORAGE, defaultBlitzSettings, readBlitzRuns, readBlitzSettings, saveBlitzRun } from '../../src/trainer/blitz';
+import { Blitz, blitzOrientations, blitzPattern, BLITZ_SETTINGS_STORAGE, BLITZ_STORAGE, defaultBlitzSettings, deleteBlitzRun, readBlitzRuns, readBlitzSettings, saveBlitzRun, type BlitzRun } from '../../src/trainer/blitz';
 import { algorithms, casePattern } from '../../src/database/algorithms';
 import { loadCube, movesOf, type Cube } from '../../timer/src/Core/puzzle';
 
@@ -92,7 +92,23 @@ test('incomplete and disconnected drills cannot produce results and malformed st
   expect(() => blitz.result()).toThrow();
   localStorage.setItem(BLITZ_STORAGE, '{}');
   expect(() => readBlitzRuns()).toThrow();
+  expect(() => deleteBlitzRun('missing')).toThrow();
   expect(localStorage.getItem(BLITZ_STORAGE)).toBe('{}');
+});
+test('deleting a Blitz persists only that removal and propagates write failures without losing results', () => {
+  const first: BlitzRun = { id: 'pll', kind: 'PLL', date: new Date().toISOString(), milliseconds: 9000, splits: [] };
+  const other: BlitzRun = { ...first, id: 'oll', kind: 'OLL', dnf: true };
+  saveBlitzRun(first); saveBlitzRun(other);
+  const saved = localStorage.getItem(BLITZ_STORAGE);
+  const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked'); });
+  try {
+    expect(() => deleteBlitzRun(first.id)).toThrow('Storage blocked');
+    expect(localStorage.getItem(BLITZ_STORAGE)).toBe(saved);
+  } finally { write.mockRestore(); }
+  expect(deleteBlitzRun(first.id)).toEqual([other]);
+  expect(readBlitzRuns()).toEqual([other]);
+  expect(deleteBlitzRun(other.id)).toEqual([]);
+  expect(readBlitzRuns()).toEqual([]);
 });
 test.each(['OLL', 'PLL'] as const)('%s times recognition until the first turn and execution through completion, resetting for each case', async kind => {
   const blitz = new Blitz(cube, kind, () => .37);

@@ -1,24 +1,26 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import Trainer from '../../src/trainer/Trainer';
-import { readBlitzRuns, readBlitzSettings } from '../../src/trainer/blitz';
+import { Blitz, deleteBlitzRun, readBlitzRuns, readBlitzSettings, saveBlitzRun } from '../../src/trainer/blitz';
+import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { CasePractice } from '../../src/trainer/CasePractice';
 import type { BlitzRun } from '../../src/trainer/blitz';
 import { PageLocation, PageVisible } from '@cuberplus/navigation';
-import { cubeConnection, type CubeEvent } from '../../shared/cube/connection';
+import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
 
 jest.mock('../../src/trainer/blitz', () => ({
   readBlitzRuns: jest.fn(),
+  Blitz: jest.fn(), saveBlitzRun: jest.fn(), deleteBlitzRun: jest.fn(),
   readBlitzSettings: () => ({ upcomingCases: true, caseNames: true, hidePLL: false, crossColor: 'Yellow', frontColor: 'Green' }),
   cubeColors: ['Yellow', 'Green'], adjacentColors: () => true,
 }));
-jest.mock('../../timer/src/Core/puzzle', () => ({ loadCube: async () => null }));
+jest.mock('../../timer/src/Core/puzzle', () => ({ loadCube: jest.fn(async () => null) }));
 jest.mock('../../timer/src/Analysis/cfop', () => ({}));
 jest.mock('../../timer/src/Components/CubeView', () => ({ CubeView: () => null }));
 jest.mock('../../src/database/CaseImage', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../src/trainer/BlitzCaseImage', () => ({ BlitzCaseImage: () => null }));
 jest.mock('../../src/trainer/SolutionProgress', () => ({ SolutionProgress: () => null }));
 jest.mock('../../shared/cube/connection', () => ({
-  useCubeConnection: () => ({ connection: null, cubes: [], selected: '', battery: null, connecting: false, error: '' }), cubeConnection: { onEvent: jest.fn(() => () => {}) },
+  useCubeConnection: jest.fn(() => ({ connection: null, cubes: [], selected: '', battery: null, connecting: false, error: '' })), cubeConnection: { onEvent: jest.fn(() => () => {}) },
 }));
 const runs: BlitzRun[] = [
   { id: 'pll-best', kind: 'PLL', date: '2026-01-03T12:00:00Z', milliseconds: 8000, splits: [
@@ -32,6 +34,8 @@ beforeEach(() => {
   localStorage.clear();
   Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: () => `training-${Math.random()}` });
   jest.mocked(readBlitzRuns).mockReturnValue(runs);
+  jest.mocked(loadCube).mockResolvedValue(null as unknown as Cube);
+  jest.mocked(useCubeConnection).mockReturnValue({ connection: null, cubes: [], selected: '', battery: null, connecting: false, error: '' } as unknown as ReturnType<typeof useCubeConnection>);
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
 });
@@ -93,7 +97,7 @@ test('returning to the same mistake link restores its case after manually select
   view.rerender(trainer(true, '/trainer/?case=OLL-27'));
   expect(screen.getByRole('heading', { name: /OLL 27 drill/ })).toBeDefined();
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); jest.restoreAllMocks(); });
 
 test('Trainer shows Options only within a drill and keeps it last beside the title', async () => {
   const view = render(<Trainer />);
@@ -187,6 +191,128 @@ test('Blitz history distinguishes totals, dates and bests per drill, and filters
   fireEvent.click(screen.getByRole('button', { name: 'OLL Blitz' }));
   expect(await screen.findByText('1 run')).toBeDefined();
   expect(view.container.querySelector('.trainer-run-time')!.textContent).toBe('12.00sBest');
+});
+test.each([
+  ['PLL', 7000, false, true],
+  ['PLL', 8000, false, false],
+  ['PLL', 9000, false, false],
+  ['PLL', 1000, true, false],
+  ['OLL', 11000, false, true],
+] as const)('finished %s run (%s ms, DNF %s) announces PB %s and immediately exposes history', async (kind, milliseconds, dnf, pb) => {
+  let receive: (event: CubeEvent) => void = () => {};
+  let stored = [...runs];
+  let completed: BlitzRun = { id: 'new-run', kind, milliseconds, dnf, date: '2026-12-08T12:00:00Z',
+    splits: [{ caseId: kind === 'PLL' ? 'T' : '27', milliseconds, recognitionMilliseconds: 1000, executionMilliseconds: milliseconds - 1000 }],
+    settings: runs[0].settings };
+  jest.mocked(loadCube).mockResolvedValue({} as Cube);
+  jest.mocked(useCubeConnection).mockReturnValue({ connection: { deviceName: 'Test cube' }, cubes: [], selected: '' } as unknown as ReturnType<typeof useCubeConnection>);
+  jest.mocked(readBlitzRuns).mockImplementation(() => stored);
+  jest.mocked(saveBlitzRun).mockImplementation(run => { stored = [run, ...stored]; });
+  jest.mocked(deleteBlitzRun).mockImplementation(id => { stored = stored.filter(run => run.id !== id); return stored; });
+  jest.mocked(cubeConnection.onEvent).mockImplementationOnce(listener => { receive = listener; return () => {}; });
+  const drill = {
+    phase: 'ready', queue: [], countdownAt: 0,
+    start() { this.phase = 'countdown'; },
+    move() { this.phase = 'complete'; },
+    tick() {}, elapsed: () => 0, result: () => completed,
+  };
+  jest.mocked(Blitz).mockImplementation(() => drill as unknown as Blitz);
+  const consoleErrors = jest.spyOn(console, 'error');
+  const view = render(<Trainer />);
+  fireEvent.click(await screen.findByRole('button', { name: `${kind} Blitz`, exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  act(() => receive({ type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null }));
+  expect(!!screen.queryByRole('article', { name: `${kind} Blitz personal best` })).toBe(pb);
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Blitz history' })).toBeDefined();
+  expect(view.container.querySelector('.trainer-run-time')!.textContent).toContain(dnf ? 'DNF' : `${(milliseconds / 1000).toFixed(2)}s`);
+  const breakdown = screen.getByText('Case breakdown').closest('details')!;
+  expect(breakdown.open).toBe(false);
+  if (pb) {
+    const notice = screen.getByRole('article', { name: `${kind} Blitz personal best` });
+    expect(notice.querySelector('.blitz-party-popper')).not.toBeNull();
+    expect(notice.querySelector('.pb-disco-ball')).toBeNull();
+    expect(notice.querySelector('.info-tip')).toBeNull();
+    expect(within(notice).queryByRole('button', { name: 'Delete blitz' })).toBeNull();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Share result' }));
+    expect((within(notice).getByLabelText('Result to share') as HTMLTextAreaElement).value).toContain(`CuberPlus ${kind} Blitz: ${(milliseconds / 1000).toFixed(2)}s`);
+    expect(screen.queryByRole('dialog', { name: `${kind} Blitz details` })).toBeNull();
+    // A later result must use the updated PB while the original notification keeps its own details.
+    completed = { ...completed, id: 'later-run', milliseconds: milliseconds + 500 };
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    act(() => receive({ type: 'MOVE', timestamp: 2, move: 'R', face: 1, direction: 0, localTimestamp: 2, cubeTimestamp: null }));
+    expect(screen.getAllByRole('article', { name: `${kind} Blitz personal best` })).toHaveLength(1);
+    fireEvent.click(within(notice).getByRole('button', { name: /View Blitz details/ }));
+    const details = screen.getByRole('dialog', { name: `${kind} Blitz details` });
+    expect(details.querySelector('p > strong')?.textContent).toBe(`${(milliseconds / 1000).toFixed(2)}s`);
+    expect(within(details).getByRole('table').querySelectorAll('tbody tr')).toHaveLength(1);
+    fireEvent.click(within(details).getByText('Run settings'));
+    expect(within(details).getByText('Yellow')).toBeDefined();
+    fireEvent.click(within(details).getByRole('button', { name: 'Close Blitz details' }));
+    fireEvent(details, new Event('close'));
+    expect(screen.queryByRole('dialog', { name: `${kind} Blitz details` })).toBeNull();
+    expect(screen.getByRole('article', { name: `${kind} Blitz personal best` })).toBe(notice);
+    const dismiss = within(notice).getByRole('button', { name: 'Dismiss Blitz personal best' });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByRole('article', { name: `${kind} Blitz personal best` })).toBeNull();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Blitz result' })).getByRole('button', { name: 'Delete blitz' }));
+    expect(stored.some(run => run.id === 'later-run')).toBe(false);
+    expect(stored.some(run => run.id === 'new-run')).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Blitz result' })).toBeNull();
+  }
+  expect(consoleErrors.mock.calls.filter(([message]) => String(message).includes('Encountered two children with the same key'))).toEqual([]);
+});
+test('deleting one history entry preserves the other drill and updates the best', async () => {
+  jest.mocked(deleteBlitzRun).mockReturnValue(runs.filter(run => run.id !== 'pll-best'));
+  const view = render(<Trainer />);
+  fireEvent.click(await screen.findByRole('button', { name: 'PLL Blitz' }));
+  const best = view.container.querySelector('.trainer-run')!;
+  fireEvent.click(best.querySelector('summary')!);
+  const remove = within(best as HTMLElement).getByRole('button', { name: 'Delete blitz' });
+  expect(remove.parentElement).toBe(within(best as HTMLElement).getByRole('button', { name: 'Share result' }).parentElement);
+  fireEvent.click(remove);
+  expect(deleteBlitzRun).toHaveBeenLastCalledWith('pll-best');
+  expect(view.container.querySelectorAll('.trainer-run')).toHaveLength(1);
+  expect(view.container.querySelector('.trainer-run-time')!.textContent).toBe('10.00sBest');
+  fireEvent.click(screen.getByRole('button', { name: 'Back to drills' }));
+  fireEvent.click(screen.getByRole('button', { name: 'OLL Blitz' }));
+  expect(view.container.querySelector('.trainer-run-time')!.textContent).toBe('12.00sBest');
+});
+test('deleting the notified PB from its details removes every view and resets the PB comparison', async () => {
+  let receive: (event: CubeEvent) => void = () => {};
+  let stored = [...runs];
+  let completed: BlitzRun = { ...runs[0], id: 'deleted-pb', milliseconds: 7000 };
+  jest.mocked(loadCube).mockResolvedValue({} as Cube);
+  jest.mocked(useCubeConnection).mockReturnValue({ connection: { deviceName: 'Test cube' }, cubes: [], selected: '' } as unknown as ReturnType<typeof useCubeConnection>);
+  jest.mocked(readBlitzRuns).mockImplementation(() => stored);
+  jest.mocked(saveBlitzRun).mockImplementation(run => { stored = [run, ...stored]; });
+  jest.mocked(deleteBlitzRun).mockImplementation(id => { stored = stored.filter(run => run.id !== id); return stored; });
+  jest.mocked(cubeConnection.onEvent).mockImplementationOnce(listener => { receive = listener; return () => {}; });
+  const drill = {
+    phase: 'ready', queue: [], countdownAt: 0,
+    start() { this.phase = 'countdown'; },
+    move() { this.phase = 'complete'; },
+    tick() {}, elapsed: () => 0, result: () => completed,
+  };
+  jest.mocked(Blitz).mockImplementation(() => drill as unknown as Blitz);
+  render(<Trainer />);
+  fireEvent.click(await screen.findByRole('button', { name: 'PLL Blitz', exact: true }));
+  const finish = () => act(() => receive({ type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  finish();
+  const notice = screen.getByRole('article', { name: 'PLL Blitz personal best' });
+  fireEvent.click(within(notice).getByRole('button', { name: /View Blitz details/ }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'PLL Blitz details' })).getByRole('button', { name: 'Delete blitz' }));
+  expect(stored).toEqual(runs);
+  expect(screen.queryByRole('dialog', { name: 'PLL Blitz details' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Blitz result' })).toBeNull();
+  expect(screen.queryByRole('article', { name: 'PLL Blitz personal best' })).toBeNull();
+  completed = { ...completed, id: 'replacement-pb', milliseconds: 7500 };
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  finish();
+  expect(screen.getByRole('article', { name: 'PLL Blitz personal best' }).textContent).toContain('7.50s');
 });
 test('history bests exclude DNFs, retain ties, and stay drill-specific when filtering', async () => {
   jest.mocked(readBlitzRuns).mockReturnValue([

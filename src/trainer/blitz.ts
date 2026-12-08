@@ -175,3 +175,8 @@ export function saveBlitzRun(run: BlitzRun) {
   const runs = readBlitzRuns();
   localStorage.setItem(BLITZ_STORAGE, JSON.stringify([run, ...runs.filter(saved => saved.id !== run.id)]));
 }
+export function deleteBlitzRun(id: string) {
+  const runs = readBlitzRuns().filter(run => run.id !== id);
+  localStorage.setItem(BLITZ_STORAGE, JSON.stringify(runs));
+  return runs;
+}

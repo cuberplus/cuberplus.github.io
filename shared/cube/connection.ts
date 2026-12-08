@@ -29,11 +29,17 @@ export class CubeConnection {
   private emit = (event: SmartCubeEvent) => {
     if (this.snapshot.calibrating && (event.type === 'MOVE' || event.type === 'FACELETS')) return;
     if (event.type === 'MOVE') {
-      if (event.serial !== undefined && event.serial === this.lastSerial) return;
-      if (event.serial !== undefined && this.lastSerial !== undefined && ((event.serial - this.lastSerial) & 255) !== 1) this.gesture = [];
+      if (event.serial !== undefined && event.serial === this.lastSerial) {
+        console.info('[Timer Bluetooth] Ignored duplicate move', { move: event.move, serial: event.serial });
+        return;
+      }
+      if (event.serial !== undefined && this.lastSerial !== undefined && ((event.serial - this.lastSerial) & 255) !== 1) {
+        console.warn('[Timer Bluetooth] Move counter gap or reset', { device: this.snapshot.connection?.deviceName, previousSerial: this.lastSerial, serial: event.serial, distance: (event.serial - this.lastSerial) & 255, move: event.move });
+        this.gesture = [];
+      }
       this.lastSerial = event.serial;
       this.gesture = [...this.gesture.slice(-5), event.move];
-      if (this.gesture.join(' ') === "R R' R R' R R'") { void this.calibrate().catch(() => {}); return; }
+      if (this.gesture.join(' ') === "R R' R R' R R'") { console.info('[Timer Bluetooth] Recalibration gesture detected'); void this.calibrate().catch(() => {}); return; }
     }
     if (event.type === 'DISCONNECT') {
       this.gesture = []; this.lastSerial = undefined;

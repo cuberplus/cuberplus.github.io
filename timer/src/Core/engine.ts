@@ -9,6 +9,7 @@ export interface Turn {
   localTimestamp: number | null; cubeTimestamp: number | null;
 }
 export interface RecordedTurn extends Turn { elapsed: number }
+type DiagnosticEvent = ({ type: 'MOVE' } & Turn) | { type: 'FACELETS'; facelets: string; serial?: number };
 export type PenaltyReason = 'over-turn' | 'inspection' | 'Under-inspected' | 'manual';
 export interface Solve {
   version: 1; appVersion?: string; id: string; session: string; createdAt: string; device: string;
@@ -75,10 +76,25 @@ export class TimerEngine {
   private started = 0; private pendingResult = false;
   private finishedAt: number | null = null;
   private inspectionStarted: number | null = null;
+  private recentEvents: DiagnosticEvent[] = [];
   constructor(readonly cube: Cube, private readonly record: (solve: Solve) => void, private readonly changed: () => void) {
     this.pattern = cube.solved();
   }
   private setPhase(phase: Phase, message: string): void { this.inspectionStarted = null; this.phase = phase; this.message = message; this.changed(); }
+  private remember(event: DiagnosticEvent): void {
+    this.recentEvents.push(event);
+    if (this.recentEvents.length > 40) this.recentEvents.shift();
+  }
+  private diagnose(reason: string, details: { invalidateResult?: boolean; dnfReason?: Solve['dnfReason'] } = {}): void {
+    const solve = this.active ?? (this.pendingResult ? this.result : null);
+    console.warn('[Timer diagnostics] ' + reason, JSON.stringify({
+      at: new Date().toISOString(), appVersion: APP_VERSION, device: this.device, phase: this.phase,
+      solveId: solve?.id, solveStatus: solve?.status, recordedMoves: solve?.moves.length ?? 0,
+      scramble: this.scramble, progress: this.progress, lastSerial: this.lastSerial,
+      expectedFacelets: this.facelets, recentEvents: this.recentEvents, ...details,
+      action: 'Copy this diagnostic and nearby [Timer Bluetooth] messages. If the physical cube is solved, use Read cube state; recalibrate as solved only after physically solving it.',
+    }));
+  }
   get facelets(): string { return this.cube.facelets(this.pattern); }
   get recovery(): string[] {
     return this.partialAllowed ? [] : simplifyMoves([...this.partial].reverse().map(inverse));
@@ -99,6 +115,8 @@ export class TimerEngine {
   connect(device: string): void {
     this.interrupt('Connection changed.');
     this.device = device; this.pendingResult = false; this.finishedAt = null; this.lastSerial = undefined;
+    this.recentEvents = [];
+    console.info('[Timer diagnostics] Connected; reading initial state', { appVersion: APP_VERSION, device });
     this.setPhase('synchronizing', 'Reading cube state. If unavailable, physically solve and confirm calibration.');
   }
   synchronize(facelets: string, serial?: number): void {
@@ -106,6 +124,7 @@ export class TimerEngine {
     this.interrupt('Cube state was resynchronized.');
     this.pattern = pattern; this.lastSerial = serial; this.pendingResult = false; this.finishedAt = null;
     this.visualizationMoves = [];
+    console.info('[Timer diagnostics] State synchronized', { device: this.device, facelets, serial });
     this.setPhase('synchronizing', 'State synchronized. Preparing scramble guidance.');
   }
   prepare(scramble: string, setup: string[] = []): void {
@@ -135,11 +154,15 @@ export class TimerEngine {
       this.cube.isSolved(this.pattern) ? 'Cube solved. Preparing a new scramble.' : 'Return the cube to solved. Follow these moves or solve it your own way.');
   }
   snapshot(facelets: string, serial?: number): void {
+    this.remember({ type: 'FACELETS', facelets, serial });
     this.cube.parse(facelets);
     if (this.phase === 'synchronizing') { this.synchronize(facelets, serial); return; }
     // A stale history snapshot must not roll back newer recorded turns.
     const distance = serial !== undefined && this.lastSerial !== undefined ? serialDistance(serial, this.lastSerial) : 0;
-    if (distance >= 240) return;
+    if (distance >= 240) {
+      console.info('[Timer diagnostics] Ignored stale cube snapshot', { serial, lastSerial: this.lastSerial, distance });
+      return;
+    }
     if ((this.phase === 'recovery' && this.result?.status === 'incomplete') ||
         (this.phase === 'recovering' && (distance > 0 || facelets !== this.facelets))) {
       this.synchronize(facelets, serial);
@@ -152,6 +175,7 @@ export class TimerEngine {
     if (facelets !== this.facelets) this.fail('Cube state differs from recorded moves. Resynchronize before continuing.');
   }
   turn(turn: Turn): void {
+    this.remember({ type: 'MOVE', ...turn });
     if (this.phase === 'ready' && !this.canStart()) return;
     if (!isMove(turn.move)) { this.fail('Unsupported face turn received.'); return; }
     if (this.phase === 'synchronizing') { this.fail('Cube turned before synchronization finished. Read its state again.'); return; }
@@ -179,6 +203,7 @@ export class TimerEngine {
       if (this.active.inspection! < this.minimumInspection * 1000) setPenalty(this.active, 'Under-inspected');
       this.inspectionStarted = null;
       this.phase = 'solving';
+      console.info('[Timer diagnostics] Solve started', { solveId: this.active.id, device: this.device, serial: turn.serial, startFacelets: this.active.startFacelets });
     }
     this.pattern = this.pattern.applyMove(turn.move);
     this.visualizationMoves.push(turn.move);
@@ -191,6 +216,7 @@ export class TimerEngine {
         this.active = null;
         this.phase = 'finished'; this.pendingResult = true; this.finishedAt = turn.hostTime;
         this.message = this.result.dnfReason === 'inspection' ? 'DNF: inspection reached 17 seconds. Your full move timeline is recorded.' : 'Solved! Your full move timeline is recorded.';
+        console.info('[Timer diagnostics] Solve finished', { solveId: this.result.id, status: this.result.status, moves: this.result.moves.length, serial: this.lastSerial, duration: this.result.duration, timingBasis: this.result.timingBasis });
         this.record(this.result);
       } else this.record(this.active);
     } else if (this.phase === 'scrambling' || this.phase === 'recovering') this.guide(turn.move, turn.hostTime);
@@ -253,12 +279,14 @@ export class TimerEngine {
   }
   interrupt(reason: string, dnfReason: NonNullable<Solve['dnfReason']> = 'solve interrupted'): void {
     if (!this.active) return;
+    this.diagnose('Solve marked incomplete: ' + reason, { dnfReason });
     Object.assign(this.active, { status: 'incomplete', reason, dnfReason: this.active.dnfReason ?? dnfReason });
     this.result = this.active;
     this.record(this.active);
     this.active = null;
   }
   fail(reason: string, invalidateResult = true, dnfReason: NonNullable<Solve['dnfReason']> = 'solve interrupted'): void {
+    this.diagnose(reason, { invalidateResult, dnfReason });
     this.finishedAt = null;
     if (invalidateResult && this.pendingResult && this.result?.status === 'complete') {
       Object.assign(this.result, { status: 'incomplete', reason, dnfReason });

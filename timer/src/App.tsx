@@ -1,9 +1,10 @@
-import { useContext, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import Navigation, { Footer, PageLocation, PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
 import { CubeButton, CubeSetupDialog, useCubeMac } from '../../shared/Components/CubeConnection';
 import { PageOptionsButton } from '../../shared/Components/PageOptionsButton';
 import { TimerEngine, inspectionPenalty, solveTime, type Solve } from './Core/engine';
+import { PB_CATEGORIES, PB_NOTIFICATION_SETTINGS, readPbNotifications, type PbNotificationMode, type PbNotifications } from './Core/pbNotifications';
 import { inverse, loadCube, movesOf, simplifyMoves, SOLVED, type Cube } from './Core/puzzle';
 import { readSessionScramblers, SESSION_SCRAMBLERS, sessionScramble, type Scrambler } from './Core/scramblers';
 import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolves, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
@@ -19,6 +20,7 @@ import { SolveTimeline } from './Components/SolveTimeline';
 import { SolveMistakes } from './Components/SolveMistakes';
 import { ReplayHighlightOptions } from '../../shared/Components/ReplayHighlightOptions';
 import { InfoTip } from '../../shared/Components/InfoTip';
+import { NotificationClose } from '../../shared/Components/NotificationClose';
 import { latestSolves } from '../../shared/Components/SolveLimit';
 import { SessionPicker } from './Components/SessionPicker';
 import { noteCloudSolve } from '../../src/cloud/backup';
@@ -116,7 +118,7 @@ export default function App() {
   const timerBreakRef = useRef(timerBreak);
   const [breakSettings, setBreakSettings] = useState(readBreakSettings);
   const [breakNow, setBreakNow] = useState(Date.now);
-  const [showEveryLongPb, setShowEveryLongPb] = useState(() => { try { return localStorage.getItem('timer-show-every-long-pb') === 'true'; } catch { return false; } });
+  const [pbNotifications, setPbNotifications] = useState(readPbNotifications);
   const allSessionsRef = useRef(allSessions); allSessionsRef.current = allSessions;
   const [historyNow, setHistoryNow] = useState(Date.now);
   useEffect(() => {
@@ -171,8 +173,8 @@ export default function App() {
   overTurnPenaltyRef.current = overTurnPenalty;
   const inspectionRef = useRef(inspection);
   inspectionRef.current = inspection;
-  const showEveryLongPbRef = useRef(showEveryLongPb);
-  showEveryLongPbRef.current = showEveryLongPb;
+  const pbNotificationsRef = useRef(pbNotifications);
+  pbNotificationsRef.current = pbNotifications;
 
   function updateHistory(items: Solve[]) { historyRef.current = items; setHistory(items); }
   function sessionGenerator(name: string): Scrambler {
@@ -255,10 +257,10 @@ export default function App() {
     try {
       const saved = JSON.parse(localStorage.getItem('timer-pb-daily-records') ?? 'null') as typeof dailyRecords.current;
       if (saved?.date === date && Array.isArray(saved.records)) {
-        saved.records.forEach(name => { if (name === 'Ao100' || name === 'Ao1000') shown.add(name); });
+        saved.records.forEach(name => { if (PB_CATEGORIES.some(category => category === name)) shown.add(name); });
       }
     } catch { /* Keep the in-memory daily limit when storage is blocked. */ }
-    const eligible = personalBestNotifications(records, shown, showEveryLongPbRef.current);
+    const eligible = personalBestNotifications(records, shown, pbNotificationsRef.current);
     dailyRecords.current = { date, records: [...shown] };
     try { localStorage.setItem('timer-pb-daily-records', JSON.stringify(dailyRecords.current)); } catch { /* The daily limit still applies until this page is closed. */ }
     return eligible;
@@ -336,6 +338,7 @@ export default function App() {
       failedSaves.current.delete(copy.id);
       if (pending.current === 0) setStorage(failedSaves.current.size ? 'Some solves not saved - export a backup now' : 'Saved locally');
     }).catch((failure: Error) => {
+      console.error('[Timer diagnostics] Solve could not be saved locally', { solveId: copy.id }, failure);
       pending.current--;
       failedSaves.current.add(copy.id);
       setStorage('Not saved - export a backup now');
@@ -363,6 +366,11 @@ export default function App() {
     window.addEventListener('timer-solve-deleted', removeSavedSolve);
     const refreshHistory = () => { void readSolves(100).then(items => { if (mounted.current) updateHistory(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }).catch(() => setError('Local history could not be refreshed.')); };
     window.addEventListener('timer-solves-changed', refreshHistory);
+    const visibilityChanged = () => console.info('[Timer diagnostics] Page visibility changed', {
+      hidden: document.hidden, phase: engine.current?.phase, solveId: engine.current?.active?.id,
+      preparing: preparing.current, bufferedEvents: queued.current.length,
+    });
+    document.addEventListener('visibilitychange', visibilityChanged);
     historyLoading.current = loadCube().then(async model => {
       if (!mounted.current) return;
       engine.current = new TimerEngine(model, record, render);
@@ -400,7 +408,7 @@ export default function App() {
       if (connection && engine.current?.phase === 'disconnected') engine.current.connect(connection.deviceName);
       receive(event);
     });
-    return () => { mounted.current = false; scrambleAbort.current?.abort(); unsubscribe(); window.removeEventListener('timer-solve-deleted', removeSavedSolve); window.removeEventListener('timer-solves-changed', refreshHistory); clearInterval(interval); checks.forEach(check => clearTimeout(check.timeout)); checks.clear(); };
+    return () => { mounted.current = false; scrambleAbort.current?.abort(); unsubscribe(); document.removeEventListener('visibilitychange', visibilityChanged); window.removeEventListener('timer-solve-deleted', removeSavedSolve); window.removeEventListener('timer-solves-changed', refreshHistory); clearInterval(interval); checks.forEach(check => clearTimeout(check.timeout)); checks.clear(); };
   }, []);
 
   useEffect(() => {
@@ -445,7 +453,7 @@ export default function App() {
       else timer.prepare(retry.current?.scramble ?? scramble, setup);
       setStatus('');
     } catch (failure) {
-      if (token === generation.current) { queued.current = []; setStatus(''); finishRetry(); timer.fail('Scramble preparation failed. Read the cube state to retry.', false); setError(failure instanceof Error ? failure.message : 'Scramble generation failed.'); }
+      if (token === generation.current) { console.error('[Timer diagnostics] Scramble preparation failed', { phase: timer.phase, initialFacelets: initial, currentFacelets: timer.facelets, bufferedEvents: queued.current.length }, failure); queued.current = []; setStatus(''); finishRetry(); timer.fail('Scramble preparation failed. Read the cube state to retry.', false); setError(failure instanceof Error ? failure.message : 'Scramble generation failed.'); }
     } finally {
       if (token === generation.current) {
         preparing.current = false; setBusy(false); queued.current.splice(0).forEach(({ event, hostTime }) => receive(event, hostTime));
@@ -561,15 +569,17 @@ export default function App() {
     else void prepareScramble();
   }
   function changeHiddenVisuals(value: HiddenVisuals) { setHiddenVisuals(value); try { localStorage.setItem('timer-hide-distracting-visuals', JSON.stringify(value)); } catch { setError('Visual preference changed, but this browser could not save the preference.'); } }
-  function changeLongPbNotifications(value: boolean) {
-    setShowEveryLongPb(value); showEveryLongPbRef.current = value;
-    try { localStorage.setItem('timer-show-every-long-pb', String(value)); }
+  function changePbNotifications(name: keyof PbNotifications, mode: PbNotificationMode) {
+    const next = { ...pbNotificationsRef.current, [name]: mode };
+    setPbNotifications(next); pbNotificationsRef.current = next;
+    try { localStorage.setItem(PB_NOTIFICATION_SETTINGS, JSON.stringify(next)); }
     catch { setError('PB notification preference changed, but this browser could not save the preference.'); }
   }
 
   async function resynchronize() {
     const timer = engine.current; if (!timer || resynchronizing.current) return;
     resynchronizing.current = true;
+    console.info('[Timer diagnostics] Requesting resynchronization', { phase: timer.phase, solveId: timer.active?.id ?? timer.result?.id, lastSerial: timer.lastSerial });
     timer.interrupt('Manual resynchronization.');
     timer.phase = 'synchronizing'; timer.message = 'Requesting a fresh physical cube state...'; render();
     try {
@@ -577,6 +587,7 @@ export default function App() {
       else await bluetooth.current.refresh();
     } catch (failure) {
       finishRetry();
+      console.error('[Timer diagnostics] Resynchronization failed', failure);
       timer.fail('Cube state could not be read. Try Read cube state again.', false);
       setError(failure instanceof Error ? failure.message : 'Cube state could not be read.');
     } finally { resynchronizing.current = false; }
@@ -718,8 +729,23 @@ export default function App() {
       </details>
       <div className="timer-option-row mt-3"><input id="over-turn-penalty" type="checkbox" className="form-check-input m-0" aria-describedby="over-turn-penalty-help" checked={overTurnPenalty} onChange={event => changePenalty('over-turn-penalty', event.target.checked)} />
         <InfoTip id="over-turn-penalty-help">{TOOLTIPS.app.overTurnPenalty}</InfoTip><label htmlFor="over-turn-penalty" className="timer-option-label">Extra-turn +2 penalty</label></div>
-      <div className="timer-option-row mt-3"><input id="long-pb-notifications" type="checkbox" className="form-check-input m-0" aria-describedby="long-pb-notifications-help" checked={showEveryLongPb} onChange={event => changeLongPbNotifications(event.target.checked)} />
-        <InfoTip id="long-pb-notifications-help">{TOOLTIPS.app.pbNotifications}</InfoTip><label htmlFor="long-pb-notifications" className="timer-option-label">Notify for every Ao100/Ao1000 PB</label></div>
+      <details className="mt-3 pb-notification-options">
+        <summary className="timer-option-row inspection-options-summary">
+          <span onClick={event => event.preventDefault()}><InfoTip id="pb-notifications-help">{TOOLTIPS.app.pbNotifications}</InfoTip></span>
+          <span className="timer-option-label">PB notifications</span>
+        </summary>
+        <div className="mt-2">
+        {PB_CATEGORIES.map(name => <fieldset key={name} className="pb-notification-row" aria-describedby="pb-notifications-help">
+          <legend className="visually-hidden">{name}</legend><span aria-hidden="true">{name}</span><div className="btn-group">
+            {(['on', 'daily', 'off'] as const).map(mode => <Fragment key={mode}>
+              <input id={`pb-${name}-${mode}`} name={`pb-${name}`} className="btn-check" type="radio" value={mode}
+                checked={pbNotifications[name] === mode} onChange={() => changePbNotifications(name, mode)} />
+              <label className="btn btn-outline-primary" htmlFor={`pb-${name}-${mode}`}>{mode === 'on' ? 'On' : mode === 'daily' ? 'Daily' : 'Off'}</label>
+            </Fragment>)}
+          </div>
+        </fieldset>)}
+        </div>
+      </details>
       <details className="mt-3">
         <summary className="visuals-summary timer-option-row">
           <input type="checkbox" className="form-check-input m-0" aria-labelledby="hide-visuals-title" aria-describedby="hide-visuals-help" checked={allVisualsHidden} ref={element => { if (element) element.indeterminate = someVisualsHidden && !allVisualsHidden; }} onClick={event => event.stopPropagation()} onChange={event => changeHiddenVisuals({ timer: event.target.checked, cube: event.target.checked, progressBar: event.target.checked })} />
@@ -735,7 +761,7 @@ export default function App() {
       {(error.startsWith('Visual preference changed') || error.startsWith('Penalty preference changed') || error.startsWith('PB notification preference changed')) && <p role="alert" className="text-warning mt-3 mb-0">{error}</p>}
     </dialog>
     {(!navigator.bluetooth || !window.isSecureContext) && <p className="alert alert-info">Bluetooth needs a supported browser and HTTPS or localhost. Try Chrome/Edge on Windows.</p>}
-    {error && <div className="alert alert-danger d-flex justify-content-between" role="alert">{error}<button className="btn-close" aria-label="Dismiss error" onClick={() => setError('')} /></div>}
+    {error && <div className="alert alert-danger pe-5" role="alert">{error}<NotificationClose label="Dismiss error" onClick={() => setError('')} /></div>}
     {!['Saved locally', 'Saving locally...'].includes(storage) && <p className="text-secondary small mb-3">{storage}</p>}
     {timerBreak && <BreakReminder timerBreak={timerBreak} history={history} drills={breakSettings.drills} remaining={Math.max(0, Math.ceil((timerBreak.until - breakNow) / 1000))} />}
     <section hidden={!!timerBreak} className={`panel timer-panel ${!connected ? 'timer-disconnected ' : ''}${timer?.phase === 'ready' ? 'ready' : ''}`}>
@@ -841,9 +867,8 @@ export default function App() {
             <span className="d-block">{streak.label} streak</span>
           </span>
         </button>
-        <div className="pb-actions"><ShareButton label="Share streak" load={() => averageSnapshot({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, true)} />
-          <button className="btn btn-sm btn-outline-light" aria-label="Dismiss daily streak"
-            onClick={() => setStreaks(current => current.filter(item => item.id !== streak.id))}>Dismiss</button></div>
+        <div className="pb-actions"><ShareButton label="Share streak" load={() => averageSnapshot({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, true)} /></div>
+        <NotificationClose label="Dismiss daily streak" onClick={() => setStreaks(current => current.filter(item => item.id !== streak.id))} />
       </div>)}
       {celebrations.map(celebration => <div key={celebration.id} className="pb-celebration" role="status" aria-label="Personal best">
       <button className="pb-open" aria-label={`View PB ${celebration.name}`} onClick={() => {
@@ -864,9 +889,8 @@ export default function App() {
         <span className="d-block">{celebration.name}: {formatTime(celebration.time, precision)}s</span>
       </span>
       </button>
-      <div className="pb-actions"><ShareButton label="Share PB" load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} />
-        <button className="btn btn-sm btn-outline-light" aria-label="Dismiss personal best"
-          onClick={() => setCelebrations(current => current.filter(item => item.id !== celebration.id))}>Dismiss</button></div>
+      <div className="pb-actions"><ShareButton label="Share PB" load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} /></div>
+      <NotificationClose label="Dismiss personal best" onClick={() => setCelebrations(current => current.filter(item => item.id !== celebration.id))} />
     </div>)}</div>}
     </main>
     <Footer />

@@ -3,8 +3,10 @@ import { connectSmartCube, type SmartCubeConnection, type SmartCubeEvent } from 
 export class BluetoothCube {
   connection: SmartCubeConnection | null = null;
   private unsubscribe: (() => void) | null = null;
+  private recentEvents: SmartCubeEvent[] = [];
   async connect(mac: string, event: (event: SmartCubeEvent) => void, connected: (connection: SmartCubeConnection) => void, status: (status: string) => void, deviceName?: string): Promise<void> {
-    const started = performance.now(), log = (message: string, details: string | SmartCubeEvent | (Partial<Pick<SmartCubeConnection, 'deviceName' | 'deviceMAC' | 'protocol' | 'capabilities'>> & { deviceId?: string; fallback?: boolean; enteredMAC?: string | null }) = '') => console.info(`[Timer Bluetooth +${Math.round(performance.now() - started)}ms] ${message}`, details);
+    this.recentEvents = [];
+    const started = performance.now(), log = (message: string, details: string | number | SmartCubeEvent | (SmartCubeEvent & { receivedAt: number }) | (Partial<Pick<SmartCubeConnection, 'deviceName' | 'deviceMAC' | 'protocol' | 'capabilities'>> & { deviceId?: string; fallback?: boolean; enteredMAC?: string | null }) = '') => console.info(`[Timer Bluetooth +${Math.round(performance.now() - started)}ms] ${message}`, details);
     const connection = await connectSmartCube({
       deviceName,
       onStatus: message => { log('Connection stage', message); status(message); },
@@ -17,8 +19,18 @@ export class BluetoothCube {
     this.connection = connection; try { if (connection.deviceMAC) { localStorage.setItem('timer-last-cube-mac', connection.deviceMAC); log('Remembered verified MAC', connection.deviceMAC); } } catch (failure) { console.warn('[Timer Bluetooth] Could not remember MAC; connection can continue', failure); }
     log('Library connection verified', { deviceName: connection.deviceName, deviceMAC: connection.deviceMAC, protocol: connection.protocol, capabilities: connection.capabilities }); connected(connection);
     const subscription = connection.events$.subscribe({
-      next: sample => { if (sample.type !== 'GYRO') event(sample); },
-      error: failure => { console.error('[Timer Bluetooth] Cube event stream failed', failure); event({ type: 'DISCONNECT', timestamp: performance.now() }); }, complete: () => log('Cube event stream closed'),
+      next: sample => {
+        if (sample.type === 'GYRO') return;
+        if (sample.type !== 'FACELETS' || sample.source !== 'moves') {
+          this.recentEvents.push({ ...sample });
+          if (this.recentEvents.length > 40) this.recentEvents.shift();
+        }
+        if (sample.type === 'FACELETS' && sample.source !== 'moves') log('Physical cube snapshot received', { ...sample, receivedAt: performance.now() });
+        if (sample.type === 'BATTERY') log('Battery level', sample.batteryLevel);
+        if (sample.type === 'DISCONNECT') console.warn('[Timer Bluetooth] Cube disconnected unexpectedly', JSON.stringify({ device: connection.deviceName, protocol: connection.protocol, recentEvents: this.recentEvents }));
+        event(sample);
+      },
+      error: failure => { console.error('[Timer Bluetooth] Cube event stream failed', failure); console.warn('[Timer Bluetooth] Last cube events', JSON.stringify(this.recentEvents)); event({ type: 'DISCONNECT', timestamp: performance.now() }); }, complete: () => log('Cube event stream closed'),
     });
     this.unsubscribe = () => subscription.unsubscribe(); log('Subscribed to cube events');
     if (connection.capabilities.facelets) { log('Sending REQUEST_FACELETS'); await connection.sendCommand({ type: 'REQUEST_FACELETS' }); log('REQUEST_FACELETS write completed'); }
@@ -29,7 +41,12 @@ export class BluetoothCube {
     console.info('[Timer Bluetooth] Refresh: sending REQUEST_FACELETS'); await this.connection.sendCommand({ type: 'REQUEST_FACELETS' }); console.info('[Timer Bluetooth] Refresh write completed');
   }
   async calibrate(): Promise<void> {
-    if (this.connection?.capabilities.reset) await this.connection.sendCommand({ type: 'REQUEST_RESET' });
+    const reset = !!this.connection?.capabilities.reset;
+    console.info('[Timer Bluetooth] Recalibrating as solved', { device: this.connection?.deviceName, hardwareReset: reset });
+    try {
+      if (reset) await this.connection!.sendCommand({ type: 'REQUEST_RESET' });
+      console.info('[Timer Bluetooth] Recalibration completed', { hardwareReset: reset });
+    } catch (failure) { console.error('[Timer Bluetooth] Hardware recalibration failed', failure); throw failure; }
   }
   async disconnect(): Promise<void> {
     console.info('[Timer Bluetooth] Disconnect requested', { deviceName: this.connection?.deviceName, hasConnection: !!this.connection });

@@ -1,4 +1,5 @@
 import { getDnfReason, getPenaltyReasons, solveTime, type Solve } from '../Core/engine';
+import { defaultPbNotifications } from '../Core/pbNotifications';
 import { Cube, isMove, movesOf } from '../Core/puzzle';
 import { analyzeCFOP, CFOP_STEPS, cfopFrame, cfopTiming, elapsedAt, f2lPair } from '../Analysis/cfop';
 import { movingAverages } from '../../../shared/statistics/averages';
@@ -260,10 +261,10 @@ export function newPersonalBests(previous: Solve[], solve: Solve): { name: strin
     return typeof time === 'number' && improves(time, typeof stat.best === 'number' ? stat.best : null) ? [{ name: stat.name, time }] : [];
   });
 }
-export function personalBestNotifications(records: ReturnType<typeof newPersonalBests>, shown: Set<string>, showEveryLongPb = false): ReturnType<typeof newPersonalBests> {
+export function personalBestNotifications(records: ReturnType<typeof newPersonalBests>, shown: Set<string>, settings = defaultPbNotifications): ReturnType<typeof newPersonalBests> {
   return records.filter(record => {
-    if (record.name !== 'Ao100' && record.name !== 'Ao1000') return true;
-    if (shown.has(record.name) && !showEveryLongPb) return false;
+    const mode = settings[record.name as keyof typeof settings];
+    if (!mode || mode === 'off' || mode === 'daily' && shown.has(record.name)) return false;
     shown.add(record.name);
     return true;
   });

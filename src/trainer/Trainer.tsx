@@ -7,7 +7,7 @@ import { CubeView } from '../../timer/src/Components/CubeView';
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import CaseImage from '../database/CaseImage';
 import { InfoTip } from '../../shared/Components/InfoTip';
-import { Blitz, BLITZ_SETTINGS_STORAGE, readBlitzRuns, readBlitzSettings, saveBlitzRun, type BlitzKind, type BlitzRun, type BlitzSettings } from './blitz';
+import { Blitz, BLITZ_SETTINGS_STORAGE, deleteBlitzRun, readBlitzRuns, readBlitzSettings, saveBlitzRun, type BlitzKind, type BlitzRun, type BlitzSettings } from './blitz';
 import { BlitzCaseImage } from './BlitzCaseImage';
 import { CasePractice } from './CasePractice';
 import { findTrainingCase } from './cases';
@@ -20,6 +20,8 @@ import { OrientationFlashcards } from './OrientationFlashcards';
 import { DrillBackButton } from './DrillBackButton';
 import { TOOLTIPS } from '../../shared/tooltips';
 import { ShareResult } from './ShareResult';
+import { BlitzPersonalBests } from './BlitzPersonalBests';
+import { NotificationClose } from '../../shared/Components/NotificationClose';
 
 const seconds = (milliseconds: number) => `${formatMilliseconds(milliseconds)}s`;
 const recordedTime = (milliseconds?: number) => milliseconds === undefined ? 'Not recorded' : seconds(milliseconds);
@@ -36,9 +38,16 @@ export default function Trainer() {
   const [settings, setSettings] = useState(readBlitzSettings);
   const [error, setError] = useState(''), [status, setStatus] = useState('');
   const [runs, setRuns] = useState<BlitzRun[]>([]), [result, setResult] = useState<BlitzRun | null>(null);
+  const runsRef = useRef<BlitzRun[] | null>(null);
+  const [personalBests, setPersonalBests] = useState<BlitzRun[]>([]);
+  const [selectedRun, setSelectedRun] = useState<BlitzRun | null>(null);
+  const blitzAction = useRef<HTMLButtonElement>(null);
+  const trainerTitle = useRef<HTMLHeadingElement>(null);
   const [unsaved, setUnsaved] = useState(false);
   const optionsDialog = useRef<HTMLDialogElement>(null), drillOptionsDialog = useRef<HTMLDialogElement>(null);
+  const detailsDialog = useRef<HTMLDialogElement>(null);
   usePageDialog(optionsDialog, false);
+  usePageDialog(detailsDialog, !!selectedRun);
   const [, render] = useReducer((value: number) => value + 1, 0);
   const drill = useRef<Blitz | null>(null);
   useEffect(() => {
@@ -52,7 +61,7 @@ export default function Trainer() {
   useEffect(() => {
     mounted.current = true;
     void loadCube().then(loaded => { if (mounted.current) setCube(loaded); }).catch(() => { if (mounted.current) setError('The cube could not load. Reload to try again.'); });
-    try { setRuns(readBlitzRuns()); } catch { setError('Saved Blitz results could not be read. New results will not overwrite them.'); }
+    try { runsRef.current = readBlitzRuns(); setRuns(runsRef.current); } catch { setError('Saved Blitz results could not be read. New results will not overwrite them.'); }
     const unsubscribe = cubeConnection.onEvent(event => receive(event));
     return () => { mounted.current = false; unsubscribe(); };
   }, []);
@@ -62,12 +71,24 @@ export default function Trainer() {
     }
   }, [visible]);
   function persist(run: BlitzRun) {
-    try { saveBlitzRun(run); setRuns(readBlitzRuns()); setUnsaved(false); setError(''); }
+    try { saveBlitzRun(run); runsRef.current = readBlitzRuns(); setRuns(runsRef.current); setUnsaved(false); setError(''); }
     catch { setUnsaved(true); setError('Your result is shown below, but could not be saved in this browser.'); }
+  }
+  function removeRun(run: BlitzRun) {
+    const remaining = deleteBlitzRun(run.id);
+    runsRef.current = remaining; setRuns(remaining);
+    if (selectedRun?.id === run.id) { detailsDialog.current?.close(); setSelectedRun(null); }
+    if (result?.id === run.id) { setResult(null); setUnsaved(false); if (unsaved) setError(''); }
+    setPersonalBests(items => items.filter(item => item.id !== run.id));
+    (blitzAction.current ?? trainerTitle.current)?.focus();
   }
   function finishDrill() {
     if (drill.current?.phase !== 'complete') return;
-    const run = drill.current.result(); setResult(run); persist(run); drill.current = null;
+    const run = drill.current.result();
+    const pb = !run.dnf && runsRef.current !== null && runsRef.current.every(previous => previous.kind !== run.kind || previous.dnf || previous.milliseconds > run.milliseconds);
+    setStatus('');
+    if (pb) setPersonalBests(items => [...items, run]);
+    setResult(run); persist(run); drill.current = null;
   }
   function receive(event: CubeEvent) {
     if (event.type === 'CALIBRATE') {
@@ -105,7 +126,7 @@ export default function Trainer() {
   return <div className="cuberplus-page trainer-page">
     <header className="cuberplus-header"><Navigation current="trainer" /></header>
     <main className="container py-4 trainer-main">
-      <div className="page-heading"><h1 className="route-heading">Trainer</h1><div className="page-actions">
+      <div className="page-heading"><h1 ref={trainerTitle} tabIndex={-1} className="route-heading">Trainer</h1><div className="page-actions">
       <CubeConnectionMenu />
       {(mode || kind) && <PageOptionsButton open={() => (mode ? drillOptionsDialog : optionsDialog).current?.showModal()} />}
       </div></div>
@@ -131,7 +152,7 @@ export default function Trainer() {
           {busy && <div className="trainer-drill-controls">
             {current?.phase === 'running' && <><button type="button" className="btn btn-outline-secondary" onClick={() => { current.retry(performance.now()); render(); }}>Retry case</button>
               <button type="button" className="btn btn-outline-secondary" onClick={() => { current.skip(performance.now()); finishDrill(); render(); }}>Skip case</button></>}
-            <button type="button" className="btn btn-danger" onClick={() => { current.phase = 'cancelled'; setStatus('Blitz aborted. No result saved.'); render(); }}>Stop drill</button>
+            <button ref={blitzAction} type="button" className="btn btn-danger" onClick={() => { current.phase = 'cancelled'; setStatus('Blitz aborted. No result saved.'); render(); }}>Stop drill</button>
             <InfoTip>{TOOLTIPS.trainer.retryAndSkip}</InfoTip>
           </div>}
           {!!previews.length && <div className="trainer-case-queue" aria-label="Current and upcoming cases">
@@ -148,7 +169,7 @@ export default function Trainer() {
               algorithm={`${entry!.preAuf ?? ''} ${entry!.algorithm} ${entry!.postAuf ?? ''}`.trim()} />}
           </>}
           {!busy && (!connected || !cube) && <p id="blitz-prerequisite" role="status">{!connected ? 'Connect a smart cube above to start Blitz.' : 'Loading puzzle tools...'}</p>}
-          {!busy ? <button className="btn btn-primary align-self-center" aria-describedby={!connected || !cube ? 'blitz-prerequisite' : undefined} disabled={!connected || !cube} onClick={() => {
+          {!busy ? <button ref={blitzAction} className="btn btn-primary align-self-center" aria-describedby={!connected || !cube ? 'blitz-prerequisite' : undefined} disabled={!connected || !cube} onClick={() => {
             try { drill.current = new Blitz(cube!, kind, Math.random, settings); drill.current.start(performance.now()); }
             catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not start Blitz.'); return; }
             setResult(null); setUnsaved(false); setError(''); setStatus(''); render();
@@ -158,9 +179,9 @@ export default function Trainer() {
       {!mode && kind && status && <p role="status" className="mt-3">{status}</p>}
       {error && <p role="alert" className="mt-3">{error}</p>}
       {result && <section className="card p-3 mt-4" aria-label="Blitz result"><h3>Blitz complete: {result.dnf ? 'DNF' : seconds(result.milliseconds)}</h3>
-        <ShareResult run={result} />
+        <ShareResult run={result} onDelete={() => removeRun(result)} />
         {unsaved && <button className="btn btn-primary" onClick={() => persist(result)}>Retry saving result</button>}
-        <Splits run={result} cube={cube} />
+        <details className="mt-3"><summary>Case breakdown</summary><Splits run={result} cube={cube} /></details>
       </section>}
       {!mode && kind && !!visibleRuns.length && <section className="mt-4 trainer-history">
         <div className="d-flex align-items-baseline justify-content-between gap-2 mb-3"><h3 className="h5 mb-0">Blitz history</h3><span className="text-secondary small">{visibleRuns.length} {visibleRuns.length === 1 ? 'run' : 'runs'}</span></div>
@@ -170,10 +191,20 @@ export default function Trainer() {
             <strong className="trainer-run-time">{run.dnf ? 'DNF' : seconds(run.milliseconds)}{!run.dnf && run.milliseconds === best[run.kind] && <span className="trainer-best">Best</span>}</strong>
             <time dateTime={run.date} title={new Date(run.date).toLocaleString()}>{relativeTime(run.date)}</time>
           </summary>
-          <div className="trainer-run-content"><ShareResult run={run} /><Splits run={run} cube={cube} /></div>
+          <div className="trainer-run-content"><ShareResult run={run} onDelete={() => removeRun(run)} /><Splits run={run} cube={cube} /></div>
         </details>)}
       </section>}
     </main><Footer />
+    <dialog ref={detailsDialog} className="panel blitz-details-dialog" aria-labelledby="blitz-details-title" onClose={() => setSelectedRun(null)}>
+      {selectedRun && <>
+        <h1 id="blitz-details-title" className="h3 pe-5">{selectedRun.kind} Blitz details</h1>
+        <NotificationClose label="Close Blitz details" autoFocus onClick={() => detailsDialog.current?.close()} />
+        <p><strong>{selectedRun.dnf ? 'DNF' : seconds(selectedRun.milliseconds)}</strong> <time dateTime={selectedRun.date}>{new Date(selectedRun.date).toLocaleString()}</time></p>
+        <ShareResult key={`share-${selectedRun.id}`} run={selectedRun} onDelete={() => removeRun(selectedRun)} />
+        <Splits key={`splits-${selectedRun.id}`} run={selectedRun} cube={cube} />
+      </>}
+    </dialog>
+    <BlitzPersonalBests runs={personalBests} visible={visible} dismiss={id => setPersonalBests(items => items.filter(run => run.id !== id))} open={setSelectedRun} returnFocus={blitzAction} />
   </div>;
 }
 function BlitzClock({ blitz, result, changed }: { blitz: Blitz | null; result: BlitzRun | null; changed: () => void }) {

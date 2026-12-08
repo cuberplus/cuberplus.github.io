@@ -89,7 +89,7 @@ export const TOOLTIPS = {
     newScramble: "New scramble",
     inspection: "Inspection starts when scrambling finishes. The 15-second rule adds +2 at 15 seconds and DNF at 17 seconds. Starting before the configured minimum adds +2 with the reason Under-inspected. These rules work independently, and penalties stack. Readiness display replaces the clock with Keep inspecting until the minimum is reached, then Ready; penalties still apply.",
     overTurnPenalty: "Apply +2 for an extra turn within 0.5 seconds after finishing.",
-    pbNotifications: "When off, show each of these PB notifications at most once per day.",
+    pbNotifications: "Choose separately for each record: On celebrates every new personal best, Daily celebrates at most once per local calendar day, and Off hides notifications. Records are still saved in every mode.",
     solvingVisuals: "Choose which visuals to hide while solving.",
     cubeSetup: "Choose a saved cube in Cube setup, connect, then follow the highlighted scramble. New cube? Add it in Options. Saved solves can be browsed without a connection.",
     records: "Records use all saved solves in the selected session, regardless of the recent-solves limit. Enable Show all sessions in site Options to combine sessions. Retry attempts do not count toward records.",

@@ -5,6 +5,7 @@ import { TimerEngine, setPenalty, type Solve } from '../../timer/src/Core/engine
 import { parseCsv } from '../../smartcubeanalyzer/src/Data/CsvParser';
 import { Cube, inverse, loadCube, SOLVED } from '../../timer/src/Core/puzzle';
 import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPersonalBests, numberedSolves, personalBestNotifications, readSolveIds, readSolves, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession, validateBackup } from '../../timer/src/Data/storage';
+import { defaultPbNotifications } from '../../timer/src/Core/pbNotifications';
 import { readTimerData } from '../../timer/src/Analysis/analyzer-data';
 import { APP_VERSION } from '@cuberplus/navigation';
 
@@ -613,9 +614,23 @@ test('every short PB is eligible, while each long-average PB is eligible only on
 test('every long-average PB can be shown without losing the daily ledger when the option is turned off', () => {
   const records = ['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'].map(name => ({ name, time: 10000 }));
   const shown = new Set<string>();
-  expect(personalBestNotifications(records, shown, true)).toEqual(records);
-  expect(personalBestNotifications(records, shown, true)).toEqual(records);
-  expect(personalBestNotifications(records, shown, false).map(record => record.name)).toEqual(['Single', 'Ao5', 'Ao12']);
+  const settings = { ...defaultPbNotifications, Ao100: 'on', Ao1000: 'on' } as const;
+  expect(personalBestNotifications(records, shown, settings)).toEqual(records);
+  expect(personalBestNotifications(records, shown, settings)).toEqual(records);
+  expect(personalBestNotifications(records, shown, defaultPbNotifications).map(record => record.name)).toEqual(['Single', 'Ao5', 'Ao12']);
+});
+
+test('all record categories independently support On, Daily, and Off without consuming disabled daily slots', () => {
+  const records = ['Single', 'Ao5', 'Ao12', 'Ao100', 'Ao1000'].map(name => ({ name, time: 10000 }));
+  for (const record of records) {
+    const shown = new Set<string>();
+    expect(personalBestNotifications([record], shown, { ...defaultPbNotifications, [record.name]: 'off' })).toEqual([]);
+    expect(shown.size).toBe(0);
+    const daily = { ...defaultPbNotifications, [record.name]: 'daily' };
+    expect(personalBestNotifications([record], shown, daily)).toEqual([record]);
+    expect(personalBestNotifications([record], shown, daily)).toEqual([]);
+    expect(personalBestNotifications([record], shown, { ...daily, [record.name]: 'on' })).toEqual([record]);
+  }
 });
 
 test('current and best singles respect the latest attempt while averages exclude active recordings', () => {
