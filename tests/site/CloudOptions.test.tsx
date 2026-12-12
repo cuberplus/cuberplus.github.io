@@ -1,13 +1,15 @@
 import { act, fireEvent, render, screen, cleanup, within } from '@testing-library/react';
 import { CloudNotice, CloudOptions } from '../../src/cloud/CloudOptions';
-import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, restoreNow } from '../../src/cloud/backup';
+import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, ignoreCloudMessage, restoreNow } from '../../src/cloud/backup';
+import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
+import { PageLocation, PageVisible } from '@cuberplus/navigation';
 
 let mockCloudChanged: () => void;
 jest.mock('../../src/cloud/backup', () => ({
   cloudState: jest.fn(), subscribeCloud: (listener: () => void) => { mockCloudChanged = listener; return () => {}; },
   configureCloud: jest.fn(), connectCloud: jest.fn(), disconnectCloud: jest.fn(),
   backupNow: jest.fn(), restoreNow: jest.fn(async () => false),
-  dismissCloudMessage: jest.fn(), initializeCloud: jest.fn(async () => {}),
+  dismissCloudMessage: jest.fn(), ignoreCloudMessage: jest.fn(), initializeCloud: jest.fn(async () => {}),
 }));
 const initial = {
   provider: 'google' as const, every100: false, onPb: false, pending: 0, lastBackup: null,
@@ -59,13 +61,51 @@ test('in-flight operations disable controls and pending counts are visible', () 
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.getByText('87 / 100 new solves since the last successful backup')).toBeDefined();
 });
-test('automatic backup failures are dismissible and link to reconnection options', () => {
+test('automatic backup failures offer a dismiss button and a gear link to backup options', () => {
   jest.mocked(cloudState).mockReturnValue({ ...initial, error: true, message: 'Reconnect to send pending backups.' });
   render(<CloudNotice />);
   expect(screen.getByRole('alert').textContent).toContain('Reconnect');
-  expect(screen.getByRole('link', { name: 'Open backup options' }).getAttribute('href')).toBe('/options/');
+  const options = screen.getByRole('link', { name: 'Options', exact: true });
+  expect(options.getAttribute('href')).toBe('/options/?section=cloud');
+  expect(options.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss cloud backup notification' }));
   expect(dismissCloudMessage).toHaveBeenCalledTimes(1);
+});
+test('a cloud options deep link opens the section and repeated requests reopen it', () => {
+  const view = render(<PageLocation.Provider value="/options/"><CloudOptions /></PageLocation.Provider>);
+  const toggle = screen.getByRole('button', { name: 'Cloud backup', exact: true });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  view.rerender(<PageLocation.Provider value="/options/?section=cloud"><CloudOptions /></PageLocation.Provider>);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  act(() => window.dispatchEvent(new Event('cuberplus-open-cloud-options')));
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
+test('a hidden options page does not open or focus until it becomes visible', () => {
+  const renderPage = (visible: boolean) => <PageVisible.Provider value={visible}>
+    <PageLocation.Provider value="/options/?section=cloud"><CloudOptions /></PageLocation.Provider>
+  </PageVisible.Provider>;
+  const view = render(renderPage(false));
+  const toggle = screen.getByRole('button', { name: 'Cloud backup', exact: true });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  view.rerender(renderPage(true));
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
+test('signed-out errors offer sign-in and a persistent 100-solve ignore shortcut in the shared stack', () => {
+  jest.mocked(cloudState).mockReturnValue({ ...initial, connected: false, error: true, message: 'Sign in to back up.' });
+  render(<NotificationsProvider><CloudNotice /><Notifications>
+    <Notification label="Personal best" dismissLabel="Dismiss PB" dismiss={() => {}}>New PB</Notification>
+  </Notifications></NotificationsProvider>);
+  const region = screen.getByRole('region', { name: 'Notifications' });
+  expect(region.children).toHaveLength(2);
+  expect(region.getAttribute('popover')).toBe('manual');
+  expect(within(region).getByRole('alert').classList.contains('notification-card')).toBe(true);
+  expect(within(region).getByRole('status').classList.contains('notification-card')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in to Google' }));
+  expect(connectCloud).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Ignore' }));
+  expect(ignoreCloudMessage).toHaveBeenCalledTimes(1);
 });
 test('notification advances by elapsed time, never moves backwards on re-estimation, and only completes after success', () => {
   jest.useFakeTimers();
@@ -75,6 +115,7 @@ test('notification advances by elapsed time, never moves backwards on re-estimat
       ...initial, busy: true, message: 'Checking existing cloud backup...', backupProgress: progress,
     });
     render(<CloudNotice />);
+    expect(document.querySelector('.backup-indicator--working')).not.toBeNull();
     const bar = screen.getByRole('progressbar', { name: 'Cloud backup progress' });
     expect(bar.tagName).toBe('PROGRESS');
     expect(bar.getAttribute('max')).toBe('100');
@@ -95,6 +136,9 @@ test('notification advances by elapsed time, never moves backwards on re-estimat
     act(() => mockCloudChanged());
     expect(bar.getAttribute('value')).toBe('100');
     expect(screen.getByText('100% complete - 12,345 solves')).toBeDefined();
+    expect(screen.getByText('Backup complete')).toBeDefined();
+    expect(document.querySelector('.backup-indicator--working')).toBeNull();
+    expect(document.querySelector('.backup-indicator--done')).not.toBeNull();
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
 });

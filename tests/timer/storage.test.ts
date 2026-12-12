@@ -4,7 +4,7 @@ import { jest } from '@jest/globals';
 import { TimerEngine, setPenalty, type Solve } from '../../timer/src/Core/engine';
 import { parseCsv } from '../../smartcubeanalyzer/src/Data/CsvParser';
 import { Cube, inverse, loadCube, SOLVED } from '../../timer/src/Core/puzzle';
-import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPersonalBests, numberedSolves, personalBestNotifications, readSolveIds, readSolves, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession, validateBackup } from '../../timer/src/Data/storage';
+import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPersonalBests, numberedSolves, personalBestNotifications, readSolveIds, readSolves, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession, validateBackup } from '../../timer/src/Data/storage';
 import { defaultPbNotifications } from '../../timer/src/Core/pbNotifications';
 import { readTimerData } from '../../timer/src/Analysis/analyzer-data';
 import { APP_VERSION } from '@cuberplus/navigation';
@@ -457,16 +457,17 @@ test.each([5, 12, 100, 1000])('rolling Ao%s recovers between DNF and valid windo
       .sort((a, b) => a - b).slice(trim, -trim);
     return kept.reduce((sum, value) => sum + value, 0) / kept.length;
   });
-  const best = Math.min(...means), stats = sessionStats(solves).find(stat => stat.name === `Ao${count}`)!;
+  const bestStart = means.reduce((best, value, index) => Math.round(value) <= Math.round(means[best]) ? index : best, 0);
+  const best = means[bestStart], stats = sessionStats(solves).find(stat => stat.name === `Ao${count}`)!;
   expect(means[0]).toBe(Infinity);
   expect(Number.isFinite(best)).toBe(true);
   expect(stats.current).toBe('DNF');
   expect(stats.best).toBeCloseTo(best, 7);
   const details = averageDetails(solves, count, true)!;
   expect(details.time).toBeCloseTo(best, 7);
-  expect(details.solves.map(item => item.solve.id)).toEqual(solves.slice(means.indexOf(best), means.indexOf(best) + count).reverse().map(solve => solve.id));
+  expect(details.solves.map(item => item.solve.id)).toEqual(solves.slice(bestStart, bestStart + count).reverse().map(solve => solve.id));
   const reversed = sessionStats(solves.slice().reverse()).find(stat => stat.name === `Ao${count}`)!;
-  expect(reversed.best).toBeCloseTo(best, 7);
+  expect(Math.round(reversed.best as number)).toBe(Math.round(best));
   const current = average(solves.slice().reverse(), count);
   if (Number.isFinite(means.at(-1)!)) expect(current).toBeCloseTo(means.at(-1)!, 7);
   else expect(current).toBe('DNF');
@@ -544,14 +545,41 @@ test('a slower newest Ao12 does not re-celebrate an unchanged historical PB due 
   expect(newPersonalBests(previous, solve)).toEqual([]);
 });
 
-test('newest-window PB comparison ignores floating-point ties but preserves real fractional improvements', () => {
+test('newest-window PB comparison ignores sub-millisecond improvements but preserves millisecond improvements', () => {
   const seed = sample();
   const previous = Array.from({ length: 12 }, (_, i) => ({ ...seed, id: `previous-${i}`, duration: 12000.1 }));
   expect(newPersonalBests(previous, { ...seed, duration: 12000.1 - 1e-9 })).toEqual([]);
   const varied = previous.map((solve, i) => ({ ...solve, duration: i === 0 ? 11000 : i === 1 ? 13000 : solve.duration }));
   const improved = newPersonalBests(varied, { ...seed, duration: 12000.09 });
-  expect(improved.map(record => record.name)).toEqual(['Ao5', 'Ao12']);
-  expect(improved.find(record => record.name === 'Ao12')!.time).toBeCloseTo(12000.099, 7);
+  expect(improved).toEqual([]);
+  expect(newPersonalBests(varied, { ...seed, duration: 11990 }).map(record => record.name)).toEqual(['Ao5', 'Ao12']);
+});
+
+test.each([5, 12, 100, 1000])('tied Ao%s records retain the earliest window at millisecond precision', count => {
+  const seed = sample();
+  const solves = Array.from({ length: count + 1 }, (_, i) => ({
+    ...seed, id: `solve-${i}`, duration: i === 0 ? 9999.99 : 10000.1,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, count - i)).toISOString(),
+  }));
+  expect(averageDetails(solves, count, true)!.solves.map(item => item.solve.id))
+    .toEqual(solves.slice(1).reverse().map(solve => solve.id));
+  expect(newPersonalBests(solves.slice(1), solves[0])).toEqual([]);
+});
+
+test.each([
+  [10000.3, 10, false],
+  [9900, 9.999, true],
+  [10090, 10.001, false],
+])('Ao100 with a %s ms new solve rounds to %s seconds and PB=%s', (duration, expected, isPb) => {
+  const seed = sample();
+  const previous = Array.from({ length: 100 }, (_, i) => ({
+    ...seed, id: `old-${i}`, duration: i < 5 ? 9000 : i < 10 ? 11000 : 10000.4,
+    createdAt: new Date(Date.UTC(2026, 0, 1) - i * 1000).toISOString(),
+  }));
+  const solve = { ...seed, id: 'new', duration, createdAt: new Date(Date.UTC(2026, 0, 1) + 1000).toISOString() };
+  expect(recordTime(average(previous, 100) as number)).toBe(10);
+  expect(recordTime(average([solve, ...previous], 100) as number)).toBe(expected);
+  expect(newPersonalBests(previous, solve).some(record => record.name === 'Ao100')).toBe(isPb);
 });
 
 test('PB checks read older solve times only for previous records, not for the newest windows', () => {

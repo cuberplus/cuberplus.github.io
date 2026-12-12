@@ -8,6 +8,7 @@ import { pairEmojis } from '../../../shared/cube/f2l';
 import { SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { SolveMistakes } from './SolveMistakes';
 import { SolveTimeline } from './SolveTimeline';
+import { TPSChart } from './TPSChart';
 import { CaseModal } from '../../../src/database/CaseModal';
 import { sourceLabel } from '../Data/csvImport';
 import { InfoTip } from '../../../shared/Components/InfoTip';
@@ -34,7 +35,8 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   const [deleteError, setDeleteError] = useState('');
   const [caseKey, setCaseKey] = useState('');
   const [analysisError, setAnalysisError] = useState('');
-  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [mistakesOpen, setMistakesOpen] = useState(false);
+  const [tpsOpen, setTpsOpen] = useState(false);
   const reanalyze = (crossOverride: number | undefined) => {
     try { setAnalysisError(''); change?.(reanalyzeSolve(solve, cube, crossOverride)); }
     catch (failure) { setAnalysisError(failure instanceof Error ? failure.message : 'Unable to analyze solve.'); }
@@ -61,6 +63,12 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
     setCursor(playhead.current);
   };
   const dismiss = () => { dialog.current?.close(); close(); };
+  const seekTime = (time: number) => {
+    setPlaying(false); setSeekVersion(version => version + 1);
+    playhead.current = Math.max(0, Math.min(solve.duration, time));
+    setCursor(playhead.current);
+    setPosition(timestamps.filter(stamp => stamp <= playhead.current).length);
+  };
   async function removeSolve() {
     if (!window.confirm('Are you sure you want to delete this solve? This cannot be undone.')) return;
     setDeleting(true); setDeleteError('');
@@ -172,10 +180,13 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
       }) : <span className="small text-secondary">{step.empty}</span>}
     </div>)}</div>
     </details><InfoTip>{TOOLTIPS.replay.timeline}</InfoTip></div>
+      <div className="replay-disclosure-row replay-section"><details className="replay-disclosure" onToggle={event => setTpsOpen(event.currentTarget.open)}><summary>TPS Chart</summary>
+        {tpsOpen && <TPSChart cube={cube} solve={solve} cursor={cursor} seek={seekTime} />}
+      </details><InfoTip>{TOOLTIPS.replay.tps}</InfoTip></div>
     {solve.status === 'incomplete' && <p className="text-warning mt-2" aria-label="Penalty reason">DNF reason: {getDnfReason(solve)}</p>}
     {!!solve.penalty && <p className="text-warning mt-2" aria-label="Penalty reason">+{solve.penalty / 1000} {solve.penalty === 2000 ? 'reason' : 'reasons'}: {getPenaltyReasons(solve).join(', ')}</p>}
     {solve.reason && solve.reason !== 'Solve aborted by user.' && <p className="text-secondary small mt-2">{solve.reason}</p>}
-    <details className="replay-disclosure replay-section" onToggle={event => setInsightsOpen(event.currentTarget.open)}><summary>Insights</summary>{insightsOpen && <SolveMistakes cube={cube} solve={solve} history={history} />}</details>
+    <details className="replay-disclosure replay-section" onToggle={event => setMistakesOpen(event.currentTarget.open)}><summary>Mistakes</summary>{mistakesOpen && <SolveMistakes cube={cube} solve={solve} history={history} />}</details>
     {change && <div className="replay-disclosure-row replay-section"><details className="replay-disclosure"><summary>Analysis settings</summary>
     <div className="d-flex gap-2 align-items-center flex-wrap mt-3">
       <button className="btn btn-outline-primary" disabled={deleting} onClick={() => reanalyze(solve.crossOverride)}>Re-run analysis</button>

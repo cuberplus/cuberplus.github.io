@@ -3,7 +3,7 @@
   "name": "CuberPlus",
   "short_name": "CuberPlus",
   "description": "Smart-cube timing, solve analysis, and practice worksheets.",
-  "start_url": "/",
+  "start_url": "/timer/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#091e29",

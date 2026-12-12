@@ -119,6 +119,47 @@ test('feedback yields before analysis and handles invalid recordings without an 
   expect(container.textContent).toContain('Solve mistakes could not be assessed.');
 });
 
+test('TPS Chart follows solution moves, lazily shows per-step TPS, and seeks via step cards without resuming playback', async () => {
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class { observe() {} disconnect() {} } });
+  const solution = scramble.split(' ').reverse().map(inverse).join(' ');
+  const solve = recording(scramble, `R U U' R' ${solution}`);
+  await draw(solve);
+  const disclosures = Array.from(container.querySelectorAll('.replay-disclosure-row details'));
+  const disclosure = disclosures.find(element => element.querySelector('summary')?.textContent === 'TPS Chart')!;
+  expect(disclosures[disclosures.indexOf(disclosure) - 1].querySelector('summary')!.textContent).toBe('Solution moves');
+  expect(container.querySelector('.tps-chart')).toBeNull();
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')); });
+  expect(container.querySelector('svg[aria-label="Turning speed over the solve"]')).not.toBeNull();
+  expect(container.querySelector('.tps-mistake title')?.textContent).toContain('Sequence undo');
+  expect(container.querySelector('.tps-events, .tps-seek, .tps-chart details, .tps-chart table')).toBeNull();
+  const cards = Array.from(container.querySelectorAll<HTMLButtonElement>('.tps-step'));
+  expect(cards).toHaveLength(7);
+  const f2l = cards.find(card => card.textContent?.includes('F2L Pair 1'))!;
+  expect(f2l.textContent).toContain('TPS');
+  expect(f2l.querySelector('.tps-step-turns')!.textContent).toMatch(/^\d+ turns$/);
+  expect(f2l.querySelector('.tps-step-seconds')!.textContent).toMatch(/^\d+\.\d{3}s$/);
+  expect(f2l.querySelector('.tps-step-result')!.textContent).toMatch(/^\d+\.\d{2}TPS$/);
+  expect(f2l.querySelector('path')!.getAttribute('d')).not.toBe('');
+  expect(container.querySelector('.tps-overall')).not.toBeNull();
+  expect(container.querySelector('.tps-chart input[type="checkbox"]')).toBeNull();
+  await act(async () => f2l.click());
+  const crossEnd = analyzeCFOP(solve, cube).ends[0];
+  expect(container.querySelector('.replay-position')!.textContent).toContain(`${crossEnd}/${solve.moves.length} moves`);
+  expect(f2l.getAttribute('aria-current')).toBe('step');
+  expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Play')).toBe(true);
+  await act(async () => { disclosure.open = false; disclosure.dispatchEvent(new Event('toggle')); });
+  expect(container.querySelector('.tps-chart')).toBeNull();
+});
+
+test('TPS Chart explains why untimed imported recordings are unavailable', async () => {
+  const solve = recording('R', '');
+  await act(async () => root.render(createElement(Replay, { cube, solve, close, readOnly: true })));
+  const disclosure = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'TPS Chart')!;
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')); });
+  expect(disclosure.textContent).toContain('requires a recording with valid move timestamps');
+  expect(disclosure.querySelector('.tps-seek')).toBeNull();
+});
+
 function recording(scramble: string, solution: string, status: Solve['status'] = 'complete'): Solve {
   const moves = solution.split(/\s+/).filter(Boolean).map((move, index) => ({
     move, elapsed: index * 100, hostTime: index * 100, localTimestamp: index * 100, cubeTimestamp: null,
@@ -131,8 +172,8 @@ function recording(scramble: string, solution: string, status: Solve['status'] =
 }
 async function draw(solve: Solve, change?: (solve: Solve) => void) {
   await act(async () => root.render(createElement(Replay, { cube, solve, close, change, precision: 3 })));
-  const insights = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Insights')!;
-  if (!insights.open) await act(async () => { insights.open = true; insights.dispatchEvent(new Event('toggle')); });
+  const mistakes = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Mistakes')!;
+  if (!mistakes.open) await act(async () => { mistakes.open = true; mistakes.dispatchEvent(new Event('toggle')); });
   await feedbackReady();
 }
 async function feedbackReady() {
@@ -219,7 +260,7 @@ test('received replays hide Share independently of read-only Analyzer preview pe
   await draw(solve);
   expect(share()).toBeDefined();
 });
-test('Analyzer fetches only the requested solve and loads history only when Insights opens', async () => {
+test('Analyzer fetches only the requested solve and loads history only when Mistakes opens', async () => {
   const solve = recording('R', "R'");
   await saveSolves(Array.from({ length: 250 }, (_, i) => ({ ...solve, id: i ? `other-${i}` : solve.id })));
   const readAll = jest.spyOn(IDBObjectStore.prototype, 'getAll');
@@ -229,8 +270,8 @@ test('Analyzer fetches only the requested solve and loads history only when Insi
   expect(readOne).toHaveBeenCalledWith(solve.id);
   expect(readAll).not.toHaveBeenCalled();
   expect(container.querySelector('[aria-label="Solve mistakes"]')).toBeNull();
-  const insights = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Insights')!;
-  await act(async () => { insights.open = true; insights.dispatchEvent(new Event('toggle')); });
+  const mistakes = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Mistakes')!;
+  await act(async () => { mistakes.open = true; mistakes.dispatchEvent(new Event('toggle')); });
   await waitFor(() => expect(readAll).toHaveBeenCalled());
   await feedbackReady();
 });
@@ -241,8 +282,8 @@ test('temporary CSV replays retain reanalysis, cross selection and mistake feedb
   await act(async () => root.render(createElement(AnalyzerReplay, { id: preview.id, preview, close })));
   await waitFor(() => expect(container.querySelector('[aria-label="Base cross color"]')).not.toBeNull());
   expect(container.querySelector('[aria-label="Solve mistakes"]')).toBeNull();
-  const insights = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Insights')!;
-  await act(async () => { insights.open = true; insights.dispatchEvent(new Event('toggle')); });
+  const mistakes = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Mistakes')!;
+  await act(async () => { mistakes.open = true; mistakes.dispatchEvent(new Event('toggle')); });
   await feedbackReady();
   expect(container.querySelector('[aria-label="Solve mistakes"]')!.textContent).toContain('Single-move undo');
   for (const text of ['+2', 'DNF', 'Delete', 'Retry']) expect(Array.from(container.querySelectorAll('button,a')).some(button => button.textContent === text)).toBe(false);

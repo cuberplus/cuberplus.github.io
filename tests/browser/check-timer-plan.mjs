@@ -109,9 +109,9 @@ try {
     const replay = page.getByRole('dialog', { name: 'Solve replay', exact: true });
     await expect(replay.locator('.replay-scramble')).toBeVisible();
     expect(await replay.locator('.replay-scramble').evaluate(node => node.tagName)).toBe('DIV');
-    const insights = replay.locator('details').filter({ has: page.locator('summary', { hasText: /^Insights/ }) });
-    expect(await insights.getAttribute('open')).toBeNull();
-    await insights.locator('summary').click();
+    const mistakes = replay.locator('details').filter({ has: page.locator('summary', { hasText: /^Mistakes/ }) });
+    expect(await mistakes.getAttribute('open')).toBeNull();
+    await mistakes.locator('summary').click();
     await expect(replay.getByRole('region', { name: 'Solve mistakes', exact: true })).not.toContainText('Analyzing solve mistakes', { timeout: 30000 });
     const link = replay.locator('[aria-label="Solve mistakes"] button.btn-link:not(.info-tip)').first();
     if (await link.count()) {

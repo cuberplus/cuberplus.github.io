@@ -7,7 +7,7 @@ import { deserialize, serialize } from 'node:v8';
 import { IDBFactory } from 'fake-indexeddb';
 import type { SmartCubeEvent } from 'smartcube-web-bluetooth';
 import { getPenaltyReasons, setPenalty, type Solve } from '../../timer/src/Core/engine';
-import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, sessionStats, solveEndDate } from '../../timer/src/Data/storage';
+import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats, solveEndDate } from '../../timer/src/Data/storage';
 import { loadCube, SOLVED, Cube, inverse, isMove, movesOf, locations, sameAxis, simplifyMoves, crossRotation, generateStageScramble } from '../../timer/src/Core/puzzle';
 import { PageLocation, SettingsProvider } from '@cuberplus/navigation';
 import { relativeTime } from '../../timer/src/Data/relativeTime';
@@ -52,7 +52,7 @@ await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ B
 } }));
 await jest.unstable_mockModule('../../timer/src/Data/storage', () => ({
   saveSolves: save, deleteSolve: erase, updateSession: changeSession, readSolves: read, recoverLocalSolves: async () => recovered,
-  cubeastCSV, averageDetails, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, sessionStats: statistics, solveEndDate, turns: countTurns,
+  cubeastCSV, averageDetails, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats: statistics, solveEndDate, turns: countTurns,
   formatTime: (ms: number, precision: 2 | 3 = 2) => (ms / 1000).toFixed(precision),
 }));
 await jest.unstable_mockModule('../../src/cloud/userBackup', () => ({
@@ -69,7 +69,7 @@ await jest.unstable_mockModule('../../timer/src/Components/Replay', () => ({
     change && createElement('button', { onClick: () => change(setPenalty({ ...solve }, 'manual', !getPenaltyReasons(solve).includes('manual'))) }, 'Toggle manual +2'),
     change && createElement('button', { onClick: () => change({ ...solve, status: solve.dnfReason === 'manual' ? 'complete' : 'incomplete', dnfReason: solve.dnfReason === 'manual' ? undefined : 'manual' }) }, 'Toggle manual DNF')),
 }));
-const { default: App } = await import('../../timer/src/App');
+const { default: App, MetricTrend } = await import('../../timer/src/App');
 const { default: Options } = await import('../../src/Pages/Options/Options');
 const { cubeConnection } = await import('../../shared/cube/connection');
 const app = (options = false) => createElement(SettingsProvider, null, createElement(App), options && createElement(Options));
@@ -1125,7 +1125,7 @@ test('successive PBs stay separately visible, while long-average notices reset a
   await act(async () => jest.advanceTimersByTime(501));
   expect(container.querySelector('[aria-label="Personal best"]')?.textContent).toContain('Single: 0.60s');
   for (const name of ['Ao5', 'Ao12', 'Ao100', 'Ao1000']) {
-    expect(container.querySelector('[aria-label="Solve notifications"]')?.textContent).toContain(`${name}:`);
+    expect(container.querySelector('[aria-label="Notifications"]')?.textContent).toContain(`${name}:`);
   }
   expect(container.querySelectorAll('[aria-label="Personal best"]')).toHaveLength(5);
   await act(async () => resolveNext('F L2'));
@@ -1168,7 +1168,7 @@ test.each([
   localStorage.setItem('timer-pb-daily-records', saved);
   await finishFirst();
   await act(async () => jest.advanceTimersByTime(501));
-  const text = container.querySelector('[aria-label="Solve notifications"]')!.textContent!;
+  const text = container.querySelector('[aria-label="Notifications"]')!.textContent!;
   expect(text).toContain('Single: 0.60s');
   expect(text).toContain('Ao5:');
   expect(text).toContain('Ao12:');
@@ -1359,11 +1359,22 @@ test.each([false, true])('single replay links include a current DNF when all att
   }
 });
 
+test('best single opens the earliest tied PB even when a later solve is faster below a millisecond', async () => {
+  const earliest = historySolve(1, 10000.4, 2), latest = historySolve(2, 10000.1, 2);
+  await showHistory([earliest, latest]);
+  await click('View best Single');
+  expect(container.querySelector('[aria-label="Solve replay"]')?.getAttribute('data-solve-id')).toBe(earliest.id);
+});
+
 test.each([5, 12, 100, 1000])('current and best Ao%s open their exact windows with the correct number of exclusions', async count => {
   const solves = Array.from({ length: count + 2 }, (_, i) => historySolve(i + 1, 10000 + i * 100, 2));
   await showHistory([...solves, historySolve(count + 3, 1, 2, 'Retries'), historySolve(count + 4, 1, 2, 'Default', 'active')]);
   for (const kind of ['current', 'best']) {
     await click(`View ${kind} Ao${count}`);
+    const date = container.querySelector('.average-heading [aria-label="Average date"]')!;
+    expect(date.getAttribute('datetime')).toBe(solveEndDate(solves[(kind === 'current' ? 2 : 0) + count - 1]).toISOString());
+    expect(date.className).toBe('small text-secondary');
+    expect(date.parentElement?.querySelector('h2')).not.toBeNull();
     const rows = container.querySelectorAll('[aria-label="Average solves"] tbody tr');
     expect(rows).toHaveLength(count);
     expect(Array.from(container.querySelectorAll('[aria-label="Average solves"] thead th'), cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS']);
@@ -2348,6 +2359,16 @@ test('current Single and rolling averages compare with the preceding solve and d
   expect(container.querySelector('.metric-trend--slower')!.getAttribute('aria-label')).toBe('Slower than previous');
   await showHistory([historySolve(2, 1000, 0, 'Default', 'incomplete'), historySolve(1, 1000, 0)]);
   expect(container.querySelector('.metric-trend--slower')).not.toBeNull();
+});
+
+test.each([
+  [10000.1, 10000.4, 'Equal to previous'],
+  [10000.4, 10000.1, 'Equal to previous'],
+  [10000.6, 10000.4, 'Slower than previous'],
+  [10000.4, 10000.6, 'Faster than previous'],
+])('trend compares %s and %s at millisecond precision', async (current, previous, label) => {
+  await act(async () => root.render(createElement(MetricTrend, { current: current as number, previous: previous as number })));
+  expect(container.querySelector('.metric-trend')!.getAttribute('aria-label')).toBe(label);
 });
 
 test('recent solves share the summary row, show the latest five session solves newest first, and open replay', async () => {

@@ -137,7 +137,7 @@ try {
   await replay.getByRole('combobox', { name: 'Base cross color' }).selectOption('0');
   await replay.getByRole('button', { name: 'Re-run analysis', exact: true }).click();
   await expect(replay.getByRole('combobox', { name: 'Base cross color' })).toHaveValue('0');
-  await replay.locator('summary').filter({ hasText: /^Insights$/ }).click();
+  await replay.locator('summary').filter({ hasText: /^Mistakes$/ }).click();
   await expect(replay.locator('[aria-label="Solve mistakes"]')).not.toContainText('Analyzing solve mistakes', { timeout: 30000 });
   await expect(replay.locator('[aria-label="Solve mistakes"]')).not.toContainText('could not be assessed');
   expect(await analysis.evaluate(async () => (await (await import('/timer/src/Data/storage.ts')).readSolves()).length)).toBe(1);

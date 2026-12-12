@@ -3,7 +3,7 @@ import { connectProvider, disconnectProvider, isConfigured, isConnected, prepare
 import { readSettings, restoreSettings, validateSettings, type Settings } from './backupSettings';
 import { BackupEstimate, type BackupProgress } from './backupEstimate';
 export { settingKeys } from './backupSettings';
-type Progress = { pending: string[]; pbs: string[]; lastBackup: Partial<Record<Provider, string>> };
+type Progress = { pending: string[]; pbs: string[]; lastBackup: Partial<Record<Provider, string>>; ignored?: string[] };
 type CloudBackup = {
   format: 'cuberplus-cloud-v1'; savedAt: string;
   timer: { format: string; solves: { id: string }[] };
@@ -25,6 +25,7 @@ function progress(): Progress {
       pending: [...new Set((Array.isArray(saved?.pending) ? saved.pending : []).filter(id => typeof id === 'string'))],
       pbs: [...new Set((Array.isArray(saved?.pbs) ? saved.pbs : []).filter(id => typeof id === 'string'))],
       lastBackup: saved?.lastBackup && typeof saved.lastBackup === 'object' ? saved.lastBackup : {},
+      ...(Array.isArray(saved?.ignored) ? { ignored: [...new Set(saved.ignored.filter(id => typeof id === 'string'))] } : {}),
     };
   } catch { return { pending: [], pbs: [], lastBackup: {} }; }
 }
@@ -44,6 +45,12 @@ export function subscribeCloud(listener: () => void): () => void {
   return () => { window.removeEventListener(changed, listener); window.removeEventListener('storage', listener); };
 }
 export function dismissCloudMessage(): void { message = ''; emit(); }
+export function ignoreCloudMessage(): void {
+  try {
+    saveProgress({ ...progress(), ignored: [] });
+    message = ''; backupProgress = null; error = false; emit();
+  } catch { report(new Error('Could not save the backup reminder preference.')); }
+}
 function report(failure: Error): void {
   backupProgress = null; message = failure.message || 'Cloud backup failed. Your local data is still available.'; error = true; emit();
 }
@@ -74,7 +81,10 @@ export async function connectCloud(): Promise<void> {
   if (busy) return;
   busy = true; backupProgress = null; message = 'Connecting...'; error = false; emit();
   try {
-    await connectProvider(selectedProvider()); message = `Connected to ${providerNames[selectedProvider()]}.`;
+    await connectProvider(selectedProvider());
+    const saved = progress();
+    if (saved.ignored) { delete saved.ignored; saveProgress(saved); }
+    message = `Connected to ${providerNames[selectedProvider()]}.`;
   } catch (failure) { report(failure instanceof Error ? failure : new Error('Cloud sign-in failed.')); }
   finally { busy = false; emit(); }
   if (!error) await automaticBackup();
@@ -171,6 +181,7 @@ async function backUp(provider: Provider): Promise<void> {
     const saved = progress(), covered = new Set([...solves.map(solve => solve.id), ...observed.pending, ...observed.pbs]);
     saved.pending = saved.pending.filter(id => !covered.has(id)); saved.pbs = saved.pbs.filter(id => !covered.has(id));
     saved.lastBackup[provider] = savedAt;
+    delete saved.ignored;
     try { saveProgress(saved); }
     catch { throw new Error('Backup uploaded, but this browser could not save the backup date or reset its counter.'); }
     advance(`Backed up ${solves.length.toLocaleString()} solves to ${providerNames[provider]}.`);
@@ -208,11 +219,16 @@ export const backupNow = (): Promise<boolean> => operate('backup');
 export const restoreNow = (): Promise<boolean> => operate('restore');
 function automaticDue(): boolean {
   const saved = progress();
+  if (saved.ignored) return false;
   return (read('cuberplus-cloud-auto-100') === 'true' && saved.pending.length >= 100) ||
     (read('cuberplus-cloud-auto-pb') === 'true' && saved.pbs.length > 0);
 }
 async function automaticBackup(): Promise<void> {
   if (busy || !automaticDue()) return;
+  if (!isConnected(selectedProvider())) {
+    report(new Error('Sign in to Google to back up your pending solves. Your solves are saved on this device.'));
+    return;
+  }
   await backupNow();
 }
 export async function noteCloudSolve(solve: Pick<Solve, 'id' | 'status'>, records: { name: string }[]): Promise<void> {
@@ -220,6 +236,10 @@ export async function noteCloudSolve(solve: Pick<Solve, 'id' | 'status'>, record
   if (solve.status === 'active' || (!every100 && !onPb)) return;
   try {
     const saved = progress();
+    if (saved.ignored && !saved.pending.includes(solve.id)) {
+      saved.ignored.push(solve.id);
+      if (saved.ignored.length >= 100) delete saved.ignored;
+    }
     saved.pending = [...new Set([...saved.pending, solve.id])];
     if (onPb && records.some(record => ['Single', 'Ao5', 'Ao12'].includes(record.name))) saved.pbs = [...new Set([...saved.pbs, solve.id])];
     saveProgress(saved); emit();

@@ -99,15 +99,16 @@ try {
       }
       const footer = page.getByRole('contentinfo');
       await expect(footer).toHaveCount(1);
-      expect(await footer.textContent()).toBe(`CuberPlus ${APP_VERSION}`);
+      expect(await footer.textContent()).toBe(`\u00a9 CuberPlus 2026 \u00b7 ${APP_VERSION}`);
       await footer.scrollIntoViewIfNeeded();
       const footerGeometry = () => footer.evaluate(element => {
         const range = document.createRange();
-        range.selectNodeContents(element);
+        range.selectNodeContents(element.querySelector(':scope > span'));
         const text = range.getBoundingClientRect();
         const style = getComputedStyle(element);
         return {
-          center: Math.round(text.x + text.width / 2 - document.documentElement.clientWidth / 2) || 0,
+          left: Math.round(text.x),
+          socialRight: Math.round(document.documentElement.clientWidth - element.querySelector('.cuberplus-footer-socials').getBoundingClientRect().right),
           bottom: Math.round(document.documentElement.scrollHeight - (element.getBoundingClientRect().bottom + scrollY)) || 0,
           font: style.font, color: style.color, padding: style.padding,
           afterContent: element.previousElementSibling.getBoundingClientRect().bottom <= element.getBoundingClientRect().top,
@@ -116,7 +117,7 @@ try {
       });
       footerReference ??= await footerGeometry();
       await expect.poll(footerGeometry).toEqual(footerReference);
-      await expect.poll(footerGeometry).toMatchObject({ center: 0, bottom: 0, padding: '24px', afterContent: true, fillsViewport: true });
+      await expect.poll(footerGeometry).toMatchObject({ left: 24, socialRight: 24, bottom: 0, padding: '24px', afterContent: true, fillsViewport: true });
       await page.evaluate(() => scrollTo(0, 0));
       console.log(`PASS matching header and Timer palette: ${route} at ${width}px`);
     }

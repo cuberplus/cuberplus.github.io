@@ -1,5 +1,6 @@
 import { getDnfReason, getPenaltyReasons, solveTime, type Solve } from '../Core/engine';
 import { defaultPbNotifications } from '../Core/pbNotifications';
+import { solveEndDate } from '../Core/solveDate';
 import { Cube, isMove, movesOf } from '../Core/puzzle';
 import { analyzeCFOP, CFOP_STEPS, cfopFrame, cfopTiming, elapsedAt, f2lPair } from '../Analysis/cfop';
 import { movingAverages } from '../../../shared/statistics/averages';
@@ -7,6 +8,8 @@ import { calendarDay, STREAK_TARGETS, streakLabel, streakWindows } from '../../.
 import { validImported } from './csvImport';
 import { analysisKey } from '../Analysis/analysis';
 import type { KPattern, KTransformation } from 'cubing/kpuzzle';
+
+export { solveEndDate } from '../Core/solveDate';
 
 const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
   const request = indexedDB.open('smart-cube-timer', 2);
@@ -206,15 +209,23 @@ export const backupData = (solves: Solve[]) => ({
 });
 export const backupJSON = (solves: Solve[], settings?: Record<string, string | null | undefined>): string =>
   JSON.stringify({ ...backupData(solves), ...(settings === undefined ? {} : { settings }) });
-// Ignore sub-nanosecond rounding noise in rolling sums.
-const improves = (time: number, best: number | null): boolean => best === null || time < best - 1e-6;
+export const recordTime = (milliseconds: number): number => Number((milliseconds / 1000).toFixed(3));
+const improves = (time: number, best: number | null): boolean => best === null || recordTime(time) < recordTime(best);
 const averageValue = (solve: Solve): number => solve.status === 'complete' ? solveTime(solve) : Infinity;
 const averageResult = (time: number | null): number | 'DNF' | null => time === Infinity ? 'DNF' : time;
+function earliestBest(values: number[]): number {
+  let best = 0, bestTime = Infinity;
+  values.forEach((value, index) => {
+    const time = recordTime(value);
+    // History is newest-first; equal displayed times belong to the older result.
+    if (time <= bestTime) { best = index; bestTime = time; }
+  });
+  return best;
+}
 function rollingAverages(values: number[], count: number): { current: number | null; best: number | null; bestStart: number } {
   if (values.length < count || count < 3) return { current: null, best: null, bestStart: 0 };
   const averages = movingAverages(values, count);
-  let bestStart = 0;
-  averages.forEach((time, index) => { if (improves(time, averages[bestStart])) bestStart = index; });
+  const bestStart = earliestBest(averages);
   return { current: averages[0], best: averages[bestStart], bestStart };
 }
 export const average = (solves: Solve[], count: number): number | 'DNF' | null => averageResult(rollingAverages(solves.filter(s => s.status !== 'active').slice(0, count).map(averageValue), count).current);
@@ -243,7 +254,7 @@ export function sessionStats(solves: Solve[]): { name: string; current: number |
   const finished = solves.filter(s => s.status !== 'active'), values = finished.map(averageValue), latest = finished[0];
   const records = finished.every(solve => solve.session !== 'Retries') ? values : finished.filter(solve => solve.session !== 'Retries').map(averageValue);
   return [
-    { name: 'Single', current: !latest ? null : latest.status === 'complete' ? solveTime(latest) : 'DNF', best: averageResult(records.length ? records.reduce((best, value) => Math.min(best, value), Infinity) : null) },
+    { name: 'Single', current: !latest ? null : latest.status === 'complete' ? solveTime(latest) : 'DNF', best: averageResult(records.length ? records[earliestBest(records)] : null) },
     ...[5, 12, 100, 1000].map(count => {
       const { current, best } = rollingAverages(values, count);
       return { name: `Ao${count}`, current: averageResult(current), best: averageResult(records === values ? best : rollingAverages(records, count).best) };
@@ -269,7 +280,6 @@ export function personalBestNotifications(records: ReturnType<typeof newPersonal
     return true;
   });
 }
-export const solveEndDate = (solve: Solve): Date => new Date(solve.imported?.endDate ?? Date.parse(solve.createdAt) + (solve.moves.at(-1)?.elapsed ?? solve.duration));
 export function dailyStreak(solves: Solve[], date = new Date()): { current: number; best: number; hasToday: boolean } {
   const today = calendarDay(date), days = solves.filter(solve => solve.status !== 'active').map(solve => calendarDay(solveEndDate(solve)));
   const { current, best } = streakWindows(days, today);

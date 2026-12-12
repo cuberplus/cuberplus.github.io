@@ -119,13 +119,15 @@ try {
   await page.getByRole('button', { name: 'Back up now' }).click();
   const progress = page.getByRole('progressbar', { name: 'Cloud backup progress' });
   await expect(progress).toHaveAttribute('max', '100');
-  await expect(page.locator('aside[role="status"]')).toContainText('Checking existing cloud backup');
+  const notice = page.getByRole('region', { name: 'Notifications', exact: true }).getByRole('status', { name: 'Cloud backup', exact: true });
+  await expect(notice).toContainText('Checking existing cloud backup');
+  await expect(page.locator('.backup-indicator--working')).toBeVisible();
   const firstValue = Number(await progress.getAttribute('value'));
   await expect.poll(async () => Number(await progress.getAttribute('value'))).toBeGreaterThan(firstValue);
   expect(Number(await progress.getAttribute('value'))).toBeLessThan(100);
   releaseDownload();
-  await expect(page.locator('aside[role="status"]')).toContainText('Uploading 3 solves');
-  await expect(page.locator('aside[role="status"]')).toContainText(/Estimated \d+% - 3 solves/);
+  await expect(notice).toContainText('Uploading 3 solves');
+  await expect(notice).toContainText(/Estimated \d+% - 3 solves/);
   const uploadValue = Number(await progress.getAttribute('value'));
   await expect.poll(async () => Number(await progress.getAttribute('value'))).toBeGreaterThan(uploadValue);
   for (const width of [1440, 390, 320]) {
@@ -142,7 +144,9 @@ try {
     }
   }
   releaseUpload();
-  await expect(page.locator('aside[role="status"]')).toContainText('Backed up 3 solves');
+  await expect(notice).toContainText('Backed up 3 solves');
+  await expect(page.locator('.backup-indicator--done')).toBeVisible();
+  await expect(notice).toContainText('Backup complete');
   await expect(progress).toHaveAttribute('value', '100');
   expect(uploads).toBe(1);
   expect(uploaded.timer.solves.map(solve => solve.id).sort()).toEqual(['cloud-only', 'local-only', 'shared']);

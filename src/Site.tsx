@@ -3,6 +3,7 @@ import { links, PageLocation, PageVisible, SettingsProvider, type Tool } from '@
 import { useInstall } from './pwa/pwa';
 import { CloudNotice } from './cloud/CloudOptions';
 import { useScreenWakeLock } from '../timer/src/Hooks/useScreenWakeLock';
+import { NotificationsProvider } from '../shared/Components/Notifications';
 
 const pages = {
   home: lazy(() => import('./Pages/Home/Home')),
@@ -27,7 +28,7 @@ function currentAddress() {
 
 export default function Site() {
   useScreenWakeLock();
-  return <SettingsProvider><Router /></SettingsProvider>;
+  return <SettingsProvider><NotificationsProvider><Router /></NotificationsProvider></SettingsProvider>;
 }
 function Router() {
   useInstall();

@@ -186,12 +186,12 @@ describe('specific mistake reasons', () => {
 
     test('reused wide tokens respect each AUF face and changed recordings', () => {
         const tokens = ['Rw', "Rw'"];
-        expect(analyzeMoveMistakes(tokens, new Set(['r']))).toEqual([{ kind: 'singleUndo', auf: true, wastedMoves: 2 }]);
-        expect(analyzeMoveMistakes(tokens)).toEqual([{ kind: 'singleUndo', auf: false, wastedMoves: 2 }]);
+        expect(analyzeMoveMistakes(tokens, new Set(['r']))).toEqual([{ kind: 'singleUndo', auf: true, wastedMoves: 2, startIndex: 0, endIndex: 1 }]);
+        expect(analyzeMoveMistakes(tokens)).toEqual([{ kind: 'singleUndo', auf: false, wastedMoves: 2, startIndex: 0, endIndex: 1 }]);
         tokens[1] = '???';
         expect(analyzeMoveMistakes(tokens)).toEqual([]);
         tokens[1] = "Rw'";
-        expect(analyzeMoveMistakes(tokens, new Set(['r']))).toEqual([{ kind: 'singleUndo', auf: true, wastedMoves: 2 }]);
+        expect(analyzeMoveMistakes(tokens, new Set(['r']))).toEqual([{ kind: 'singleUndo', auf: true, wastedMoves: 2, startIndex: 0, endIndex: 1 }]);
         expect(analyzeMoveMistakes(['R' + '9'.repeat(400), "R'"])).toEqual([]);
     });
 
@@ -211,10 +211,10 @@ describe('specific mistake reasons', () => {
     });
 
     test('counts maximal inverse sequences as multi-move undos, without also tagging their nested single undo', () => {
-        expect(analyzeMoveMistakes(['R', 'U', "U'", "R'"])).toEqual([{ kind: 'sequenceUndo', auf: false, wastedMoves: 4 }]);
-        expect(analyzeMoveMistakes(['R', 'U', 'F', "F'", "U'", "R'"])).toEqual([{ kind: 'sequenceUndo', auf: false, wastedMoves: 6 }]);
+        expect(analyzeMoveMistakes(['R', 'U', "U'", "R'"])).toEqual([{ kind: 'sequenceUndo', auf: false, wastedMoves: 4, startIndex: 0, endIndex: 3 }]);
+        expect(analyzeMoveMistakes(['R', 'U', 'F', "F'", "U'", "R'"])).toEqual([{ kind: 'sequenceUndo', auf: false, wastedMoves: 6, startIndex: 0, endIndex: 5 }]);
         expect(analyzeMoveMistakes(['R', "R'", 'R', "R'"])).toEqual([
-            { kind: 'singleUndo', auf: false, wastedMoves: 2 }, { kind: 'singleUndo', auf: false, wastedMoves: 2 },
+            { kind: 'singleUndo', auf: false, wastedMoves: 2, startIndex: 0, endIndex: 1 }, { kind: 'singleUndo', auf: false, wastedMoves: 2, startIndex: 2, endIndex: 3 },
         ]);
         expect(classify([makeStep(StepName.Cross, 3, { moves: "R U U' R' F F'" })])).toEqual(['sequenceUndo', 'singleUndo']);
         expect(classify([makeStep(StepName.PLL, 3, { moves: "U U U' U'" })])).toContain('sequenceUndo');

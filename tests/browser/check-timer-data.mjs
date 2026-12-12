@@ -281,7 +281,7 @@ try {
     expect(await replay.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await replay.locator('summary').filter({ hasText: /^Insights/ }).click();
+  await replay.locator('summary').filter({ hasText: /^Mistakes/ }).click();
   await expect(replay.getByRole('region', { name: 'Solve mistakes', exact: true })).toBeVisible();
   const footer = replay.locator(':scope > :last-child');
   await footer.getByText('Recording details', { exact: true }).click();

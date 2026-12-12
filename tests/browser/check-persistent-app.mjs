@@ -69,7 +69,7 @@ try {
     const manifest = await (await fetch('/manifest.webmanifest')).json();
     return { scope: registration.scope, start: manifest.start_url, manifestScope: manifest.scope };
   });
-  expect(registration).toEqual({ scope: `${base}/`, start: '/', manifestScope: '/' });
+  expect(registration).toEqual({ scope: `${base}/`, start: '/timer/', manifestScope: '/' });
   await visit(page, 'Timer');
   const simulator = page.getByText('Try simulated cube', { exact: true });
   await expect(simulator).toBeEnabled({ timeout: 60000 });

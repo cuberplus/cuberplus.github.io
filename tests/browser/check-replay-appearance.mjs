@@ -49,7 +49,7 @@ try {
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     const spacing = await replay.locator('summary').evaluateAll(summaries => summaries
-      .filter(summary => ['Solution moves', 'Insights', 'Analysis settings'].includes(summary.textContent))
+      .filter(summary => ['Solution moves', 'Mistakes', 'Analysis settings'].includes(summary.textContent))
       .map(summary => {
         const section = summary.closest('.replay-section');
         const style = getComputedStyle(section), heading = getComputedStyle(summary);

@@ -3,6 +3,7 @@ import Navigation, { Footer, PageLocation, SettingsContext } from '@cuberplus/na
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { Replay } from '../../timer/src/Components/Replay';
 import { AverageDialog } from '../../timer/src/Components/AverageDialog';
+import { solveEndDate } from '../../timer/src/Core/solveDate';
 import { readShare } from './drive';
 import type { Snapshot } from './snapshot';
 import type { Solve } from '../../timer/src/Core/engine';
@@ -29,7 +30,7 @@ export default function SharedPage() {
       {!data && !error && <p role="status">Loading shared snapshot...</p>}
       {error && <p role="alert">{error}</p>}
       {snapshot && <>
-        {snapshot.kind !== 'solve' ? <AverageDialog rows={snapshot.rows} time={snapshot.time} precision={precision} view={setSolve} close={close}
+        {snapshot.kind !== 'solve' ? <AverageDialog rows={snapshot.rows.map(row => ({ ...row, date: solveEndDate(row.solve).getTime() }))} time={snapshot.time} precision={precision} view={setSolve} close={close}
             title={snapshot.kind === 'collection' ? 'Shared solves' : undefined} />
           : data && <Replay key={snapshot.rows[0].solve.id} cube={data.cube} solve={snapshot.rows[0].solve} history={snapshot.rows.map(row => row.solve)} close={close} readOnly canShare={false} precision={precision} />}
         {solve && data && <Replay key={solve.id} cube={data.cube} solve={solve} history={snapshot.rows.map(row => row.solve)} close={() => setSolve(null)} readOnly canShare={false} precision={precision} />}

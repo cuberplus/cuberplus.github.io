@@ -4,9 +4,13 @@ import { render, screen, within } from '@testing-library/react';
 import App from '../../src/Pages/Home/Home';
 import Navigation, { APP_VERSION } from '@cuberplus/navigation';
 
-test('the homepage footer contains only the shared CuberPlus version', () => {
+test('the homepage footer contains copyright, shared version and social icons', () => {
   render(<App />);
-  expect(screen.getByRole('contentinfo').textContent).toBe(`CuberPlus ${APP_VERSION}`);
+  const footer = screen.getByRole('contentinfo');
+  expect(footer.textContent).toBe(`\u00a9 CuberPlus 2026 \u00b7 ${APP_VERSION}`);
+  expect(within(footer).getByRole('link', { name: 'CuberPlus on Discord' }).getAttribute('href')).toBe('https://discord.gg/ft7tmsSWs');
+  expect(within(footer).getByRole('link', { name: 'CuberPlus on GitHub' }).getAttribute('href')).toBe('https://github.com/CuberPlus/cuberplus.github.io');
+  expect(footer.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
 });
 
 test.each(['home', 'timer', 'smartcubeanalyzer', 'scrambler', 'database', 'trainer', 'options'] as const)(
@@ -65,7 +69,7 @@ test('the brand and skip link remain alongside the shared navigation', () => {
   ]);
   expect(links[0].getAttribute('aria-current')).toBe('page');
   expect(links.slice(1).every(link => !link.hasAttribute('aria-current'))).toBe(true);
-  expect(screen.queryByRole('link', { name: /GitHub|Explore tools/ })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Explore tools/ })).toBeNull();
 });
 
 test('the coming-soon card is informational rather than a nonworking link', () => {

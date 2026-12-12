@@ -53,11 +53,26 @@ try {
     }`,
   }));
   await page.goto(`${base}/timer/`);
+  const pulse = await page.getByRole('button', { name: 'Bluetooth cube setup', exact: true }).evaluate(button => {
+    const animation = button.getAnimations().find(animation => animation.animationName === 'cube-connect-pulse');
+    if (!animation) throw new Error('Missing cube setup pulse');
+    animation.pause();
+    const sample = time => {
+      animation.currentTime = time;
+      const style = getComputedStyle(button);
+      return { opacity: Number(style.opacity), scale: new DOMMatrixReadOnly(style.transform).a };
+    };
+    return { small: sample(0), large: sample(600) };
+  });
+  expect(pulse.small.opacity).toBeLessThan(pulse.large.opacity);
+  expect(pulse.small.scale).toBeLessThan(pulse.large.scale);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await page.getByRole('button', { name: 'Bluetooth cube setup', exact: true }).evaluate(button => button.getAnimations().length)).toBe(0);
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   const notificationOptions = page.locator('.pb-notification-options');
   await expect(notificationOptions).not.toHaveAttribute('open');
   await expect(notificationOptions.locator('.pb-notification-row .btn').first()).toBeHidden();
-  await notificationOptions.locator('summary button').click();
+  await notificationOptions.locator('summary button').focus();
   await expect(page.getByRole('tooltip')).toBeVisible();
   await expect(notificationOptions).not.toHaveAttribute('open');
   await notificationOptions.locator('summary').focus();
@@ -103,6 +118,7 @@ try {
   await expect(page.getByRole('button', { name: /PLL Blitz$/ })).toBeVisible();
   await page.getByRole('button', { name: 'Bluetooth cube setup', exact: true }).click();
   await page.getByRole('button', { name: 'Connect cube', exact: true }).click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const [kind, count] of [['PLL', 21], ['OLL', 57]]) {
     await page.getByRole('button', { name: new RegExp(`${kind} Blitz$`) }).click();
     await page.getByRole('button', { name: 'Start Blitz', exact: true }).click();
@@ -230,11 +246,33 @@ try {
       window.testCubeEvent({ type: 'MOVE', move, localTimestamp: performance.now(), cubeTimestamp: null });
     }
   });
-  const timerNotices = page.locator('.site-page--timer .pb-notifications');
+  const timerNotices = page.getByRole('region', { name: 'Notifications', exact: true });
   const singleClose = timerNotices.getByRole('button', { name: 'Dismiss personal best', exact: true }).first();
   const streakClose = timerNotices.getByRole('button', { name: 'Dismiss daily streak', exact: true }).first();
   await expect(singleClose).toBeVisible();
   await expect(streakClose).toBeVisible();
+  await page.evaluate(async () => {
+    localStorage.setItem('cuberplus-cloud-auto-100', 'true');
+    localStorage.setItem('cuberplus-cloud-progress', JSON.stringify({
+      pending: Array.from({ length: 100 }, (_, i) => `old-${i}`), pbs: [], lastBackup: {},
+    }));
+    const backupModule = performance.getEntriesByType('resource').map(entry => entry.name)
+      .findLast(url => new URL(url).pathname === '/src/cloud/backup.ts') ?? '/src/cloud/backup.ts';
+    await (await import(backupModule)).initializeCloud();
+  });
+  const cloudError = timerNotices.getByRole('alert', { name: 'Cloud backup', exact: true });
+  await expect(cloudError).toBeVisible();
+  await expect(cloudError.getByRole('button', { name: 'Sign in to Google', exact: true })).toBeVisible();
+  await expect(cloudError.getByRole('button', { name: 'Ignore', exact: true })).toBeVisible();
+  const stack = await timerNotices.evaluate(element => [...element.children].map(card => {
+    const bounds = card.getBoundingClientRect();
+    return { width: bounds.width, top: bounds.top, bottom: bounds.bottom };
+  }));
+  expect(stack.length).toBeGreaterThanOrEqual(3);
+  for (let i = 1; i < stack.length; i++) {
+    expect(stack[i].width).toBeCloseTo(stack[0].width, 1);
+    expect(stack[i].top).toBeGreaterThan(stack[i - 1].bottom);
+  }
   for (const theme of themes) {
     await setTheme(page, theme);
     await expectVisibleClose(singleClose);
@@ -243,6 +281,24 @@ try {
   await setTheme(page, 'dark');
   await singleClose.click();
   await streakClose.click();
+  await cloudError.getByRole('button', { name: 'Ignore', exact: true }).click();
+  await expect(cloudError).toHaveCount(0);
+  await page.evaluate(async () => {
+    const backupModule = performance.getEntriesByType('resource').map(entry => entry.name)
+      .findLast(url => new URL(url).pathname === '/src/cloud/backup.ts') ?? '/src/cloud/backup.ts';
+    const { noteCloudSolve, initializeCloud } = await import(backupModule);
+    for (let i = 1; i < 100; i++) await noteCloudSolve({ id: `ignored-${i}`, status: 'complete' }, []);
+    await initializeCloud();
+  });
+  await expect(cloudError).toHaveCount(0);
+  await page.evaluate(async () => {
+    const backupModule = performance.getEntriesByType('resource').map(entry => entry.name)
+      .findLast(url => new URL(url).pathname === '/src/cloud/backup.ts') ?? '/src/cloud/backup.ts';
+    await (await import(backupModule)).noteCloudSolve({ id: 'ignored-100', status: 'complete' }, []);
+  });
+  await expect(cloudError).toBeVisible();
+  await cloudError.getByRole('button', { name: 'Dismiss cloud backup notification', exact: true }).click();
+  await expect(cloudError).toHaveCount(0);
   expect(errors).toEqual([]);
   await context.close();
   console.log('Notification settings, party-popper PB/history flows, desync diagnostics, and notification close buttons in all six themes passed.');

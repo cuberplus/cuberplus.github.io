@@ -7,7 +7,7 @@ import { TimerEngine, inspectionPenalty, solveTime, type Solve } from './Core/en
 import { PB_CATEGORIES, PB_NOTIFICATION_SETTINGS, readPbNotifications, type PbNotificationMode, type PbNotifications } from './Core/pbNotifications';
 import { inverse, loadCube, movesOf, simplifyMoves, SOLVED, type Cube } from './Core/puzzle';
 import { readSessionScramblers, SESSION_SCRAMBLERS, sessionScramble, type Scrambler } from './Core/scramblers';
-import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolves, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
+import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolves, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
 import { userBackupJSON, validateUserBackup } from '../../src/cloud/userBackup';
 import { restoreSettings } from '../../src/cloud/backupSettings';
 import { AverageDetails, averageSnapshot } from './Components/AverageDetails';
@@ -21,6 +21,9 @@ import { SolveMistakes } from './Components/SolveMistakes';
 import { ReplayHighlightOptions } from '../../shared/Components/ReplayHighlightOptions';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { NotificationClose } from '../../shared/Components/NotificationClose';
+import { Notification, Notifications } from '../../shared/Components/Notifications';
+import { PbNotification } from './Components/PbNotification';
+import { developerChanged, jsonBackupEnabled, simulationEnabled } from '../../src/developer/local';
 import { latestSolves } from '../../shared/Components/SolveLimit';
 import { SessionPicker } from './Components/SessionPicker';
 import { noteCloudSolve } from '../../src/cloud/backup';
@@ -102,6 +105,13 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [developerSimulation, setDeveloperSimulation] = useState(simulationEnabled);
+  const [developerJsonBackup, setDeveloperJsonBackup] = useState(jsonBackupEnabled);
+  useEffect(() => {
+    const update = () => { setDeveloperSimulation(simulationEnabled()); setDeveloperJsonBackup(jsonBackupEnabled()); };
+    window.addEventListener(developerChanged, update);
+    return () => window.removeEventListener(developerChanged, update);
+  }, []);
   const [battery, setBattery] = useState<number | null>(null);
   const [mac, setMac] = useCubeMac();
   const { precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions } = useContext(SettingsContext);
@@ -707,7 +717,7 @@ export default function App() {
       connect={connect} disconnect={() => void disconnect()}
       read={() => { setupDialog.current?.close(); cancelPreparation(); void resynchronize(); }}
       calibrate={() => { setupDialog.current?.close(); void calibrate(); }}>
-      <button type="button" hidden className="btn btn-outline-secondary" disabled={!cube || busy || connecting} onClick={startDemo}>Try simulated cube</button>
+      <button type="button" hidden={!developerSimulation} className="btn btn-outline-secondary" disabled={!cube || busy || connecting} onClick={() => { setupDialog.current?.close(); startDemo(); }}>Try simulated cube</button>
     </CubeSetupDialog>
     <dialog ref={optionsDialog} className="panel options-dialog" aria-labelledby="options-title">
       <div className="d-flex justify-content-between align-items-center mb-4">
@@ -808,7 +818,7 @@ export default function App() {
           <tbody>{statistics.map((stat, index) => <tr key={stat.name}><th scope="row">{stat.name}</th>
             {(['current', 'best'] as const).map(kind => <td key={kind}>{stat[kind] === null ? '--' :
               <button className="stat-link" aria-label={`View ${kind} ${stat.name}`} onClick={() => stat.name === 'Single'
-                ? setReplay(recordHistory.find(solve => (solve.status === 'complete' ? solveTime(solve) : 'DNF') === stat[kind]) ?? null)
+                ? setReplay((kind === 'best' && stat.best !== 'DNF' ? [...recordHistory].reverse() : recordHistory).find(solve => (solve.status === 'complete' ? solveTime(solve) : 'DNF') === stat[kind]) ?? null)
                 : setAverage(averageDetails(recordHistory, Number(stat.name.slice(2)), kind === 'best'))}>{stat[kind] === 'DNF' ? 'DNF' : formatTime(stat[kind], precision)}</button>}
               {kind === 'current' && <MetricTrend current={stat.current} previous={previousStatistics[index].current} />}
             </td>)}
@@ -833,8 +843,8 @@ export default function App() {
         {allSessions && <span className="badge text-bg-secondary">All sessions</span>}
       </div><div className="d-flex gap-2">
         <button className="btn btn-outline-secondary" onClick={() => exportHistory('csv')}><ActionIcon action="download" />Export CSV</button>
-        <button hidden className="btn btn-outline-secondary" onClick={() => exportHistory('json')}><ActionIcon action="download" />Export JSON</button>
-        <label hidden className={`btn btn-outline-secondary mb-0 ${solving ? 'disabled' : ''}`}><ActionIcon action="upload" />Import JSON<input type="file" className="visually-hidden" accept=".json,application/json" disabled={solving} onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
+        <button hidden={!developerJsonBackup} className="btn btn-outline-secondary" onClick={() => exportHistory('json')}><ActionIcon action="download" />Export JSON</button>
+        <label hidden={!developerJsonBackup} className={`btn btn-outline-secondary mb-0 ${solving ? 'disabled' : ''}`}><ActionIcon action="upload" />Import JSON<input type="file" className="visually-hidden" accept=".json,application/json" disabled={solving} onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
       </div></div>
       {historyTable}
       {!!historyRows.length && <nav className="history-pagination" aria-label="Solve history pages">
@@ -848,8 +858,9 @@ export default function App() {
     {streakDetails && <AverageDetails showDate title={`${streakDetails.label} daily streak solves`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}
       history={history} precision={precision} view={setReplay} close={() => setStreakDetails(null)} />}
     {cube && replay && <Replay key={replay.id} cube={cube} solve={replay} history={history} precision={precision} change={changeSolve} remove={removeSolve} retry={retrySolve} retryDisabled={solving || resynchronizing.current} close={() => setReplay(null)} />}
-    {(!!celebrations.length || !!streaks.length) && <div className="pb-notifications" aria-label="Solve notifications">
-      {streaks.map(streak => <div key={streak.id} className="pb-celebration streak-celebration" role="status" aria-label="Daily streak">
+    {(!!celebrations.length || !!streaks.length) && <Notifications>
+      {streaks.map(streak => <Notification key={streak.id} className="pb-celebration streak-celebration" label="Daily streak"
+        dismissLabel="Dismiss daily streak" dismiss={() => setStreaks(current => current.filter(item => item.id !== streak.id))}>
         <button className="pb-open" aria-label={`View ${streak.label} streak solves`} onClick={() => setStreakDetails(streak)}>
           <svg width="52" height="64" viewBox="0 0 64 80" aria-hidden="true" focusable="false">
             <g className="streak-flame">
@@ -868,30 +879,13 @@ export default function App() {
           </span>
         </button>
         <div className="pb-actions"><ShareButton label="Share streak" load={() => averageSnapshot({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, true)} /></div>
-        <NotificationClose label="Dismiss daily streak" onClick={() => setStreaks(current => current.filter(item => item.id !== streak.id))} />
-      </div>)}
-      {celebrations.map(celebration => <div key={celebration.id} className="pb-celebration" role="status" aria-label="Personal best">
-      <button className="pb-open" aria-label={`View PB ${celebration.name}`} onClick={() => {
+      </Notification>)}
+      {celebrations.map(celebration => <PbNotification key={celebration.id} name={celebration.name} time={formatTime(celebration.time, precision)}
+        dismiss={() => setCelebrations(current => current.filter(item => item.id !== celebration.id))}
+        open={() => {
         if (celebration.average) setAverage(celebration.average);
         else setReplay(celebration.solve);
-      }}>
-      <svg width="52" height="64" viewBox="0 0 64 80" aria-hidden="true" focusable="false">
-        <defs><pattern id={`pb-disco-tiles-${celebration.id}`} width="12" height="12" patternUnits="userSpaceOnUse">
-          <path d="M0 0h12v12H0z" fill="#c8ddf5" /><path d="M0 0h6v6H0zM6 6h6v6H6z" fill="#7d8dba" />
-          <path d="M0 6h6v6H0z" fill="#b695ef" /><path d="M0 0h12v12H0zM6 0v12M0 6h12" fill="none" stroke="#181f2d" strokeWidth="0.7" />
-        </pattern></defs>
-        <path d="M32 0v16" stroke="#c8ddf5" strokeWidth="2" />
-        <g className="pb-disco-ball"><circle cx="32" cy="40" r="24" fill={`url(#pb-disco-tiles-${celebration.id})`} stroke="#e8edf5" />
-          <path d="M21 20c-7 12-7 28 0 40M43 20c7 12 7 28 0 40" fill="none" stroke="#e8edf5" opacity="0.6" /></g>
-        <path className="pb-sparkles" d="M9 12v10M4 17h10M56 59v10M51 64h10" fill="none" stroke="#f5b942" strokeWidth="2" />
-      </svg>
-      <span><strong>New personal best!</strong>
-        <span className="d-block">{celebration.name}: {formatTime(celebration.time, precision)}s</span>
-      </span>
-      </button>
-      <div className="pb-actions"><ShareButton label="Share PB" load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} /></div>
-      <NotificationClose label="Dismiss personal best" onClick={() => setCelebrations(current => current.filter(item => item.id !== celebration.id))} />
-    </div>)}</div>}
+      }} share={<ShareButton label="Share PB" load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} />} />)}</Notifications>}
     </main>
     <Footer />
   </div>;
@@ -899,7 +893,7 @@ export default function App() {
 export function MetricTrend({ current, previous }: { current: number | 'DNF' | null; previous: number | 'DNF' | null }) {
   if (current === null) return null;
   if (previous === null) return <svg className="metric-trend metric-trend--equal" viewBox="0 0 16 16" role="img" aria-label="No previous average"><path d="M1 6h14v4H1Z" /></svg>;
-  const now = current === 'DNF' ? Infinity : current, before = previous === 'DNF' ? Infinity : previous;
+  const now = current === 'DNF' ? Infinity : recordTime(current), before = previous === 'DNF' ? Infinity : recordTime(previous);
   const direction = now < before ? 'faster' : now > before ? 'slower' : 'equal';
   return <svg className={`metric-trend metric-trend--${direction}`} viewBox="0 0 16 16" role="img" aria-label={`${direction === 'equal' ? 'Equal to' : direction === 'faster' ? 'Faster than' : 'Slower than'} previous`}>
     <path d={direction === 'faster' ? 'M1 3h14L8 13Z' : direction === 'slower' ? 'M1 13h14L8 3Z' : 'M1 6h14v4H1Z'} />

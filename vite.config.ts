@@ -96,6 +96,8 @@ export default defineConfig(({ mode }) => ({
     dedupe: ['react', 'react-dom', 'cubing', 'smartcube-web-bluetooth'],
     alias: { '@cuberplus/navigation': resolve(root, 'shared', 'navigation') },
   },
+  // Preserve cubing.js's module-worker entry URLs instead of renaming them during prebundling.
+  optimizeDeps: { exclude: ['cubing'] },
   css: { postcss: { plugins: [scopeStyles] } },
   build: {
     outDir: 'build', target: 'es2022', modulePreload: false,

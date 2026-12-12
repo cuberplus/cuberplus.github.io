@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, initializeCloud, restoreNow, subscribeCloud } from './backup';
+import { useContext, useEffect, useState } from 'react';
+import { PageLocation, PageVisible } from '@cuberplus/navigation';
+import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, ignoreCloudMessage, initializeCloud, restoreNow, subscribeCloud } from './backup';
 import { isConfigured, prepareProvider, providerNames } from './providers';
 import { GoogleLogo } from '../../shared/Components/GoogleLogo';
 import { InfoTip } from '../../shared/Components/InfoTip';
@@ -7,7 +8,8 @@ import { SettingsSection } from '../../shared/Components/SettingsSection';
 import { TOOLTIPS } from '../../shared/tooltips';
 import { SharedOptions } from '../sharing/SharedOptions';
 import { estimatedBackupPercent, type BackupProgress } from './backupEstimate';
-import { NotificationClose } from '../../shared/Components/NotificationClose';
+import { Notification, Notifications } from '../../shared/Components/Notifications';
+import { OptionsIcon } from '../../shared/Components/PageOptionsButton';
 
 function useCloud() {
   const [state, setState] = useState(cloudState);
@@ -31,8 +33,26 @@ function useBackupPercent(progress: BackupProgress | null, visible: boolean): nu
 }
 export function CloudOptions() {
   const state = useCloud();
+  const address = useContext(PageLocation), visible = useContext(PageVisible);
+  const [openRequest, setOpenRequest] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    let frame = 0;
+    const reveal = () => {
+      setOpenRequest(value => value + 1);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const button = document.querySelector<HTMLButtonElement>('#cloud-heading > button');
+        button?.scrollIntoView?.({ block: 'start' });
+        button?.focus({ preventScroll: true });
+      });
+    };
+    if (new URLSearchParams(address.split('?')[1] ?? '').get('section') === 'cloud') reveal();
+    window.addEventListener('cuberplus-open-cloud-options', reveal);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('cuberplus-open-cloud-options', reveal); };
+  }, [address, visible]);
   useEffect(() => { if (isConfigured(state.provider)) void prepareProvider(state.provider).catch(() => {}); }, [state.provider]);
-  return <SettingsSection title="Cloud backup" id="cloud-heading" help={<InfoTip>{TOOLTIPS.cloudOptions.overview}</InfoTip>}>
+  return <SettingsSection title="Cloud backup" id="cloud-heading" openRequest={openRequest} help={<InfoTip>{TOOLTIPS.cloudOptions.overview}</InfoTip>}>
     <div className="cloud-backup-layout">
     <section className="cloud-backup-panel" aria-label="Backup and connection">
     {!state.configured ? <div role="status" className="backup-status mb-3">Provider unavailable<InfoTip>{TOOLTIPS.cloudOptions.unconfigured(providerNames[state.provider])}</InfoTip></div>
@@ -63,7 +83,6 @@ export function CloudOptions() {
 }
 export function CloudNotice() {
   const state = useCloud();
-  const percent = useBackupPercent(state.backupProgress, Boolean(state.message));
   useEffect(() => {
     const resume = () => { if (!document.hidden) void initializeCloud(); };
     resume();
@@ -71,17 +90,36 @@ export function CloudNotice() {
     document.addEventListener('visibilitychange', resume);
     return () => { window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume); };
   }, []);
+  return <CloudNotification state={state} dismiss={dismissCloudMessage} ignore={ignoreCloudMessage} connect={() => { void connectCloud(); }} />;
+}
+export function CloudNotification({ state, dismiss, ignore, connect }: {
+  state: ReturnType<typeof cloudState>; dismiss: () => void; ignore: () => void; connect: () => void;
+}) {
+  const percent = useBackupPercent(state.backupProgress, Boolean(state.message));
   if (!state.message) return null;
-  return <aside className="position-fixed top-0 end-0 m-3 p-3 pe-5 border rounded bg-body shadow" style={{ zIndex: 1100, maxWidth: 'min(26rem, calc(100vw - 2rem))' }}
-    role={state.error ? 'alert' : 'status'} aria-live={state.error ? 'assertive' : 'polite'}>
-    <NotificationClose label="Dismiss cloud backup notification" onClick={dismissCloudMessage} />
-    <strong>Cloud backup</strong><p className="mb-0 mt-1">{state.message}</p>
+  const complete = Boolean(state.backupProgress?.complete);
+  return <Notifications><Notification label="Cloud backup" error={state.error} dismissLabel="Dismiss cloud backup notification" dismiss={dismiss}
+    className={complete ? 'cloud-notification--done' : ''}>
+    <div className="cloud-notification-content">
+    {state.busy ? <svg className="backup-indicator backup-indicator--working" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="55 21" /></svg>
+      : complete && <svg className="backup-indicator backup-indicator--done" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="currentColor" /><path d="m9 16 5 5 9-10" fill="none" stroke="var(--cp-panel)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+    <div><strong>{complete ? 'Backup complete' : 'Cloud backup'}</strong><p className="mb-0 mt-1">{state.message}</p>
     {state.backupProgress && <div className="mt-2" aria-live="off">
       <progress className="w-100" aria-label="Cloud backup progress" max={100} value={percent}
         aria-valuetext={state.backupProgress.complete ? 'Backup complete' : `Estimated ${Math.floor(percent)}%`} />
       <p className="small mb-0">{state.backupProgress.complete ? '100% complete' : `Estimated ${Math.floor(percent)}%`}
         {' - '}{state.backupProgress.solveCount.toLocaleString()} solves</p>
     </div>}
-    {state.error && <a href="/options/">Open backup options</a>}
-  </aside>;
+    </div></div>
+    {state.error && <div className="notification-actions">
+      {!state.connected && <button className="btn btn-primary" disabled={state.busy || !state.configured} onClick={connect}><GoogleLogo />Sign in to Google</button>}
+      <button className="btn btn-outline-secondary" onClick={ignore}>Ignore</button>
+      <a className="btn btn-outline-secondary page-options-button" href="/options/?section=cloud" onClick={event => {
+        if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
+            location.pathname === '/options/' && new URLSearchParams(location.search).get('section') === 'cloud') {
+          window.dispatchEvent(new Event('cuberplus-open-cloud-options'));
+        }
+      }}><OptionsIcon />Options</a>
+    </div>}
+  </Notification></Notifications>;
 }

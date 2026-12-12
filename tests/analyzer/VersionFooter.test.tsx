@@ -24,7 +24,7 @@ describe('version footer', () => {
     test('renders at the bottom of the page', () => {
         const { container } = render(React.createElement(App));
 
-        expect(screen.getByRole('contentinfo').textContent).toBe(`CuberPlus ${APP_VERSION}`);
+        expect(screen.getByRole('contentinfo').textContent).toBe(`\u00a9 CuberPlus 2026 \u00b7 ${APP_VERSION}`);
         const footer = container.querySelector('footer.cuberplus-footer');
         expect(footer).toBeTruthy();
         // Last element on the page, so it sits below the charts.

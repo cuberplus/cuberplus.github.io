@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import type { Solve } from '../../timer/src/Core/engine';
-import { backupNow, cloudState, configureCloud, connectCloud, decodeCloudBackup, dedupeById, encodeCloudBackup, initializeCloud, noteCloudSolve, restoreNow, subscribeCloud } from '../../src/cloud/backup';
+import { backupNow, cloudState, configureCloud, connectCloud, decodeCloudBackup, dedupeById, encodeCloudBackup, ignoreCloudMessage, initializeCloud, noteCloudSolve, restoreNow, subscribeCloud } from '../../src/cloud/backup';
 import { CloudHttpError, readRemote, writeRemote } from '../../src/cloud/providers';
 import { excludedSettings, orientationAttempt, userSettings } from '../fixtures/userSettings';
 import { settingKeys, validateSettings, type Settings } from '../../src/cloud/backupSettings';
@@ -159,6 +159,32 @@ test('startup resumes pending automatic backups without requiring another solve'
   expect(writeRemote).toHaveBeenCalledTimes(1);
   expect(cloudState().pending).toBe(0);
   expect(cloudState().lastBackup).not.toBeNull();
+});
+test.each(['100', 'pb'])('ignoring an automatic %s backup error retries only after 100 distinct new solves', async mode => {
+  localStorage.setItem(`cuberplus-cloud-auto-${mode === '100' ? '100' : 'pb'}`, 'true');
+  localStorage.setItem('cuberplus-cloud-progress', JSON.stringify({
+    pending: Array.from({ length: 100 }, (_, i) => `old-${i}`), pbs: ['old-0'], lastBackup: {},
+  }));
+  jest.mocked(writeRemote).mockRejectedValueOnce(new Error('Offline'));
+  await initializeCloud();
+  expect(cloudState().error).toBe(true);
+  ignoreCloudMessage();
+  expect(cloudState().message).toBe('');
+  await initializeCloud();
+  await noteCloudSolve({ id: 'old-0', status: 'complete' }, []);
+  await noteCloudSolve({ id: 'active', status: 'active' }, []);
+  for (let i = 1; i < 100; i++) {
+    const solve = { id: `next-${i}`, status: 'complete' as const };
+    await noteCloudSolve(solve, [{ name: 'Single' }]);
+    await noteCloudSolve(solve, [{ name: 'Single' }]);
+  }
+  await initializeCloud();
+  expect(writeRemote).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(localStorage.getItem('cuberplus-cloud-progress')!).ignored).toHaveLength(99);
+  await noteCloudSolve({ id: 'next-100', status: 'complete' }, []);
+  expect(writeRemote).toHaveBeenCalledTimes(2);
+  expect(cloudState()).toMatchObject({ error: false, pending: 0 });
+  expect(JSON.parse(localStorage.getItem('cuberplus-cloud-progress')!).ignored).toBeUndefined();
 });
 test.each(['google', 'microsoft'] as const)('Google backup preserves flashcard statistics even with legacy %s selection', async provider => {
   configureCloud(provider, false, false);

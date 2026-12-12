@@ -67,7 +67,7 @@ try {
     expect(buttons.every(button => Math.abs(button.y - buttons[0].y) < 1), `Replay action wrapping at ${width}px: ${JSON.stringify(buttons)}`).toBe(true);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await replay.getByText('Insights', { exact: true }).click();
+  await replay.getByText('Mistakes', { exact: true }).click();
   await expect(replay.getByText('F2L Slot 1: Extra Look', { exact: true })).toBeVisible();
   await expect(replay.getByText('F2L Slot 3: Extra Look', { exact: true })).toBeVisible();
   await replay.getByRole('region', { name: 'Solve mistakes', exact: true }).scrollIntoViewIfNeeded();
@@ -100,6 +100,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${base}/share/?id=average`);
   await expect(average).toBeVisible();
+  await expect(average.locator(':scope > p time')).toHaveAttribute('datetime',
+    snapshots.average.rows.map(({ solve }) => solve.imported.endDate).sort().at(-1));
   await expect(page.locator('main > p')).toHaveCount(0);
   await shot('04-shared-average');
   await average.getByRole('button', { name: 'Close average' }).click();
@@ -146,7 +148,7 @@ try {
   await simulate.click();
   await expect(page.getByRole('button', { name: 'Share streak', exact: true })).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole('button', { name: 'Share PB', exact: true }).first()).toBeVisible();
-  if (screenshots) await page.locator('.pb-notifications').screenshot({ path: join(screenshots, '10-notification-actions.png') });
+  if (screenshots) await page.getByRole('region', { name: 'Notifications', exact: true }).screenshot({ path: join(screenshots, '10-notification-actions.png') });
   await page.getByRole('button', { name: 'Share streak', exact: true }).click();
   const sharing = page.getByRole('dialog', { name: /^Share solves/ });
   await expect(sharing.getByText('1 solve selected', { exact: true })).toBeVisible();

@@ -18,7 +18,7 @@ const parseMoveToken = memoize((token: string): ParsedToken | null => {
     return m ? { face: m[1], quarterTurns: SUFFIX_QUARTER_TURNS[m[2] ?? ""] } : null;
 });
 
-export type MoveMistake = { kind: 'singleUndo' | 'sequenceUndo' | 'redundantTurns'; auf: boolean; wastedMoves: number };
+export type MoveMistake = { kind: 'singleUndo' | 'sequenceUndo' | 'redundantTurns'; auf: boolean; wastedMoves: number; startIndex: number; endIndex: number };
 const mistakeToken = memoize((token: string) => {
     const match = /^([RLUDFBrludfbMES]w?)(\d+)?(')?$/.exec(token);
     const count = Number(match?.[2] ?? 1);
@@ -43,13 +43,13 @@ export function analyzeMoveMistakes(tokens: string[], auf: Set<string> = AUF_MOV
         if (i - 1 <= consumed || !inverse(i - 1, i)) continue;
         let left = i - 1, right = i;
         while (left > consumed + 1 && right + 1 < moves.length && inverse(left - 1, right + 1)) { left--; right++; }
-        issues.push({ kind: right - left > 1 ? 'sequenceUndo' : 'singleUndo', auf: inAuf(left, right), wastedMoves: right - left + 1 });
+        issues.push({ kind: right - left > 1 ? 'sequenceUndo' : 'singleUndo', auf: inAuf(left, right), wastedMoves: right - left + 1, startIndex: left, endIndex: right });
         consumed = right;
         i = right;
     }
     moves.forEach((move, i) => {
         if (!move) return;
-        if (move.count >= 3 || move.count === 0) issues.push({ kind: 'redundantTurns', auf: inAuf(i, i), wastedMoves: Math.max(1, move.count - (move.turns ? 1 : 0)) });
+        if (move.count >= 3 || move.count === 0) issues.push({ kind: 'redundantTurns', auf: inAuf(i, i), wastedMoves: Math.max(1, move.count - (move.turns ? 1 : 0)), startIndex: i, endIndex: i });
     });
     return issues;
 }

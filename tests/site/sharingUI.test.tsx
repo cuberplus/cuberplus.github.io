@@ -17,7 +17,9 @@ jest.mock('../../timer/src/Components/Replay', () => ({
 }));
 const snapshot = {
   format: 'cuberplus-share-v1', kind: 'average', time: 12,
-  rows: [{ number: 1, time: 12, turns: 40, tps: 3, trimmed: null, solve: { id: 'shared-1', scramble: 'R' } }],
+  rows: [{ number: 1, time: 12, turns: 40, tps: 3, trimmed: null, solve: {
+    id: 'shared-1', scramble: 'R', createdAt: '2026-01-01T00:00:00.000Z', duration: 12000, moves: [],
+  } }],
 } as Snapshot;
 beforeEach(() => {
   jest.clearAllMocks(); localStorage.clear();
@@ -62,6 +64,7 @@ test('recipients view averages and read-only replays without connecting, publish
   await screen.findByRole('heading', { name: 'Shared average' });
   expect(readShare).toHaveBeenCalledWith({ id: 'public-file', resourceKey: undefined }, expect.any(AbortSignal));
   expect(await screen.findByRole('heading', { name: /^Ao1:/ })).toBeDefined();
+  expect(screen.getByLabelText('Average date').getAttribute('datetime')).toBe('2026-01-01T00:00:12.000Z');
   expect(screen.queryByRole('button', { name: /^Ao1:/ })).toBeNull();
   expect(screen.getByRole('dialog', { name: /^Ao1:/ })).toBeDefined();
   expect(screen.getByRole('table', { name: 'Average solves' })).toBeDefined();

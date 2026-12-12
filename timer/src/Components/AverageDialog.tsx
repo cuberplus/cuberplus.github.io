@@ -37,6 +37,8 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
   closeButton?: ReactNode;
 }) {
   const [sort, setSort] = useState<{ column: Column; direction: 'ascending' | 'descending' }>({ column: 'number', direction: 'ascending' });
+  const dates = rows.flatMap(row => row.date !== undefined && Number.isFinite(row.date) ? [row.date] : []);
+  const date = dates.length ? new Date(Math.max(...dates)) : null;
   const ordered = useMemo(() => [...rows].sort((a, b) => {
     const left = a[sort.column], right = b[sort.column];
     if (left == null || right == null) return left === right ? a.number - b.number : left == null ? 1 : -1;
@@ -62,7 +64,10 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
   }), [ordered, precision, view, showDate]);
   return <>
     <div className="average-heading">
-      <h2 id={heading}>{title ?? `Ao${rows.length}: ${format(time, precision)}`}</h2>
+      <div className="average-summary">
+        <h2 id={heading}>{title ?? `Ao${rows.length}: ${format(time, precision)}`}</h2>
+        {date && <time className="small text-secondary" aria-label="Average date" dateTime={date.toISOString()}>{date.toLocaleString()}</time>}
+      </div>
       <div className="average-actions">{share}</div>{closeButton}
     </div>
     <div className="table-responsive" tabIndex={0} role="region" aria-labelledby={heading}>

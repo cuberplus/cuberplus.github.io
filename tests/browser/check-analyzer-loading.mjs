@@ -79,7 +79,7 @@ try {
   await expect(replay.locator('.replay-header')).toBeVisible();
   expect(await page.evaluate(() => window.historyReads)).toBe(reads);
   await expect(replay.getByLabel('Solve mistakes')).toHaveCount(0);
-  await replay.getByText('Insights', { exact: true }).click();
+  await replay.getByText('Mistakes', { exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.historyReads)).toBeGreaterThan(reads);
   await replay.getByRole('button', { name: 'Close replay', exact: true }).click();
   expect(errors).toEqual([]);
