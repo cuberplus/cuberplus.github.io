@@ -855,7 +855,7 @@ export default function App() {
       {!historyRows.length && <p className="text-secondary">{allSessions ? 'No saved solves yet.' : 'No solves in this session yet.'} Your data stays on this device.</p>}
     </section>
     {average && <AverageDetails details={average} history={history} precision={precision} view={setReplay} close={() => setAverage(null)} />}
-    {streakDetails && <AverageDetails showDate title={`${streakDetails.label} daily streak solves`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}
+    {streakDetails && <AverageDetails showDate title={`${streakDetails.solves.length}-Day ${streakDetails.label} Streak`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}
       history={history} precision={precision} view={setReplay} close={() => setStreakDetails(null)} />}
     {cube && replay && <Replay key={replay.id} cube={cube} solve={replay} history={history} precision={precision} change={changeSolve} remove={removeSolve} retry={retrySolve} retryDisabled={solving || resynchronizing.current} close={() => setReplay(null)} />}
     {(!!celebrations.length || !!streaks.length) && <Notifications>

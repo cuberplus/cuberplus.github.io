@@ -940,7 +940,7 @@ test('daily notifications show the qualifying streak instead of the best streak'
   expect(container.querySelector('[aria-label="Personal best"] .pb-actions')?.textContent).toContain('Share PB');
   await click('View Sub-5 streak solves');
   expect(container.querySelector('[aria-label="Selected solves"] tbody tr')).not.toBeNull();
-  expect(container.querySelector('dialog.average-dialog h2')?.textContent).toBe('Sub-5 daily streak solves');
+  expect(container.querySelector('dialog.average-dialog h2')?.textContent).toBe('1-Day Sub-5 Streak');
   expect(Array.from(container.querySelectorAll('dialog.average-dialog thead th')).map(cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS', 'Date']);
   await click('Close solves');
   await click('Dismiss daily streak');
@@ -957,6 +957,9 @@ test('daily notifications show the qualifying streak instead of the best streak'
   await act(async () => jest.advanceTimersByTime(501));
   expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Daily Streak: 2');
   expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Sub-5 streak');
+  await click('View Sub-5 streak solves');
+  expect(container.querySelector('dialog.average-dialog h2')?.textContent).toBe('2-Day Sub-5 Streak');
+  await click('Close solves');
   await click('Dismiss daily streak');
   jest.setSystemTime(new Date(2026, 10, 5, 12));
   await act(async () => { move('B', 4000); move('R2', 4100); move('R2', 4200); move("B'", 4400); });
