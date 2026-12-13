@@ -8,7 +8,7 @@ import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPerson
 import { defaultPbNotifications } from '../../timer/src/Core/pbNotifications';
 import { readTimerData, readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
 import { APP_VERSION } from '@cuberplus/navigation';
-import { readSolveSummaries, readSolve, readSelectedSolves, readLatestSolve, readSessionNames, feedbackCache, exportStoredSolves, deleteSolve, saveAnalysisSnapshot, readAnalysisSnapshot } from '../../timer/src/Data/storage';
+import { readSolveSummaries, readSolve, readSelectedSolves, readLatestSolve, readSessionNames, feedbackCache, exportStoredSolves, deleteSolve, saveAnalysisSnapshot, readAnalysisSnapshot, cacheSessionStats } from '../../timer/src/Data/storage';
 import { solveAnalysis } from '../../timer/src/Analysis/analysis';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
 import { runDataTask } from '../../shared/workers/dataTasks';
@@ -199,6 +199,21 @@ test('resident saved-data reload retains the dataset only while the stored revis
     expect(changed).not.toBe(scoped);
     expect(changed).toHaveLength(2);
   } finally { globalThis.indexedDB = previous; }
+});
+test('worker Timer statistics preserve exact values and the best-average window', async () => {
+  const seed = sample();
+  const history = Array.from({ length: 12 }, (_, i): Solve => ({
+    ...seed, id: `stat-${i}`, duration: 5100 + i % 3 * 130.25,
+    penalty: i === 4 ? 2000 : undefined, status: i === 6 ? 'incomplete' : 'complete',
+  }));
+  const expected = sessionStats(history), details = averageDetails(history, 5, true);
+  const worker = await runDataTask({ type: 'session-stats',
+    values: Float64Array.from(history, solve => solve.status === 'complete' ? solve.duration + (solve.penalty ?? 0) : Infinity) });
+  if (!('sessionStats' in worker)) throw new Error('Expected worker statistics');
+  expect(worker.sessionStats.statistics).toEqual(expected);
+  const detached = history.slice();
+  cacheSessionStats(detached, worker.sessionStats);
+  expect(averageDetails(detached, 5, true)).toEqual(details);
 });
 test('a corrupt derived snapshot falls back to stored recordings instead of preventing Analyzer loading', async () => {
   const previous = indexedDB; globalThis.indexedDB = new IDBFactory();

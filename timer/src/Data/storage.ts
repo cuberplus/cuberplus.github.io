@@ -142,7 +142,8 @@ export async function readSolveSummaries(session?: string, range?: [string, stri
     });
     if ((metadata?.complete || session !== undefined && cached?.id === summaryCacheKey(session)) && cached && typeof DecompressionStream === 'function') {
       try {
-        const solves = (await decodeSummaries(cached.blob)).filter(solve => (session === undefined || solve.session === session) && (!range || solve.createdAt >= range[0] && solve.createdAt <= range[1]));
+        const decoded = await decodeSummaries(cached.blob);
+        const solves = session === undefined && !range ? decoded : decoded.filter(solve => (session === undefined || solve.session === session) && (!range || solve.createdAt >= range[0] && solve.createdAt <= range[1]));
         summaryVersions.set(solves, { revision, scalarRevision });
         if (session !== undefined && !range && cached.id !== summaryCacheKey(session))
           await cacheSummaries(solves, revision, scalarRevision, session).catch(error => console.error('Session history snapshot could not be saved.', error));
@@ -160,13 +161,30 @@ export async function readSolveSummaries(session?: string, range?: [string, stri
           : raw.getAll(after === undefined ? undefined : IDBKeyRange.lowerBound(after, true), 2000);
         request.onsuccess = () => {
           const items = request.result as Solve[];
-          for (const solve of items) {
-            const existing = summaries.get(solve.id);
-            existing.onsuccess = () => { if (!(existing.result as Solve | undefined)?.summary?.data) { const summary = solveSummary({ ...solve, revision: (existing.result as Solve | undefined)?.revision ?? solve.revision }); summaries.put(summary);
-              if (solve.analysis || solve.imported) tx.objectStore('analysis').put(cachedAnalysis({ ...solve, revision: summary.revision,
-                analysis: solve.analysis?.key === analysisKey(solve) ? solve.analysis : undefined })); } };
-          }
           const last = items.at(-1);
+          const backfill = (solve: Solve, existing?: Solve) => {
+            if (existing?.summary?.data) return;
+            const summary = solveSummary({ ...solve, revision: existing?.revision ?? solve.revision });
+            summaries.put(summary);
+            if (solve.analysis || solve.imported) tx.objectStore('analysis').put(cachedAnalysis({ ...solve, revision: summary.revision,
+              analysis: solve.analysis?.key === analysisKey(solve) ? solve.analysis : undefined }));
+          };
+          if (last && !scoped) {
+            const existing = summaries.getAll(IDBKeyRange.bound(items[0].id, last.id));
+            existing.onsuccess = () => {
+              const byId = new Map((existing.result as Solve[]).map(solve => [solve.id, solve]));
+              for (const solve of items) backfill(solve, byId.get(solve.id));
+            };
+          } else if (last) {
+            const count = summaries.count();
+            count.onsuccess = () => {
+              for (const solve of items) {
+                if (!count.result) { backfill(solve); continue; }
+                const existing = summaries.get(solve.id);
+                existing.onsuccess = () => backfill(solve, existing.result as Solve | undefined);
+              }
+            };
+          }
           if (scoped) { if (last) scopeAfter = [last.session, last.createdAt, last.id]; }
           else after = last?.id ?? after;
           complete = items.length < 2000;
@@ -529,18 +547,26 @@ export function averageDetails(solves: Solve[], count: number, best = false): {
   };
 }
 export function sessionStats(solves: Solve[]): { name: string; current: number | 'DNF' | null; best: number | 'DNF' | null }[] {
-  const finished = solves.filter(s => s.status !== 'active'), values = finished.map(averageValue), latest = finished[0];
+  const finished = solves.filter(s => s.status !== 'active'), values = finished.map(averageValue);
   const records = finished.every(solve => solve.session !== 'Retries') ? values : finished.filter(solve => solve.session !== 'Retries').map(averageValue);
+  const { statistics, windows } = sessionStatsFromValues(values, records);
+  recordAverages.set(solves, { values: records, windows });
+  return statistics;
+}
+export function sessionStatsFromValues(values: number[], records = values) {
   const windows = new Map<number, ReturnType<typeof rollingAverages>>();
   const statistics: ReturnType<typeof sessionStats> = [
-    { name: 'Single', current: !latest ? null : latest.status === 'complete' ? solveTime(latest) : 'DNF', best: averageResult(records.length ? records[earliestBest(records)] : null) },
+    { name: 'Single', current: averageResult(values[0] ?? null), best: averageResult(records.length ? records[earliestBest(records)] : null) },
     ...[5, 12, 100, 1000].map(count => {
       const window = rollingAverages(values, count), record = records === values ? window : rollingAverages(records, count);
       windows.set(count, record);
       return { name: `Ao${count}`, current: averageResult(window.current), best: averageResult(record.best) };
     }),
   ];
-  recordAverages.set(solves, { values: records, windows }); return statistics;
+  return { statistics, windows };
+}
+export function cacheSessionStats(solves: Solve[], stats: ReturnType<typeof sessionStatsFromValues>): void {
+  recordAverages.set(solves, { values: solves.map(averageValue), windows: stats.windows });
 }
 export function newPersonalBests(previous: Solve[], solve: Solve): { name: string; time: number }[] {
   if (solve.status === 'active' || solve.session === 'Retries') return [];
@@ -603,7 +629,7 @@ const importedStepFields = ['name', 'moves', 'case', 'time', 'recognition_time',
 const importedStepIndexes = Array.from({ length: 9 }, (_, i) => importedStepFields.map(field => csvIndexes.get(`step_${i}_${field}`)!));
 function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<Solve['imported']> | AnalysisSolve = solve.imported!, exportId = data.rawSourceId || data.id): string {
   const penalties = getPenaltyReasons(solve), duration = Math.round(solve.duration);
-  const row = new Array<string | number | boolean | null | undefined>(cubeastColumns.length).fill('');
+  const row = new Array<string>(cubeastColumns.length);
   const fields = {
     id: exportId, cuberplus_version: solve.appVersion ?? '', cuberplus_source: data.source,
     date: new Date(solve.createdAt).toISOString().slice(0, 19).replace('T', ' ') + ' UTC', solve_end_date: solveEndDate(solve).toISOString(),
@@ -619,7 +645,7 @@ function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<So
     quarter_turns: data.turns, turns_per_second: data.tps, total_recognition_time: data.recognitionTime * 1000,
     total_execution_time: data.executionTime * 1000,
   };
-  for (const [field, value] of Object.entries(fields)) row[csvIndexes.get(field)!] = value;
+  for (const field in fields) row[csvIndexes.get(field)!] = csvCell(fields[field as keyof typeof fields] ?? '');
   let cumulative = 0, skipped = 0;
   visitExportSteps(data, (name, moves, caseName, time, turns, tps, recognition, execution, i) => {
     if (!time && !turns) skipped++;
@@ -627,10 +653,10 @@ function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<So
     cumulative += time * 1000;
     const values = [name, moves, caseName, time * 1000, recognition * 1000, execution * 1000,
       cumulative, turns, turns, turns, tps, !time && !turns, turns > 0];
-    for (let field = 0; field < values.length; field++) row[importedStepIndexes[i][field]] = values[field];
+    for (let field = 0; field < values.length; field++) row[importedStepIndexes[i][field]] = csvCell(values[field] ?? '');
   });
-  row[csvIndexes.get('steps_skipped')!] = skipped;
-  return row.map(value => csvCell(value ?? '')).join(',');
+  row[csvIndexes.get('steps_skipped')!] = String(skipped);
+  return row.join(',');
 }
 const importedFrames = new Map<string, ReturnType<typeof analyzeCFOP>>();
 export function cubeastCSV(solves: Solve[], cube: Cube, onFrame?: (solve: Solve, cross: number | null) => void): string {
@@ -681,6 +707,43 @@ function cubeastRows(solves: Solve[], cube: Cube, onFrame?: (solve: Solve, cross
     return cubeastColumns.map(column => csvCell(values[column] ?? '')).join(',');
   });
 }
+async function readCSVFallback(summaries: Solve[], required: Set<string>, revision?: string): Promise<Map<string, Solve> | undefined> {
+  return withSolves('readonly', (store, tx) => {
+    const result = new Map<string, Solve>();
+    const checked: { recordings?: Map<string, Solve> } = {};
+    const current = tx.objectStore('metadata').get('revision');
+    current.onsuccess = () => { if ((current.result as { value?: string } | undefined)?.value === revision) checked.recordings = result; };
+    const versions = new Map(summaries.filter(solve => required.has(solve.id)).map(solve => [solve.id, solve.revision]));
+    const put = (solve: Solve) => {
+      if (!versions.has(solve.id)) return;
+      solve.revision = versions.get(solve.id) ?? solve.revision;
+      const key = cfopKey(solve);
+      if (solve.cfop?.version === 1 && solve.cfop.key === key) { result.set(solve.id, solve); return; }
+      const request = tx.objectStore('analysis').get(solve.id);
+      request.onsuccess = () => {
+        const cached = request.result as ReturnType<typeof cachedAnalysis> | undefined;
+        if (cached?.revision === solve.revision && cached?.cfop?.version === 1 && cached.cfop.key === key) solve.cfop = cached.cfop;
+        result.set(solve.id, solve);
+      };
+    };
+    // Adjacent fallback IDs can be loaded in one request without scanning cached-only recordings.
+    const ids = summaries.map(solve => solve.id).sort();
+    for (let i = 0; i < ids.length;) {
+      if (!required.has(ids[i])) { i++; continue; }
+      let end = i + 1;
+      while (end < ids.length && end - i < 1000 && required.has(ids[end])) end++;
+      if (end > i + 1) {
+        const request = store.getAll(IDBKeyRange.bound(ids[i], ids[end - 1]));
+        request.onsuccess = () => { for (const solve of request.result as Solve[]) put(solve); };
+      } else {
+        const request = store.get(ids[i]);
+        request.onsuccess = () => { if (request.result) put(request.result as Solve); };
+      }
+      i = end;
+    }
+    return checked;
+  }, 'Cannot read CSV recordings.').then(checked => checked.recordings);
+}
 async function cachedCSV(summaries: Solve[], cube: Cube, overlays: Solve[]): Promise<Blob | undefined> {
   const versions = summaryVersions.get(summaries), finished = summaries.filter(solve => solve.status !== 'active');
   if (!versions || finished.some(solve => solve.summary?.imported === undefined || solve.summary.recorded === undefined || solve.summary.csvCompatible === undefined
@@ -689,17 +752,10 @@ async function cachedCSV(summaries: Solve[], cube: Cube, overlays: Solve[]): Pro
   if (!snapshot.solves || snapshot.revision !== versions.revision) return;
   const analyses = new Map(snapshot.solves.map(solve => [solve.id, solve]));
   const reusable = (solve: Solve) => !!solve.summary?.imported && !solve.summary.recorded && !!solve.summary.csvCompatible && analyses.has(solve.id);
-  const required = finished.filter(solve => !reusable(solve)), raw = await readSelectedSolves(required.map(solve => solve.id), true);
-  if (required.some(solve => !raw.has(solve.id))) return;
-  const db = await database();
-  try {
-    const revision = await new Promise<string | undefined>((resolve, reject) => {
-      const request = db.transaction('metadata').objectStore('metadata').get('revision');
-      request.onsuccess = () => resolve((request.result as { value?: string } | undefined)?.value); request.onerror = () => reject(request.error);
-    });
-    if (revision !== versions.revision) return;
-  } finally { db.close(); }
   const replaced = new Map(overlays.map(solve => [solve.id, solve]));
+  const required = new Set(finished.filter(solve => !replaced.has(solve.id) && !reusable(solve)).map(solve => solve.id));
+  const raw = await readCSVFallback(summaries, required, versions.revision);
+  if (!raw || raw.size !== required.size) return;
   const summaryById = new Map(summaries.map(solve => [solve.id, solve.summary!])); let updated = false;
   const ordered = [...finished.filter(solve => !replaced.has(solve.id)), ...replaced.values()].filter(solve => solve.status !== 'active').sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const header = cubeastColumns.join(',') + '\r\n', chunks: string[] = [header];

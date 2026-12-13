@@ -7,6 +7,11 @@ type Description = { base: Pick<Solve, typeof fields[number]>; data?: Pick<Data,
   inspection: boolean; penalty: boolean; dataInspection: 'number' | 'null'; imported?: boolean; recorded?: boolean; csvCompatible?: boolean; csvCross?: number | null };
 type Header = { ids: string[]; dates: string[]; revisions: (string | null)[]; sources: (string | null)[]; exports?: (string | null)[]; descriptions: Description[] };
 const width = 6;
+function pick<T, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+  const result = {} as Pick<T, K>;
+  for (const key of keys) result[key] = source[key];
+  return result;
+}
 
 export async function encodeSummaries(solves: Solve[]): Promise<Blob> {
   const header: Header = { ids: [], dates: [], revisions: [], sources: [], exports: [], descriptions: [] }, dictionary = new Map<string, number>();
@@ -14,8 +19,8 @@ export async function encodeSummaries(solves: Solve[]): Promise<Blob> {
   solves.forEach((solve, row) => {
     if (!solve.summary) throw new Error('Only compact history can be cached.');
     const { summary } = solve, data = summary.data;
-    const description: Description = { base: Object.fromEntries(fields.map(field => [field, solve[field]])) as Description['base'],
-      data: data && Object.fromEntries(dataFields.map(field => [field, data[field]])) as Description['data'],
+    const description: Description = { base: pick(solve, fields),
+      data: data && pick(data, dataFields),
       inspection: solve.inspection !== undefined, penalty: solve.penalty !== undefined,
       dataInspection: data?.inspectionTime === null ? 'null' : 'number',
       imported: summary.imported, recorded: summary.recorded, csvCompatible: summary.csvCompatible, csvCross: summary.csvCross };
@@ -25,7 +30,9 @@ export async function encodeSummaries(solves: Solve[]): Promise<Blob> {
     indices[row] = index;
     header.ids.push(solve.id); header.dates.push(solve.createdAt); header.revisions.push(solve.revision ?? null); header.sources.push(data?.rawSourceId ?? null);
     header.exports!.push(summary.exportId ?? null);
-    values.set([solve.duration, solve.inspection ?? NaN, solve.penalty ?? NaN, summary.turns, summary.end, data?.inspectionTime ?? NaN], row * width);
+    const offset = row * width;
+    values[offset] = solve.duration; values[offset + 1] = solve.inspection ?? NaN; values[offset + 2] = solve.penalty ?? NaN;
+    values[offset + 3] = summary.turns; values[offset + 4] = summary.end; values[offset + 5] = data?.inspectionTime ?? NaN;
   });
   const text = new TextEncoder().encode(JSON.stringify(header));
   return new Response(new Blob([new Uint32Array([text.byteLength]), text, indices, values]).stream().pipeThrough(new CompressionStream('gzip'))).blob();

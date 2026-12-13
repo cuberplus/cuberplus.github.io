@@ -7,7 +7,7 @@ import { deserialize, serialize } from 'node:v8';
 import { IDBFactory } from 'fake-indexeddb';
 import type { SmartCubeEvent } from 'smartcube-web-bluetooth';
 import { getPenaltyReasons, setPenalty, type Solve } from '../../timer/src/Core/engine';
-import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats, solveEndDate } from '../../timer/src/Data/storage';
+import { averageDetails, cacheSessionStats, cubeastCSV, dailyStreakNotification, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats, solveEndDate } from '../../timer/src/Data/storage';
 import { loadCube, SOLVED, Cube, inverse, isMove, movesOf, locations, sameAxis, simplifyMoves, crossRotation, generateStageScramble } from '../../timer/src/Core/puzzle';
 import { PageLocation, SettingsProvider } from '@cuberplus/navigation';
 import { relativeTime } from '../../timer/src/Data/relativeTime';
@@ -63,7 +63,7 @@ await jest.unstable_mockModule('../../timer/src/Data/storage', () => ({
   readSelectedSummaries: async (ids: string[]) => recovered.filter(solve => ids.includes(solve.id)),
   readSelectedSolves: async (ids: string[]) => new Map(recovered.filter(solve => ids.includes(solve.id)).map(solve => [solve.id, solve])),
   readAnalysisSummaries: async () => new Map(), analysisContext: async () => undefined, feedbackCache: async () => ({}),
-  cubeastCSV, averageDetails, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats: statistics, solveEndDate, turns: countTurns,
+  cubeastCSV, averageDetails, cacheSessionStats, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats: statistics, solveEndDate, turns: countTurns,
   formatTime: (ms: number, precision: 2 | 3 = 2) => (ms / 1000).toFixed(precision),
 }));
 await jest.unstable_mockModule('../../src/cloud/userBackup', () => ({

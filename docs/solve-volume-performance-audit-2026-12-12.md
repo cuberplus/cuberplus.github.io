@@ -11,9 +11,9 @@
 The original measurements below remain the unchanged pre-optimization baseline.
 The implementation is **not yet signed off as snappy everywhere**: large initial
 analysis computations, export throughput, and some filter/window changes still
-miss the responsiveness targets. At the user's request, further performance work
-has stopped. The additional uncapped old/new visual comparison was cancelled;
-it has no completed visual sign-off.
+miss the responsiveness targets. The original expanded-corpus pass stopped
+before the uncapped old/new visual comparison; the production follow-up below
+reports that comparison separately.
 
 Implemented changes cover all five proposed categories: indexed compact summaries
 with resumable scoped migration and lazy raw-record access; resident worker
@@ -31,7 +31,7 @@ Cubeast records based on 467 representative templates, not 200,000 independently
 recorded Bluetooth move streams. The combined corpus includes 528 native
 recordings. Original browser data and saved preferences remain untouched.
 
-The latest complete browser pass ran all four scopes three times and exercised
+The complete development-server pass ran all four scopes three times and exercised
 phase presets, views, cases/sorting, filters, manual windows, point density,
 chart expansion, Ao10000 details, saved-data reload, replay/Mistakes, Timer
 sorting/statistics, pagination, CSV export, and CSV preview. It finished with
@@ -91,6 +91,69 @@ change, all 178 Timer App tests, type checking, lint, and the production build
 passed again. The complete real-browser suite above then passed on the current
 source. Existing build asset/chunk-size warnings remain; no lint suppression was
 introduced.
+
+### Uncapped production follow-up
+
+**Disposition:** Keep the Timer, legacy migration, CSV export, and shared
+rolling-average improvements. Do not keep the experimental Analyzer Overview
+cache, chart preparation changes, or CSV preview changes. The measurements
+below describe the experimental build unless noted. In a follow-up Playwright
+run of the narrowed build on the same corpus, the first PLL switch took 2.21 s
+(down from 23.21 s with the experimental cache) and All took 3.89 s. All was
+still slower than the 1.69 s release sample. Timer startup and Analyzer
+Overview screenshots again matched the release pixel-for-pixel, and the
+complete export matched the release checksum.
+
+The follow-up compared the built 1.1.41 release with the experimental build in
+headless Edge on isolated copies of the same 251,785-solve corpus. Playwright
+served each build's assets locally, disabled service workers, and used the same
+dark theme, 1440x900 viewport, and display date. All four settled screenshots
+matched exactly: Timer startup and history, Analyzer Overview, and the
+Analyzer after changing filter, average-window, and point-density settings.
+Both tools retained the expected solve counts and completed the full export
+and temporary preview without browser page errors. Released and candidate
+exports from these copies had identical SHA-256 hashes
+(`ceaedf8add6d7776e8c982e6cc421d1f89d0a6eef93b4ae97ad57ed6b835640e`).
+The synthetic timestamps were regenerated for this follow-up; this checksum
+is for comparing these two builds, not for comparison with the older corpus.
+
+The controlled warm comparison used the same audit sequence after the test
+suite finished. The candidate's persisted Overview cache is much faster when
+it hits, but it postpones detailed-data restoration to the first interaction
+that needs it. The first PLL switch is a measurable regression even though
+opening Overview and then switching phases is faster in total.
+
+| Warm, uncapped browser workflow | 1.1.41 | Candidate |
+| --- | ---: | ---: |
+| Timer startup, including background jobs | 7.35 s | 5.32 s |
+| Timer history sort by Time | 0.49 s | 0.24 s |
+| Timer best Ao1000 details | 0.54 s | 0.25 s |
+| Analyzer Overview through chart readiness | 90.27 s | 3.13 s |
+| First PLL switch after opening Overview | 1.83 s | 23.21 s |
+| All view | 1.69 s | 8.54 s |
+| Maximum-time filter set to 45 seconds | 13.90 s | 4.03 s |
+| Apply a 2,500-solve chart window | 2.98 s | 3.45 s |
+| Apply a 10,000-solve chart window | 4.00 s | 4.24 s |
+| Full CSV export with both export caches prewarmed | 53.17 s | 38.80 s |
+| Full CSV preview through chart readiness | 22.34 s | 24.96 s |
+
+These are single-run wall times, not thresholds. The earlier candidate reload
+that did not show the cache-hit fast path took 103.91 seconds, so the 3.13-second
+result is not a general reload guarantee. The warm export-only run followed
+a completed export in each profile; first-export times are not comparable.
+
+With identical schema-v2 copies of the corpus, time until usable Timer history
+fell from 352.48 s to 324.23 s. Both builds reached schema v6 with the migration
+complete and exactly 251,785 raw records and summaries. This was one run per
+build and still took over five minutes.
+
+In a separate alternating old/new calculation benchmark using 251,785 seeded
+durations, the median time for the 2,500-solve rolling average fell from
+707 ms to 541 ms; the 10,000-solve window fell from 607 ms to 404 ms. All
+491,072 outputs matched exactly. These are calculation timings, not
+click-to-render timings. The candidate production build and all 5,306
+automated tests passed. Timing comparisons are opt-in; no wall-clock
+assertions were added to the default suites.
 
 ### Remaining measured bottlenecks
 

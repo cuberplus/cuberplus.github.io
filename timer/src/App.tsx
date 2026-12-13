@@ -7,7 +7,7 @@ import { TimerEngine, inspectionPenalty, solveTime, type Solve } from './Core/en
 import { PB_CATEGORIES, PB_NOTIFICATION_SETTINGS, readPbNotifications, type PbNotificationMode, type PbNotifications } from './Core/pbNotifications';
 import { inverse, loadCube, movesOf, simplifyMoves, SOLVED, type Cube } from './Core/puzzle';
 import { readSessionScramblers, SESSION_SCRAMBLERS, sessionScramble, type Scrambler } from './Core/scramblers';
-import { averageDetails, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolve, readSolves, readSolveSummaries, readSessionNames, readLatestSolve, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
+import { averageDetails, cacheSessionStats, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolve, readSolves, readSolveSummaries, readSessionNames, readLatestSolve, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
 import { dataTask } from '../../shared/workers/dataClient';
 import { userBackupJSON, validateUserBackup } from '../../src/cloud/userBackup';
 import { restoreSettings } from '../../src/cloud/backupSettings';
@@ -411,12 +411,13 @@ export default function App() {
         }
       }
       if (!mounted.current) return;
-      const merged = new Map([...recovered, ...historyRef.current].map(solve => [solve.id, solve]));
+      const merged = historyRef.current.length ? new Map(recovered.map(solve => [solve.id, solve])) : undefined;
+      if (merged) for (const solve of historyRef.current) merged.set(solve.id, solve);
       recordChecks.current.forEach(check => {
         check.previous = [...new Map([...recovered.filter(solve => solve.id !== check.solve.id && !deletedSolves.current.has(solve.id)),
           ...check.previous].map(solve => [solve.id, solve])).values()];
       });
-      updateHistory([...merged.values()].filter(solve => solve.status !== 'active' && !deletedSolves.current.has(solve.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      updateHistory((merged ? [...merged.values()] : recovered).filter(solve => solve.status !== 'active' && !deletedSolves.current.has(solve.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setHistoryReady(true);
     }).catch((failure: Error) => { console.error('[Timer Bluetooth] Puzzle initialization failed', failure); setError(errorText(failure)); });
     const interval = setInterval(() => {
@@ -708,14 +709,31 @@ export default function App() {
   const filtered = useMemo(() => latestSolves(sessionHistory, solveLimit, solve => Date.parse(solve.createdAt)).reverse(), [sessionHistory, solveLimit]);
   const recordHistory = useMemo(() => sessionHistory.filter(solve => solve.session !== 'Retries'), [sessionHistory]);
   const previousStatistics = useMemo(() => sessionStats(recordHistory.slice(1, 1001)), [recordHistory]);
-  const statistics = useMemo(() => sessionStats(recordHistory), [recordHistory]);
+  const [largeStatistics, setLargeStatistics] = useState<{ history: Solve[]; values: ReturnType<typeof sessionStats> }>();
+  const useStatisticsWorker = recordHistory.length >= 50000;
+  useEffect(() => {
+    if (!useStatisticsWorker) { setLargeStatistics(undefined); return; }
+    const task = dataTask({ type: 'session-stats', values: Float64Array.from(recordHistory, solve => solve.status === 'complete' ? solveTime(solve) : Infinity) });
+    let active = true;
+    void task.promise.then(result => {
+      if (active && 'sessionStats' in result) {
+        cacheSessionStats(recordHistory, result.sessionStats);
+        setLargeStatistics({ history: recordHistory, values: result.sessionStats.statistics });
+      }
+    }).catch(() => {
+      if (active) setLargeStatistics({ history: recordHistory, values: sessionStats(recordHistory) });
+    });
+    return () => { active = false; task.cancel(); };
+  }, [recordHistory, useStatisticsWorker]);
+  const localStatistics = useMemo(() => sessionStats(useStatisticsWorker ? [] : recordHistory), [recordHistory, useStatisticsWorker]);
+  const statistics = useStatisticsWorker && largeStatistics?.history === recordHistory ? largeStatistics.values : localStatistics;
   const unsortedHistoryRows = useMemo(() => {
     const numbered = numberedSolves(sessionHistory);
     return solveLimit ? numbered.slice(-solveLimit) : numbered;
   }, [sessionHistory, solveLimit]);
-  const historyRows = useMemo(() => {
+  const historyOrder = useMemo(() => {
     const rows = unsortedHistoryRows;
-    if (historySort.column === 'number') return historySort.direction === 'ascending' ? rows.slice() : rows.slice().reverse();
+    if (historySort.column === 'number') return undefined;
     const values = new Float64Array(rows.length), missing = new Uint8Array(rows.length), indices = new Uint32Array(rows.length);
     for (let index = 0; index < rows.length; index++) {
       const solve = rows[index].solve, count = historySort.column === 'duration' ? 0 : turns(solve);
@@ -728,17 +746,24 @@ export default function App() {
       if (missing[left] || missing[right]) return missing[left] === missing[right] ? left - right : missing[left] ? 1 : -1;
       return (values[left] - values[right]) * direction || left - right;
     });
-    return Array.from(indices, index => rows[index]);
+    return indices;
   }, [unsortedHistoryRows, historySort]);
   useEffect(() => setHistoryPage(0), [session, allSessions, historySort, solveLimit]);
-  const page = Math.min(historyPage, Math.max(0, Math.ceil(historyRows.length / 100) - 1));
+  const historyCount = unsortedHistoryRows.length, page = Math.min(historyPage, Math.max(0, Math.ceil(historyCount / 100) - 1));
+  const visibleHistory = useMemo(() => {
+    const start = page * 100, end = Math.min(start + 100, historyCount);
+    return Array.from({ length: end - start }, (_, offset) => {
+      const index = start + offset;
+      return unsortedHistoryRows[historyOrder?.[index] ?? (historySort.direction === 'ascending' ? index : historyCount - index - 1)];
+    });
+  }, [unsortedHistoryRows, historyOrder, historySort.direction, historyCount, page]);
   const historyTable = useMemo(() => <div className="table-responsive" role="region" aria-label="Scrollable solve history" tabIndex={0}><table className="table align-middle history-table" aria-label="Solve history">
     <thead><tr>{historyColumns.map(column => <th key={column.key} scope="col" aria-sort={historySort.column === column.key ? historySort.direction : undefined}>
       <button className="history-sort" onClick={() => setHistorySort(current => ({
         column: column.key, direction: current.column === column.key && current.direction === 'ascending' ? 'descending' : 'ascending',
       }))}>{column.label}</button>
     </th>)}<th scope="col">Date</th></tr></thead>
-    <tbody>{historyRows.slice(page * 100, (page + 1) * 100).map(({ solve, number }) => {
+    <tbody>{visibleHistory.map(({ solve, number }) => {
       const count = turns(solve), tps = solve.duration > 0 ? count * 1000 / solve.duration : null;
       const time = formatTime(solveTime(solve), precision), rate = tps === null ? '--' : tps.toFixed(2), date = relativeTime(solve.createdAt, historyNow);
       return <tr key={solve.id}>
@@ -748,7 +773,7 @@ export default function App() {
       <td><button className="history-cell" aria-label={`Solve ${number}: ${rate} TPS, open replay`} onClick={() => setReplay(solve)}>{rate}</button></td>
       <td><button className="history-cell" aria-label={`Solve ${number}: ${date}, open replay`} onClick={() => setReplay(solve)}><time dateTime={solve.createdAt} title={new Date(solve.createdAt).toLocaleString()}>{date}</time></button></td>
     </tr>; })}</tbody>
-  </table></div>, [historyRows, historySort, precision, page, historyNow]);
+  </table></div>, [visibleHistory, historySort, precision, historyNow]);
   const solving = timer?.phase === 'solving';
   const hideTimer = solving && hiddenVisuals.timer, hideCube = solving && hiddenVisuals.cube, hideProgressBar = solving && hiddenVisuals.progressBar;
   const allVisualsHidden = Object.values(hiddenVisuals).every(Boolean), someVisualsHidden = Object.values(hiddenVisuals).some(Boolean);
@@ -903,12 +928,12 @@ export default function App() {
         <label hidden={!developerJsonBackup} className={`btn btn-outline-secondary mb-0 ${solving ? 'disabled' : ''}`}><ActionIcon action="upload" />Import JSON<input type="file" className="visually-hidden" accept=".json,application/json" disabled={solving} onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
       </div></div>
       {historyTable}
-      {!!historyRows.length && <nav className="history-pagination" aria-label="Solve history pages">
+      {!!historyCount && <nav className="history-pagination" aria-label="Solve history pages">
         <button className="btn btn-outline-secondary" disabled={page === 0} onClick={() => setHistoryPage(page - 1)}>Previous</button>
-        <span role="status">{page * 100 + 1}–{Math.min((page + 1) * 100, historyRows.length)} of {historyRows.length.toLocaleString()} solves</span>
-        <button className="btn btn-outline-secondary" disabled={(page + 1) * 100 >= historyRows.length} onClick={() => setHistoryPage(page + 1)}>Next</button>
+        <span role="status">{page * 100 + 1}–{Math.min((page + 1) * 100, historyCount)} of {historyCount.toLocaleString()} solves</span>
+        <button className="btn btn-outline-secondary" disabled={(page + 1) * 100 >= historyCount} onClick={() => setHistoryPage(page + 1)}>Next</button>
       </nav>}
-      {!historyRows.length && <p className="text-secondary">{allSessions ? 'No saved solves yet.' : 'No solves in this session yet.'} Your data stays on this device.</p>}
+      {!historyCount && <p className="text-secondary">{allSessions ? 'No saved solves yet.' : 'No solves in this session yet.'} Your data stays on this device.</p>}
     </section>
     {average && <AverageDetails details={average} history={history} precision={precision} view={setReplay} close={() => setAverage(null)} />}
     {streakDetails && <AverageDetails showDate title={`${streakDetails.solves.length}-Day ${streakDetails.label} Streak`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}

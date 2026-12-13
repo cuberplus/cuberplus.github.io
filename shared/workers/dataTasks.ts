@@ -3,13 +3,14 @@ import { parseCsv } from '../../smartcubeanalyzer/src/Data/CsvParser';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
 import { CalculateWindowSize } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
 import type { Solve as TimerSolve } from '../../timer/src/Core/engine';
+import type { sessionStatsFromValues } from '../../timer/src/Data/storage';
 import { latestSolves } from '../statistics/recent';
 import { cachedCases } from '../../timer/src/Data/analysisSnapshot';
 
 export type DataProgress = { processed: number; total: number; analyzed: number; skipped: number; failed: number; remainingMs: number | null };
-export type DataTask = { type: 'timeline'; solves: TimerSolve[] } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze' } |
+export type DataTask = { type: 'timeline'; solves: TimerSolve[] } | { type: 'session-stats'; values: Float64Array } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze' } |
   { type: 'feedback'; solves: TimerSolve[] } | { type: 'mistakes'; ids: string[]; present: string[]; solve: TimerSolve };
-export type DataResult = { averages: (number | undefined)[] } | { blob: Blob } | { solves: Solve[] } | { unchanged: true } | { added: number; duplicates: number } | DataProgress | { analysis?: Solve };
+export type DataResult = { averages: (number | undefined)[] } | { sessionStats: ReturnType<typeof sessionStatsFromValues> } | { blob: Blob } | { solves: Solve[] } | { unchanged: true } | { added: number; duplicates: number } | DataProgress | { analysis?: Solve };
 const feedback = new Map<string, Solve>();
 export let residentSolves: Solve[] = [];
 const sessions = new Map<string, { revisions: string; solves: Solve[] }>();
@@ -20,6 +21,10 @@ export function removeResidentSolves(ids: string[]): void {
 let revision = 0, latest: { key: string; solves: Solve[] } | undefined;
 let replaySnapshot: { revision?: string; solves: Solve[] } | undefined;
 export async function runDataTask(task: DataTask, progress: (value: DataProgress) => void = () => {}): Promise<DataResult> {
+  if (task.type === 'session-stats') {
+    const { sessionStatsFromValues } = await import('../../timer/src/Data/storage');
+    return { sessionStats: sessionStatsFromValues(Array.from(task.values)) };
+  }
   if (task.type === 'timeline') {
     const { readSelectedSolves } = await import('../../timer/src/Data/storage');
     const { timelineAverages } = await import('../../timer/src/Analysis/cfop');

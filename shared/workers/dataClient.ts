@@ -27,7 +27,8 @@ export function dataTask(task: DataTask, progress?: (value: DataProgress) => voi
       worker.addEventListener('message', receive); worker.addEventListener('error', failure);
       cleanup = () => { worker.removeEventListener('message', receive); worker.removeEventListener('error', failure); };
     } else { worker.onmessage = receive; worker.onerror = failure; }
-    worker.postMessage({ ...task, taskId });
+    if (task.type === 'session-stats') worker.postMessage({ ...task, taskId }, [task.values.buffer]);
+    else worker.postMessage({ ...task, taskId });
   });
   return { promise, cancel: () => { cleanup(); if (!shared) worker.terminate(); rejectTask(new Error('Data loading cancelled.')); }, worker };
 }
