@@ -1,6 +1,7 @@
 import { AUF_MOVES, ROTATIONS, countMovesExcludingRotations, getAufMovesForSolve, tokenizeMoves } from "../Data/CsvParser";
-import { AufInefficiency, CaseStats, caseSteps, getStep, MoveAnalysisResult, RedundantPair, Solve, SolveEfficiency, Step, StepName } from "../Models/Types";
+import { AufInefficiency, CaseStats, MoveAnalysisResult, RedundantPair, Solve, SolveEfficiency, Step, StepName } from "../Models/Types";
 import { memoize } from '../Helpers/memoize';
+import { visitExportSteps } from '../../../timer/src/Data/analysisSnapshot';
 
 /**
  * Parses a single move token into its face (including wide-move prefix)
@@ -108,11 +109,11 @@ export function computeCaseFailureStats(
     type CaseInstance = { solveId: string; coreMoves: number; totalTurns: number; stepTime: number };
     const caseMap: { [caseName: string]: CaseInstance[] } = {};
 
-    for (const solve of solves) for (const step of caseSteps(solve, stepName)) {
-        if (!step.case || step.case === "Solved") continue;
-        const core = coreMovesCount(step.moves, getAufMovesForSolve(solve));
-        (caseMap[step.case] ??= []).push({ solveId: solve.id, coreMoves: core, totalTurns: step.turns, stepTime: step.time });
-    }
+    for (const solve of solves) visitExportSteps(solve, (name, moves, caseName, time, turns) => {
+        if (!(stepName === StepName.F2L ? name.startsWith('F2L') : name === stepName) || !caseName || caseName === 'Solved') return;
+        const core = coreMovesCount(moves, getAufMovesForSolve(solve));
+        (caseMap[caseName] ??= []).push({ solveId: solve.id, coreMoves: core, totalTurns: turns, stepTime: time });
+    });
     const results: CaseStats[] = [];
     for (const [caseName, instances] of Object.entries(caseMap)) {
         const moveCounts = instances.map(i => i.coreMoves).sort((a, b) => a - b);
@@ -159,17 +160,20 @@ export function computeSolveEfficiency(
     pllCaseStats?: Map<string, CaseStats>
 ): SolveEfficiency {
     let totalOriginal = 0, totalSimplified = 0;
-    for (const step of solve.steps) {
-        if (!step.moves) continue;
-        const counts = stepTurnCounts(step.moves);
+    let oll: string | undefined, pll: string | undefined;
+    visitExportSteps(solve, (name, moves, caseName) => {
+        if (name === StepName.OLL && oll === undefined) oll = caseName;
+        if (name === StepName.PLL && pll === undefined) pll = caseName;
+        if (!moves) return;
+        const counts = stepTurnCounts(moves);
         totalOriginal += counts.original;
         totalSimplified += counts.simplified;
-    }
+    });
 
-    const failed = (name: StepName, cases?: Map<string, CaseStats>) => {
-        const step = getStep(solve, name), stats = step?.case ? cases?.get(step.case) : undefined;
+    const failed = (caseName: string | undefined, cases?: Map<string, CaseStats>) => {
+        const stats = caseName ? cases?.get(caseName) : undefined;
         return stats ? failedSolveIds(stats).has(solve.id) : false;
     };
     return { moveEfficiency: totalOriginal > 0 ? totalSimplified / totalOriginal : 1,
-        hadOllFailure: failed(StepName.OLL, ollCaseStats), hadPllFailure: failed(StepName.PLL, pllCaseStats) };
+        hadOllFailure: failed(oll, ollCaseStats), hadPllFailure: failed(pll, pllCaseStats) };
 }

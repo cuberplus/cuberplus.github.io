@@ -2,20 +2,28 @@ import { getDnfReason, getPenaltyReasons, solveTime, type Solve } from '../Core/
 import { defaultPbNotifications } from '../Core/pbNotifications';
 import { solveEndDate } from '../Core/solveDate';
 import { Cube, isMove, movesOf } from '../Core/puzzle';
-import { analyzeCFOP, CFOP_STEPS, cfopFrame, cfopTiming, elapsedAt, f2lPair } from '../Analysis/cfop';
+import { analyzeCFOP, cfopKey, CFOP_STEPS, cfopFrame, cfopTiming, elapsedAt, f2lPair } from '../Analysis/cfop';
 import { movingAverages } from '../../../shared/statistics/averages';
 import { calendarDay, STREAK_TARGETS, streakLabel, streakWindows } from '../../../shared/statistics/streaks';
 import { validImported } from './csvImport';
-import { analysisKey } from '../Analysis/analysis';
+import { analysisKey, ANALYSIS_VERSION } from '../Analysis/analysis';
 import type { KPattern, KTransformation } from 'cubing/kpuzzle';
+import type { Solve as AnalysisSolve } from '../../../smartcubeanalyzer/src/Models/Types';
+import { decodeAnalysis, encodeAnalysis, visitExportSteps } from './analysisSnapshot';
+import { decodeSummaries, encodeSummaries } from './summarySnapshot';
+
+const summaryCacheKey = (session?: string) => `summary:${ANALYSIS_VERSION}:1:${JSON.stringify(session ?? null)}`;
+const summaryVersions = new WeakMap<Solve[], { revision?: string; scalarRevision?: string }>();
 
 export { solveEndDate } from '../Core/solveDate';
+const newRevision = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, '0')).join('');
+const revisionOf = (solve: Solve, revision = solve.revision) => { Object.defineProperty(solve, 'revision', { value: revision, writable: true, configurable: true, enumerable: false }); return solve; };
 
 const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
-  const request = indexedDB.open('smart-cube-timer', 2);
+  const request = indexedDB.open('smart-cube-timer', 6);
   request.onupgradeneeded = event => {
     if (event.oldVersion === 0) request.result.createObjectStore('solves', { keyPath: 'id' });
-    else {
+    else if (event.oldVersion < 2) {
       const requestCursor = request.transaction!.objectStore('solves').openCursor();
       requestCursor.onsuccess = () => {
         const cursor = requestCursor.result;
@@ -25,44 +33,173 @@ const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
         cursor.continue();
       };
     }
+    const store = (name: string) => request.result.objectStoreNames.contains(name) ? request.transaction!.objectStore(name) : request.result.createObjectStore(name, { keyPath: 'id' });
+    const index = (store: IDBObjectStore, name: string, key: string | string[]) => { if (!store.indexNames.contains(name)) store.createIndex(name, key); };
+    const summaries = store('summaries');
+    index(summaries, 'date', ['createdAt', 'id']);
+    index(summaries, 'session', ['session', 'createdAt', 'id']);
+    index(summaries, 'status', 'status');
+    index(store('solves'), 'status', 'status');
+    index(store('solves'), 'date', ['createdAt', 'id']);
+    index(store('solves'), 'session', ['session', 'createdAt', 'id']);
+    index(store('analysis'), 'session', ['session', 'createdAt', 'id']);
+    const metadata = store('metadata');
+    if (event.oldVersion < 5) metadata.put({ id: 'summaries', complete: event.oldVersion === 0 });
   };
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error ?? new Error('Cannot open local storage.'));
 });
 
-async function withSolves<T>(mode: 'readonly' | 'readwrite', action: (store: IDBObjectStore) => T, failure: string): Promise<T> {
+async function withSolves<T>(mode: 'readonly' | 'readwrite', action: (store: IDBObjectStore, tx: IDBTransaction) => T, failure: string): Promise<T> {
   const db = await database();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction('solves', mode);
+      const tx = db.transaction(['solves', 'summaries', 'analysis', 'metadata'], mode);
       tx.onabort = tx.onerror = () => reject(tx.error ?? new Error(failure));
       try {
-        const result = action(tx.objectStore('solves'));
+        const result = action(tx.objectStore('solves'), tx);
         tx.oncomplete = () => resolve(result);
       } catch (failure) { tx.abort(); reject(failure); }
     });
   } finally { db.close(); }
 }
 export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' = false): Promise<void> {
-  return withSolves('readwrite', store => solves.forEach(solve => {
-    if (!derivedOnly) { store.put(solve); return; }
-    const request = store.get(solve.id);
+  return withSolves('readwrite', (store, tx) => {
+    if (solves.length && derivedOnly !== true) tx.objectStore('metadata').put({ id: 'revision', value: newRevision() });
+    solves.forEach(solve => {
+    const summaries = tx.objectStore('summaries'), analysis = tx.objectStore('analysis');
+    const put = (value: Solve) => {
+      if (value.summary) throw new Error('A recording must be loaded before saving a solve.');
+      if (value.analysis && value.analysis.key !== analysisKey(value)) value.analysis = undefined;
+      revisionOf(value, newRevision());
+      store.put({ ...value, revision: value.revision }); summaries.put(solveSummary(value));
+      if (value.analysis || value.imported) analysis.put(cachedAnalysis(value)); else analysis.delete(value.id);
+    };
+    if (!derivedOnly) { put(solve); return; }
+    const request = solve.revision && derivedOnly === true ? summaries.get(solve.id) : store.get(solve.id);
     request.onsuccess = () => {
       const current = request.result as Solve | undefined;
-      if (current && analysisKey(current) === solve.analysis?.key) store.put({ ...current, analysis: solve.analysis, cfop: solve.cfop ?? current.cfop,
-        ...(derivedOnly === 'reanalysis' ? { imported: solve.imported } : {}) });
+      if (!current || (solve.revision && derivedOnly === true ? current.revision !== solve.revision : analysisKey(current) !== solve.analysis?.key)) return;
+      if (derivedOnly === 'reanalysis') put({ ...current, analysis: solve.analysis, cfop: solve.cfop ?? current.cfop, imported: solve.imported });
+      else {
+        analysis.put(cachedAnalysis({ ...solve, revision: current.revision }));
+        if (current.summary && !current.summary.data && solve.analysis?.version === ANALYSIS_VERSION) {
+          summaries.put({ ...current, summary: { ...current.summary, data: solveSummary(solve).summary?.data } });
+          tx.objectStore('metadata').put({ id: 'summary-revision', value: newRevision() });
+        }
+      }
     };
-  }), 'Local save failed.');
+    });
+  }, 'Local save failed.');
 }
 
-export function readSolves(batchSize?: number): Promise<Solve[]> {
-  return withSolves('readonly', store => {
+function solveSummary(solve: Solve): Solve {
+  const { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, revision, crossOverride } = solve;
+  const data = solve.imported ?? (solve.analysis?.version === ANALYSIS_VERSION ? solve.analysis.data : undefined);
+  const original = solve.imported, derived = solve.analysis?.data;
+  const csvFields = ['source', 'method', 'turns', 'tps', 'recognitionTime', 'executionTime', 'firstF2LPair'] as const;
+  const stepFields = ['name', 'moves', 'case', 'time', 'recognitionTime', 'executionTime', 'turns', 'tps'] as const;
+  const csvCompatible = !!original && (!derived || csvFields.every(field => Object.is(original[field], derived[field])) && original.steps.length === derived.steps.length
+    && original.steps.every((step, index) => stepFields.every(field => Object.is(step[field], derived.steps[index][field]))));
+  const csvCross = solve.cfop?.version === 1 && solve.cfop.key === cfopKey(solve) ? solve.cfop.cross : undefined;
+  return { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, crossOverride, revision: revision ?? newRevision(),
+    moves: [], summary: { turns: turns(solve), end: solveEndDate(solve).getTime(), imported: !!original, recorded: !!solve.moves.length, csvCompatible,
+      exportId: original && (original.rawSourceId || original.id), csvCross, data: data && { source: data.source, rawSource: data.rawSource, rawSourceId: data.rawSourceId,
+      method: data.method, crossColor: data.crossColor, isFullStep: data.isFullStep, isCorrupt: data.isCorrupt, inspectionTime: data.inspectionTime, firstF2LPair: data.firstF2LPair } } };
+}
+function cachedAnalysis(solve: Solve) {
+  return { id: solve.id, session: solve.session, createdAt: solve.createdAt, revision: solve.revision, analysis: solve.analysis, imported: solve.analysis ? undefined : solve.imported, cfop: solve.cfop };
+}
+async function cacheSummaries(solves: Solve[], revision?: string, scalarRevision?: string, session?: string): Promise<void> {
+  if (typeof CompressionStream !== 'function' || typeof Blob.prototype.stream !== 'function') return;
+  const blob = await encodeSummaries(solves), db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('metadata', 'readwrite'), store = tx.objectStore('metadata'), current = store.get('revision'), scalar = store.get('summary-revision');
+      scalar.onsuccess = () => {
+        if ((current.result as { value?: string } | undefined)?.value === revision && (scalar.result as { value?: string } | undefined)?.value === scalarRevision)
+          store.put({ id: summaryCacheKey(session), revision, scalarRevision, blob });
+      };
+      tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+export async function readSolveSummaries(session?: string, range?: [string, string]): Promise<Solve[]> {
+  const db = await database();
+  try {
+    let after: string | undefined, complete = false;
+    type Cached = { id?: string; revision?: string; scalarRevision?: string; blob: Blob };
+    const [metadata, revision, scalarRevision, cached] = await new Promise<[{ after?: string; complete?: boolean } | undefined, string | undefined, string | undefined, Cached | undefined]>((resolve, reject) => {
+      const tx = db.transaction('metadata'), store = tx.objectStore('metadata'), metadata = store.get('summaries'), revision = store.get('revision'), scalar = store.get('summary-revision'),
+        scoped = store.get(summaryCacheKey(session)), global = session === undefined ? scoped : store.get(summaryCacheKey());
+      tx.oncomplete = () => {
+        const raw = (revision.result as { value?: string } | undefined)?.value, scalarRevision = (scalar.result as { value?: string } | undefined)?.value;
+        const valid = (value: Cached | undefined) => value?.revision === raw && value?.scalarRevision === scalarRevision;
+        const selected = scoped.result as Cached | undefined, all = global.result as Cached | undefined;
+        resolve([metadata.result as { after?: string; complete?: boolean } | undefined, raw, scalarRevision, valid(selected) ? selected : valid(all) ? all : undefined]);
+      };
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+    if ((metadata?.complete || session !== undefined && cached?.id === summaryCacheKey(session)) && cached && typeof DecompressionStream === 'function') {
+      try {
+        const solves = (await decodeSummaries(cached.blob)).filter(solve => (session === undefined || solve.session === session) && (!range || solve.createdAt >= range[0] && solve.createdAt <= range[1]));
+        summaryVersions.set(solves, { revision, scalarRevision });
+        if (session !== undefined && !range && cached.id !== summaryCacheKey(session))
+          await cacheSummaries(solves, revision, scalarRevision, session).catch(error => console.error('Session history snapshot could not be saved.', error));
+        return solves;
+      } catch { /* Rebuild a damaged derived cache from the indexed scalar history. */ }
+    }
+    after = metadata?.after; complete = metadata?.complete ?? false;
+    const scoped = !complete && session !== undefined;
+    let scopeAfter: [string, string, string] | undefined;
+    while (!complete) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['solves', 'summaries', 'analysis', 'metadata'], 'readwrite'), summaries = tx.objectStore('summaries');
+        const raw = tx.objectStore('solves');
+        const request = scoped ? raw.index('session').getAll(IDBKeyRange.bound(scopeAfter ?? [session], [session, []], scopeAfter !== undefined), 2000)
+          : raw.getAll(after === undefined ? undefined : IDBKeyRange.lowerBound(after, true), 2000);
+        request.onsuccess = () => {
+          const items = request.result as Solve[];
+          for (const solve of items) {
+            const existing = summaries.get(solve.id);
+            existing.onsuccess = () => { if (!(existing.result as Solve | undefined)?.summary?.data) { const summary = solveSummary({ ...solve, revision: (existing.result as Solve | undefined)?.revision ?? solve.revision }); summaries.put(summary);
+              if (solve.analysis || solve.imported) tx.objectStore('analysis').put(cachedAnalysis({ ...solve, revision: summary.revision,
+                analysis: solve.analysis?.key === analysisKey(solve) ? solve.analysis : undefined })); } };
+          }
+          const last = items.at(-1);
+          if (scoped) { if (last) scopeAfter = [last.session, last.createdAt, last.id]; }
+          else after = last?.id ?? after;
+          complete = items.length < 2000;
+          if (!scoped) tx.objectStore('metadata').put({ id: 'summaries', after, complete });
+        };
+        tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error);
+      });
+    }
+    const result = await new Promise<{ solves: Solve[]; revision?: string; scalarRevision?: string }>((resolve, reject) => {
+      const tx = db.transaction(['summaries', 'metadata']), store = tx.objectStore('summaries'), revision = tx.objectStore('metadata').get('revision'), scalar = tx.objectStore('metadata').get('summary-revision');
+      const request = session === undefined ? store.index('date').getAll() : store.index('session').getAll(range
+        ? IDBKeyRange.bound([session, range[0]], [session, range[1], []]) : IDBKeyRange.bound([session], [session, []]));
+      tx.oncomplete = () => resolve({ solves: request.result as Solve[], revision: (revision.result as { value?: string } | undefined)?.value, scalarRevision: (scalar.result as { value?: string } | undefined)?.value });
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+    summaryVersions.set(result.solves, result);
+    if (!range) await cacheSummaries(result.solves, result.revision, result.scalarRevision, session).catch(error => console.error('History snapshot could not be saved.', error));
+    return result.solves;
+  } finally { db.close(); }
+}
+export function readSolves(batchSize?: number, summaries = false): Promise<Solve[]> {
+  if (summaries) return readSolveSummaries();
+  return withSolves('readonly', (store, tx) => {
     const solves: Solve[] = [];
+    const caches = new Map<string, ReturnType<typeof cachedAnalysis>>();
+    const restore = (solve: Solve) => { const cached = caches.get(solve.id); if (cached && (!solve.revision || cached.revision === solve.revision)) { solve.analysis = cached.analysis ?? solve.analysis; solve.cfop = cached.cfop ?? solve.cfop; } revisionOf(solve); };
+    const cached = tx.objectStore('analysis').getAll();
+    cached.onsuccess = () => { for (const item of cached.result as ReturnType<typeof cachedAnalysis>[]) caches.set(item.id, item); solves.forEach(restore); };
     const next = (after?: string) => {
       const request = store.getAll(after === undefined ? undefined : IDBKeyRange.lowerBound(after, true), batchSize);
       request.onsuccess = () => {
         const items = request.result as Solve[];
-        for (const solve of items) solves.push(solve);
+        for (const solve of items) { restore(solve); solves.push(solve); }
         if (batchSize && items.length === batchSize) next(items.at(-1)!.id);
       };
     };
@@ -75,41 +212,171 @@ export async function readSolveIds(): Promise<string[]> {
   return request.result as string[];
 }
 export async function readSolve(id: string): Promise<Solve | undefined> {
-  return (await withSolves('readonly', store => store.get(id), 'Cannot read local solve.')).result as Solve | undefined;
+  const requests = await withSolves('readonly', (store, tx) => [store.get(id), tx.objectStore('analysis').get(id), tx.objectStore('summaries').get(id)], 'Cannot read local solve.');
+  const solve = requests[0].result as Solve | undefined, cached = requests[1].result as ReturnType<typeof cachedAnalysis> | undefined, summary = requests[2].result as Solve | undefined;
+  return solve && cached && cached.revision === (summary?.revision ?? solve.revision) ? { ...solve, revision: summary?.revision ?? solve.revision, analysis: cached.analysis ?? solve.analysis, cfop: cached.cfop ?? solve.cfop } : solve && { ...solve, revision: summary?.revision ?? solve.revision };
 }
-export function readSelectedSolves(ids: string[]): Promise<Map<string, Solve>> {
-  return withSolves('readonly', store => {
+export async function readAnalysisSummaries(solves: Solve[]): Promise<Map<string, ReturnType<typeof cachedAnalysis>>> {
+  return withSolves('readonly', (_store, tx) => {
+    const result = new Map<string, ReturnType<typeof cachedAnalysis>>(), selected = new Map(solves.map(solve => [solve.id, solve.revision]));
+    const sessions = new Map<string, [string, string]>();
+    for (const solve of solves) {
+      const bounds = sessions.get(solve.session);
+      sessions.set(solve.session, bounds ? [bounds[0] < solve.createdAt ? bounds[0] : solve.createdAt, bounds[1] > solve.createdAt ? bounds[1] : solve.createdAt] : [solve.createdAt, solve.createdAt]);
+    }
+    for (const [session, [start, end]] of sessions) {
+      const request = tx.objectStore('analysis').index('session').getAll(IDBKeyRange.bound([session, start], [session, end, []]));
+      request.onsuccess = () => {
+        for (const cached of request.result as ReturnType<typeof cachedAnalysis>[]) if (selected.has(cached.id) && selected.get(cached.id) === cached.revision) result.set(cached.id, cached);
+      };
+    }
+    return result;
+  }, 'Cannot read cached analysis.');
+}
+export async function analysisContext(session: string, signature?: string): Promise<string | undefined> {
+      const db = await database();
+      try {
+        return await new Promise<string | undefined>((resolve, reject) => {
+          const tx = db.transaction('metadata', signature === undefined ? 'readonly' : 'readwrite');
+          const store = tx.objectStore('metadata'), id = `mistakes:${session}`;
+          const request = signature === undefined ? store.get(id) : store.put({ id, signature });
+          tx.oncomplete = () => resolve(signature ?? (request.result as { signature?: string } | undefined)?.signature);
+          tx.onabort = tx.onerror = () => reject(tx.error);
+        });
+      } finally { db.close(); }
+    }
+export async function readAnalysisSnapshot(key: string, reusable?: { revision?: string; solves: AnalysisSolve[] }): Promise<{ revision?: string; context?: string; solves?: AnalysisSolve[] }> {
+  const db = await database();
+  try {
+    const [revision, cached] = await new Promise<[{ value?: string } | undefined, { revision?: string; context?: string; chunks: Blob[] } | undefined]>((resolve, reject) => {
+      const tx = db.transaction('metadata'), store = tx.objectStore('metadata'), revision = store.get('revision'), cached = store.get(`analysis:${ANALYSIS_VERSION}:7:${key}`);
+      tx.oncomplete = () => resolve([revision.result as { value?: string } | undefined, cached.result as { revision?: string; context?: string; chunks: Blob[] } | undefined]);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+    if (reusable && reusable.revision === revision?.value) return { revision: revision?.value, solves: reusable.solves };
+    if (cached && cached.revision === revision?.value && typeof DecompressionStream === 'function') {
+      try { return { revision: revision?.value, context: cached.context, solves: await decodeAnalysis(cached.chunks) }; }
+      catch { return { revision: revision?.value }; }
+    }
+    return { revision: revision?.value };
+  } finally { db.close(); }
+}
+export async function feedbackCache(solve: Solve, value?: { revision?: string; analysis: AnalysisSolve }, ids?: string[]): Promise<{ revision?: string; analysis?: AnalysisSolve }> {
+  const db = await database();
+  try {
+    return await new Promise<{ revision?: string; analysis?: AnalysisSolve }>((resolve, reject) => {
+      const tx = db.transaction('metadata', value ? 'readwrite' : 'readonly'), store = tx.objectStore('metadata'), revision = store.get('revision');
+      const request = store.get(`feedback:${solve.id}`), key = `${ANALYSIS_VERSION}:8:${analysisKey(solve)}:${JSON.stringify(ids?.slice().sort() ?? null)}`;
+      let result: { revision?: string; analysis?: AnalysisSolve } = {};
+      request.onsuccess = () => {
+        const current = (revision.result as { value?: string } | undefined)?.value;
+        const cached = request.result as { revision?: string; key: string; analysis: AnalysisSolve } | undefined;
+        result = { revision: current };
+        if (value && value.revision === current) store.put({ id: `feedback:${solve.id}`, key, ...value });
+        else if (!value && cached?.revision === current && cached?.key === key) result.analysis = cached.analysis;
+      };
+      tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+export async function saveAnalysisSnapshot(key: string, revision: string | undefined, solves: AnalysisSolve[], context?: string): Promise<void> {
+  if (typeof CompressionStream !== 'function' || typeof Blob.prototype.stream !== 'function') return;
+  const chunks = await encodeAnalysis(solves), db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('metadata', 'readwrite'), store = tx.objectStore('metadata'), request = store.get('revision');
+      request.onsuccess = () => { if ((request.result as { value?: string } | undefined)?.value === revision) store.put({ id: `analysis:${ANALYSIS_VERSION}:7:${key}`, revision, context, chunks }); };
+      tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+export async function readSelectedSummaries(ids: string[]): Promise<Solve[]> {
+  const result = await withSolves('readonly', (_store, tx) => {
+    const result: Solve[] = [];
+    for (const id of new Set(ids)) { const request = tx.objectStore('summaries').get(id); request.onsuccess = () => { if (request.result) result.push(request.result as Solve); }; }
+    return result;
+  }, 'Cannot read selected solve summaries.');
+  return result.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+export function readSelectedSolves(ids: string[], restoreCFOP = false): Promise<Map<string, Solve>> {
+  return withSolves('readonly', (store, tx) => {
     const result = new Map<string, Solve>();
     for (const id of new Set(ids)) {
       const request = store.get(id);
-      request.onsuccess = () => { if (request.result) result.set(id, request.result as Solve); };
+      request.onsuccess = () => {
+        if (!request.result) return;
+        const summary = tx.objectStore('summaries').get(id), cached = restoreCFOP ? tx.objectStore('analysis').get(id) : undefined;
+        const restore = () => {
+          const solve = { ...request.result as Solve, revision: (summary.result as Solve | undefined)?.revision ?? (request.result as Solve).revision };
+          const analysis = cached?.result as ReturnType<typeof cachedAnalysis> | undefined, key = restoreCFOP ? cfopKey(solve) : undefined;
+          if (restoreCFOP && !(solve.cfop?.version === 1 && solve.cfop.key === key) && analysis?.revision === solve.revision
+            && analysis?.cfop?.version === 1 && analysis.cfop.key === key) solve.cfop = analysis.cfop;
+          result.set(id, solve);
+        };
+        if (cached) cached.onsuccess = restore; else summary.onsuccess = restore;
+      };
     }
     return result;
   }, 'Cannot read selected solves.');
 }
-export async function recoverLocalSolves(cube: Cube, current?: (id: string) => boolean): Promise<Solve[]> {
-  const solves = await readSolves(100), active = solves.filter(solve => solve.status === 'active' && !current?.(solve.id));
+export async function readSessionNames(): Promise<string[]> {
+  const records = await withSolves('readonly', (_store, tx) => {
+    const records: Solve[] = [], index = tx.objectStore('solves').index('session'), request = index.openKeyCursor();
+    request.onsuccess = () => {
+      const cursor = request.result; if (!cursor) return;
+      const name = (cursor.key as string[])[0], latest = index.openCursor(IDBKeyRange.bound([name], [name, []]), 'prev');
+      latest.onsuccess = () => {
+        const cursor = latest.result; if (!cursor) return;
+        const solve = cursor.value as Solve; if (solve.status === 'active') { cursor.continue(); return; }
+        const ties = index.getAll(IDBKeyRange.bound([name, solve.createdAt], [name, solve.createdAt, []]));
+        ties.onsuccess = () => { const first = (ties.result as Solve[]).find(solve => solve.status !== 'active'); if (first) records.push(first); };
+      };
+      cursor.continue([name, []]);
+    };
+    return records;
+  }, 'Cannot read local sessions.');
+  return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(solve => solve.session);
+}
+export async function readLatestSolve(): Promise<Solve | undefined> {
+  const result = await withSolves('readonly', store => {
+    const result: { solve?: Solve } = {}, index = store.index('date'), request = index.openCursor(undefined, 'prev');
+    request.onsuccess = () => {
+      const cursor = request.result; if (!cursor) return;
+      const solve = cursor.value as Solve; if (solve.status === 'active') { cursor.continue(); return; }
+      const ties = index.getAll(IDBKeyRange.bound([solve.createdAt], [solve.createdAt, []]));
+      ties.onsuccess = () => { result.solve = (ties.result as Solve[]).find(solve => solve.status !== 'active'); };
+    }; return result;
+  }, 'Cannot read latest solve.');
+  return result.solve ? readSolve(result.solve.id) : undefined;
+}
+export async function recoverLocalSolves(cube: Cube, current?: (id: string) => boolean, compact = false, session?: string): Promise<Solve[]> {
+  const solves = compact && session !== undefined ? await readSolveSummaries(session) : await readSolves(100, compact);
+  const active = (compact ? (await withSolves('readonly', store => store.index('status').getAll('active'), 'Cannot recover active solves.')).result as Solve[] : solves)
+    .filter(solve => solve.status === 'active' && !current?.(solve.id));
   if (!active.length) return solves;
   const recovered = validateBackupData(backupData(active), cube);
   await saveSolves(recovered);
   const byId = new Map(recovered.map(solve => [solve.id, solve]));
-  return solves.map(solve => byId.get(solve.id) ?? solve);
+  return solves.map(solve => byId.has(solve.id) ? compact ? solveSummary(byId.get(solve.id)!) : byId.get(solve.id)! : solve);
 }
 
 export async function deleteSolve(id: string): Promise<void> {
-  await withSolves('readwrite', store => store.delete(id), 'Cannot delete local solve.');
+  await withSolves('readwrite', (store, tx) => { store.delete(id); tx.objectStore('summaries').delete(id); tx.objectStore('analysis').delete(id); tx.objectStore('metadata').put({ id: 'revision', value: newRevision() }); }, 'Cannot delete local solve.');
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('timer-solve-deleted', { detail: id }));
 }
 
 export async function updateSession(ids: string[], name: string | null): Promise<void> {
   if (!ids.length) return;
-  await withSolves('readwrite', store => ids.forEach(id => {
-    if (name === null) { store.delete(id); return; }
+  await withSolves('readwrite', (store, tx) => { tx.objectStore('metadata').put({ id: 'revision', value: newRevision() }); ids.forEach(id => {
+    if (name === null) { store.delete(id); tx.objectStore('summaries').delete(id); tx.objectStore('analysis').delete(id); return; }
     const request = store.get(id);
     request.onsuccess = () => {
-      if (request.result) store.put({ ...request.result as Solve, session: name });
+      if (request.result) {
+        const solve = { ...request.result as Solve, session: name, revision: newRevision() };
+        store.put(solve); tx.objectStore('summaries').put(solveSummary(solve)); tx.objectStore('analysis').delete(id);
+      }
     };
-  }), 'Session changes could not be saved.');
+  }); }, 'Session changes could not be saved.');
   if (name === null && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('timer-solve-deleted', { detail: ids }));
   }
@@ -216,6 +483,8 @@ const averageResult = (time: number | null): number | 'DNF' | null => time === I
 function earliestBest(values: number[]): number {
   let best = 0, bestTime = Infinity;
   values.forEach((value, index) => {
+    // A full displayed millisecond of separation cannot become a tie after rounding.
+    if (value / 1000 > bestTime + .001) return;
     const time = recordTime(value);
     // History is newest-first; equal displayed times belong to the older result.
     if (time <= bestTime) { best = index; bestTime = time; }
@@ -228,9 +497,16 @@ function rollingAverages(values: number[], count: number): { current: number | n
   const bestStart = earliestBest(averages);
   return { current: averages[0], best: averages[bestStart], bestStart };
 }
+const recordAverages = new WeakMap<Solve[], { values: number[]; windows: Map<number, ReturnType<typeof rollingAverages>> }>();
+const chronologicalDates = new WeakMap<Solve, { source: string; value: number }>();
+function chronologicalDate(solve: Solve): number {
+  const cached = chronologicalDates.get(solve);
+  if (cached && cached.source === solve.createdAt) return cached.value;
+  const value = Date.parse(solve.createdAt); chronologicalDates.set(solve, { source: solve.createdAt, value }); return value;
+}
 export const average = (solves: Solve[], count: number): number | 'DNF' | null => averageResult(rollingAverages(solves.filter(s => s.status !== 'active').slice(0, count).map(averageValue), count).current);
 export function numberedSolves(solves: Solve[]): { solve: Solve; number: number }[] {
-  return solves.filter(solve => solve.status !== 'active').map(solve => ({ solve, date: Date.parse(solve.createdAt) }))
+  return solves.filter(solve => solve.status !== 'active').map(solve => ({ solve, date: chronologicalDate(solve) }))
     .sort((a, b) => a.date - b.date || a.solve.id.localeCompare(b.solve.id))
     .map(({ solve }, index) => ({ solve, number: index + 1 }));
 }
@@ -238,7 +514,9 @@ export function averageDetails(solves: Solve[], count: number, best = false): {
   time: number | 'DNF'; solves: { solve: Solve; trimmed: 'best' | 'worst' | null }[];
 } | null {
   const finished = solves.filter(solve => solve.status !== 'active' && (!best || solve.session !== 'Retries'));
-  const stats = rollingAverages((best ? finished : finished.slice(0, count)).map(averageValue), count);
+  const values = (best ? finished : finished.slice(0, count)).map(averageValue), cached = best ? recordAverages.get(solves) : undefined;
+  const unchanged = cached && cached.values.length === values.length && values.every((value, index) => Object.is(value, cached.values[index]));
+  const stats = unchanged ? cached.windows.get(count) ?? rollingAverages(values, count) : rollingAverages(values, count);
   if (stats.current === null) return null;
   const start = best ? stats.bestStart : 0, window = finished.slice(start, start + count);
   const ranked = window.map((solve, index) => ({ index, time: averageValue(solve) })).sort((a, b) => a.time - b.time || a.index - b.index);
@@ -253,13 +531,16 @@ export function averageDetails(solves: Solve[], count: number, best = false): {
 export function sessionStats(solves: Solve[]): { name: string; current: number | 'DNF' | null; best: number | 'DNF' | null }[] {
   const finished = solves.filter(s => s.status !== 'active'), values = finished.map(averageValue), latest = finished[0];
   const records = finished.every(solve => solve.session !== 'Retries') ? values : finished.filter(solve => solve.session !== 'Retries').map(averageValue);
-  return [
+  const windows = new Map<number, ReturnType<typeof rollingAverages>>();
+  const statistics: ReturnType<typeof sessionStats> = [
     { name: 'Single', current: !latest ? null : latest.status === 'complete' ? solveTime(latest) : 'DNF', best: averageResult(records.length ? records[earliestBest(records)] : null) },
     ...[5, 12, 100, 1000].map(count => {
-      const { current, best } = rollingAverages(values, count);
-      return { name: `Ao${count}`, current: averageResult(current), best: averageResult(records === values ? best : rollingAverages(records, count).best) };
+      const window = rollingAverages(values, count), record = records === values ? window : rollingAverages(records, count);
+      windows.set(count, record);
+      return { name: `Ao${count}`, current: averageResult(window.current), best: averageResult(record.best) };
     }),
   ];
+  recordAverages.set(solves, { values: records, windows }); return statistics;
 }
 export function newPersonalBests(previous: Solve[], solve: Solve): { name: string; time: number }[] {
   if (solve.status === 'active' || solve.session === 'Retries') return [];
@@ -308,7 +589,7 @@ export function dailyStreakSolves(previous: Solve[], solve: Solve, label: string
   }
   return [...best].sort(([a], [b]) => a - b).map(([, solve]) => solve);
 }
-export const turns = (solve: Solve): number => solve.imported?.turns ?? solve.moves.reduce((n, move) => n + (move.move.includes('2') ? 2 : 1), 0);
+export const turns = (solve: Solve): number => solve.summary?.turns ?? solve.imported?.turns ?? solve.moves.reduce((n, move) => n + (move.move.includes('2') ? 2 : 1), 0);
 export { formatMilliseconds as formatTime } from '../../../shared/display';
 
 const cubeastColumns = 'id,date,dnf,time,solving_method,device_name,device_model,device_color_scheme,user,one_turn_away_two_second_penalty,inspection_two_second_penalty,inspection_time,timer_time,missing_turn,solution,timer,description,session_name,session_ruleset,scramble,scramble_provider,ruleset,share_views,share_likes,share_comments,analysis_version,solution_rotation,pickup_time,putdown_time,solving_time,slice_turns,face_turns,quarter_turns,turns_per_second,total_recognition_time,total_execution_time,turns_after_solution,steps_skipped'.split(',').concat(
@@ -316,11 +597,58 @@ const cubeastColumns = 'id,date,dnf,time,solving_method,device_name,device_model
   Array.from({ length: 9 }, (_, i) => `step_${i}_case`),
   'first_f2l_pair', 'manual_two_second_penalty', 'under_inspected_two_second_penalty', 'penalty_reason', 'dnf_reason', 'cuberplus_version', 'solve_end_date', 'cuberplus_source',
 );
-const csvCell = (value: string | number | boolean): string => /[",\r\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value);
-export function cubeastCSV(solves: Solve[], cube: Cube): string {
-  const rows = solves.filter(solve => solve.status !== 'active').map(solve => {
+const csvCell = (value: string | number | boolean | null): string => typeof value !== 'string' ? String(value) : /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+const csvIndexes = new Map(cubeastColumns.map((field, index) => [field, index]));
+const importedStepFields = ['name', 'moves', 'case', 'time', 'recognition_time', 'execution_time', 'cumulative_time', 'slice_turns', 'face_turns', 'quarter_turns', 'turns_per_second', 'skipped', 'has_turns'];
+const importedStepIndexes = Array.from({ length: 9 }, (_, i) => importedStepFields.map(field => csvIndexes.get(`step_${i}_${field}`)!));
+function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<Solve['imported']> | AnalysisSolve = solve.imported!, exportId = data.rawSourceId || data.id): string {
+  const penalties = getPenaltyReasons(solve), duration = Math.round(solve.duration);
+  const row = new Array<string | number | boolean | null | undefined>(cubeastColumns.length).fill('');
+  const fields = {
+    id: exportId, cuberplus_version: solve.appVersion ?? '', cuberplus_source: data.source,
+    date: new Date(solve.createdAt).toISOString().slice(0, 19).replace('T', ' ') + ' UTC', solve_end_date: solveEndDate(solve).toISOString(),
+    dnf: solve.status !== 'complete', time: Math.round(solveTime(solve)), timer_time: duration, solving_time: duration,
+    one_turn_away_two_second_penalty: penalties.includes('over-turn'), inspection_two_second_penalty: penalties.includes('inspection'),
+    manual_two_second_penalty: penalties.includes('manual'), under_inspected_two_second_penalty: penalties.includes('Under-inspected'),
+    penalty_reason: penalties.join(', '), dnf_reason: solve.status === 'incomplete' ? getDnfReason(solve) : '',
+    inspection_time: solve.inspection === undefined ? '' : Math.round(solve.inspection),
+    device_name: solve.device, session_name: solve.session, scramble: solve.scramble, scramble_provider: 'random_state',
+    solution: solve.moves.map((move, i) => `${move.move}[${Math.round(elapsedAt(solve, i + 1))}]`).join(' '),
+    timer: 'cube', solving_method: data.method, solution_rotation: cross === null ? '' : ['DB', 'LU', 'BU', 'UF', 'RU', 'FU'][cross],
+    description: solve.reason, first_f2l_pair: data.firstF2LPair ?? '', slice_turns: data.turns, face_turns: data.turns,
+    quarter_turns: data.turns, turns_per_second: data.tps, total_recognition_time: data.recognitionTime * 1000,
+    total_execution_time: data.executionTime * 1000,
+  };
+  for (const [field, value] of Object.entries(fields)) row[csvIndexes.get(field)!] = value;
+  let cumulative = 0, skipped = 0;
+  visitExportSteps(data, (name, moves, caseName, time, turns, tps, recognition, execution, i) => {
+    if (!time && !turns) skipped++;
+    if (i >= importedStepIndexes.length) return;
+    cumulative += time * 1000;
+    const values = [name, moves, caseName, time * 1000, recognition * 1000, execution * 1000,
+      cumulative, turns, turns, turns, tps, !time && !turns, turns > 0];
+    for (let field = 0; field < values.length; field++) row[importedStepIndexes[i][field]] = values[field];
+  });
+  row[csvIndexes.get('steps_skipped')!] = skipped;
+  return row.map(value => csvCell(value ?? '')).join(',');
+}
+const importedFrames = new Map<string, ReturnType<typeof analyzeCFOP>>();
+export function cubeastCSV(solves: Solve[], cube: Cube, onFrame?: (solve: Solve, cross: number | null) => void): string {
+  return [cubeastColumns.join(','), ...cubeastRows(solves, cube, onFrame), ''].join('\r\n');
+}
+function cubeastRows(solves: Solve[], cube: Cube, onFrame?: (solve: Solve, cross: number | null) => void): string[] {
+  return solves.filter(solve => solve.status !== 'active').map(solve => {
     const duration = solve.status === 'complete' ? Math.round(solve.duration) : '', penalties = getPenaltyReasons(solve);
-    const analysis = analyzeCFOP(solve, cube), frame = cfopFrame(cube, analysis.cross ?? 3);
+    const key = cfopKey(solve), frameKey = `${key}:${solve.dnfReason}:${solve.cfop?.version === 1 && solve.cfop.key === key ? solve.cfop.cross : ''}`, cached = solve.imported && !solve.moves.length ? importedFrames.get(frameKey) : undefined;
+    const analysis = cached ?? analyzeCFOP(solve, cube);
+    if (solve.imported && !solve.moves.length) {
+      if (cached) importedFrames.delete(frameKey);
+      else if (importedFrames.size >= 1024) importedFrames.delete(importedFrames.keys().next().value!);
+      importedFrames.set(frameKey, analysis);
+    }
+    onFrame?.(solve, analysis.cross);
+    if (solve.imported) return importedCSVRow(solve, analysis.cross);
+    const frame = cfopFrame(cube, analysis.cross ?? 3);
     const values: Record<string, string | number | boolean> = {
       id: solve.id, cuberplus_version: solve.appVersion ?? '', date: new Date(solve.createdAt).toISOString().slice(0, 19).replace('T', ' ') + ' UTC',
       solve_end_date: solveEndDate(solve).toISOString(),
@@ -335,20 +663,7 @@ export function cubeastCSV(solves: Solve[], cube: Cube): string {
       timer: 'cube', solving_method: 'CFOP', solution_rotation: analysis.cross === null ? '' : ['DB', 'LU', 'BU', 'UF', 'RU', 'FU'][analysis.cross], description: solve.reason, slice_turns: solve.moves.length, face_turns: solve.moves.length,
       quarter_turns: turns(solve), turns_per_second: solve.duration > 0 ? (solve.moves.length * 1000 / solve.duration).toFixed(2) : '',
     };
-    if (solve.imported) {
-      const data = solve.imported;
-      Object.assign(values, { id: data.rawSourceId || data.id, cuberplus_source: data.source, solving_method: data.method,
-        time: Math.round(solveTime(solve)), timer_time: Math.round(solve.duration), solving_time: Math.round(solve.duration),
-        quarter_turns: data.turns, face_turns: data.turns, slice_turns: data.turns, turns_per_second: data.tps,
-        total_recognition_time: data.recognitionTime * 1000, total_execution_time: data.executionTime * 1000, first_f2l_pair: data.firstF2LPair ?? '' });
-      let cumulative = 0;
-      data.steps.forEach((step, i) => {
-        cumulative += step.time * 1000;
-        Object.entries({ name: step.name, moves: step.moves, case: step.case, time: step.time * 1000, recognition_time: step.recognitionTime * 1000,
-          execution_time: step.executionTime * 1000, cumulative_time: cumulative, slice_turns: step.turns, face_turns: step.turns, quarter_turns: step.turns,
-          turns_per_second: step.tps, skipped: !step.time && !step.turns, has_turns: step.turns > 0 }).forEach(([field, value]) => { values[`step_${i}_${field}`] = value; });
-      });
-    } else CFOP_STEPS.forEach((name, i) => {
+    CFOP_STEPS.forEach((name, i) => {
       const start = analysis.ends[i - 1] ?? 0, end = analysis.ends[i];
       values[`step_${i}_name`] = name; if (end === undefined) return;
       const moves = solve.moves.slice(start, end), { end: cumulative, time, recognition, execution } = cfopTiming(solve, analysis.ends, i);
@@ -360,12 +675,107 @@ export function cubeastCSV(solves: Solve[], cube: Cube): string {
       };
       Object.entries(step).forEach(([field, value]) => { values[`step_${i}_${field}`] = value; });
     });
-    values['steps_skipped'] = solve.imported ? solve.imported.steps.filter(step => !step.time && !step.turns).length : analysis.ends.filter((end, i) => end === (analysis.ends[i - 1] ?? 0)).length;
-    if (!solve.imported) {
-      values['total_recognition_time'] = analysis.ends.reduce((sum, _, i) => sum + Number(values[`step_${i}_recognition_time`]), 0);
-      values['total_execution_time'] = analysis.ends.reduce((sum, _, i) => sum + Number(values[`step_${i}_execution_time`]), 0);
-    }
+    values['steps_skipped'] = analysis.ends.filter((end, i) => end === (analysis.ends[i - 1] ?? 0)).length;
+    values['total_recognition_time'] = analysis.ends.reduce((sum, _, i) => sum + Number(values[`step_${i}_recognition_time`]), 0);
+    values['total_execution_time'] = analysis.ends.reduce((sum, _, i) => sum + Number(values[`step_${i}_execution_time`]), 0);
     return cubeastColumns.map(column => csvCell(values[column] ?? '')).join(',');
   });
-  return [cubeastColumns.join(','), ...rows, ''].join('\r\n');
+}
+async function cachedCSV(summaries: Solve[], cube: Cube, overlays: Solve[]): Promise<Blob | undefined> {
+  const versions = summaryVersions.get(summaries), finished = summaries.filter(solve => solve.status !== 'active');
+  if (!versions || finished.some(solve => solve.summary?.imported === undefined || solve.summary.recorded === undefined || solve.summary.csvCompatible === undefined
+    || solve.summary.imported && solve.summary.exportId === undefined)) return;
+  const snapshot = await readAnalysisSnapshot(JSON.stringify([0, []]));
+  if (!snapshot.solves || snapshot.revision !== versions.revision) return;
+  const analyses = new Map(snapshot.solves.map(solve => [solve.id, solve]));
+  const reusable = (solve: Solve) => !!solve.summary?.imported && !solve.summary.recorded && !!solve.summary.csvCompatible && analyses.has(solve.id);
+  const required = finished.filter(solve => !reusable(solve)), raw = await readSelectedSolves(required.map(solve => solve.id), true);
+  if (required.some(solve => !raw.has(solve.id))) return;
+  const db = await database();
+  try {
+    const revision = await new Promise<string | undefined>((resolve, reject) => {
+      const request = db.transaction('metadata').objectStore('metadata').get('revision');
+      request.onsuccess = () => resolve((request.result as { value?: string } | undefined)?.value); request.onerror = () => reject(request.error);
+    });
+    if (revision !== versions.revision) return;
+  } finally { db.close(); }
+  const replaced = new Map(overlays.map(solve => [solve.id, solve]));
+  const summaryById = new Map(summaries.map(solve => [solve.id, solve.summary!])); let updated = false;
+  const ordered = [...finished.filter(solve => !replaced.has(solve.id)), ...replaced.values()].filter(solve => solve.status !== 'active').sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const header = cubeastColumns.join(',') + '\r\n', chunks: string[] = [header];
+  for (let offset = 0; offset < ordered.length; offset += 2000) {
+    const batch = ordered.slice(offset, offset + 2000), cached: AnalysisSolve[] = [], recordings: Solve[] = [], positions: number[] = [];
+    const rows = batch.map((solve, position) => {
+      const summary = solve.summary;
+      if (!replaced.has(solve.id) && reusable(solve) && summary?.csvCross !== undefined)
+        return importedCSVRow(solve, summary.csvCross, analyses.get(solve.id), summary.exportId);
+      let recording = replaced.has(solve.id) ? solve : raw.get(solve.id);
+      if (!recording) {
+      const data = analyses.get(solve.id)!, summary = solve.summary!;
+      cached.push(data);
+      recording = { ...solve, summary: undefined, moves: [], imported: { ...data, id: summary.exportId!,
+        rawSourceId: summary.exportId, date: solve.createdAt, endDate: new Date(summary.end).toISOString() } };
+      if (summary.csvCross !== undefined) recording.cfop = { version: 1, key: cfopKey(recording), cross: summary.csvCross, ends: [], cases: [], pairs: [null, null, null, null] };
+      }
+      recordings.push(recording); positions.push(position); return '';
+    });
+    const encoded = cubeastRows(recordings, cube, (solve, cross) => {
+      const summary = summaryById.get(solve.id);
+      if (summary && !replaced.has(solve.id) && summary.csvCross === undefined) { summary.csvCross = cross; updated = true; }
+    });
+    encoded.forEach((row, index) => { rows[positions[index]] = row; });
+    chunks.push(rows.join('\r\n') + '\r\n');
+    cached.forEach(solve => { solve.steps = []; });
+  }
+  if (updated) await cacheSummaries(summaries, versions.revision, versions.scalarRevision).catch(error => console.error('Export frames could not be saved.', error));
+  return new Blob(chunks, { type: 'text/csv;charset=utf-8' });
+}
+
+export async function exportStoredSolves(format: 'csv' | 'json', cube: Cube, overlays: Solve[] = [], settings?: Record<string, string | null | undefined>): Promise<Blob> {
+  const summaries = format === 'csv' ? await readSolveSummaries() : [], versions = summaryVersions.get(summaries), byId = new Map(summaries.map(solve => [solve.id, solve.revision]));
+  if (format === 'csv') { const cached = await cachedCSV(summaries, cube, overlays); if (cached) return cached; }
+  const compact: Solve[] = [], crosses = new Map<string, number | null>(), batchSize = 2000;
+  const chunks: string[] = [], remaining = new Map(overlays.map(solve => [solve.id, solve])), replaced = new Set(remaining.keys());
+  const compareIds = (a: Solve, b: Solve) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  const encode = (items: Solve[]) => {
+    items.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || compareIds(a, b));
+    return format === 'csv' ? cubeastCSV(items, cube, (solve, cross) => { if (!replaced.has(solve.id)) crosses.set(solve.id, cross); }).slice(cubeastColumns.join(',').length + 2) : JSON.stringify(backupData(items).solves).slice(1, -1);
+  };
+  let date: string | undefined, parts: string[] = [];
+  const flush = () => { if (parts.length) chunks.push(parts.join(format === 'csv' ? '' : ',')); parts = []; };
+  const serialize = (items: Solve[]) => {
+    if (!items.length) return;
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || compareIds(a, b));
+    let first = 0;
+    while (first < items.length && items[first].createdAt === date) first++;
+    if (first) parts.push(encode(items.slice(0, first)));
+    if (first === items.length) return;
+    flush(); date = items.at(-1)!.createdAt;
+    let last = items.length - 1; while (last > first && items[last - 1].createdAt === date) last--;
+    if (last > first) chunks.push(encode(items.slice(first, last)));
+    parts.push(encode(items.slice(last)));
+  };
+  await withSolves('readonly', (store, tx) => {
+    const current = tx.objectStore('metadata').get('revision');
+    const next = (after?: IDBValidKey) => {
+      const request = store.index('date').getAll(after === undefined ? undefined : IDBKeyRange.lowerBound(after, true), batchSize);
+      request.onsuccess = () => {
+        const raw = request.result as Solve[], items = raw.filter(solve => !replaced.has(solve.id));
+        if (format === 'csv' && versions?.revision === (current.result as { value?: string } | undefined)?.value)
+          compact.push(...raw.map(solve => solveSummary({ ...solve, revision: byId.get(solve.id) ?? solve.revision })));
+        const last = raw.at(-1);
+        for (const solve of remaining.values()) if (!last || solve.createdAt < last.createdAt || solve.createdAt === last.createdAt && compareIds(solve, last) <= 0) { items.push(solve); remaining.delete(solve.id); }
+        serialize(items);
+        if (raw.length === batchSize) next([last!.createdAt, last!.id]); else serialize([...remaining.values()]);
+      };
+    };
+    next();
+  }, 'Cannot export local solves.');
+  flush(); chunks.reverse();
+  for (const solve of compact) if (crosses.has(solve.id)) solve.summary!.csvCross = crosses.get(solve.id);
+  if (format === 'csv' && compact.length === summaries.length)
+    await cacheSummaries(compact, versions?.revision, versions?.scalarRevision).catch(error => console.error('Export history snapshot could not be saved.', error));
+  return new Blob(format === 'csv' ? [cubeastColumns.join(',') + '\r\n', ...chunks] :
+    ['{"format":"timer-v2","solves":[', chunks.filter(Boolean).join(','), ']', settings === undefined ? '}' : `,"settings":${JSON.stringify(settings)}}`],
+  { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' });
 }

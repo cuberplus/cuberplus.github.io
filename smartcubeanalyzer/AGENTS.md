@@ -1,17 +1,5 @@
 # Working in this repo
 
-## Lines of code
-
-Production code is kept flat or shrinking. A feature that adds lines should pay
-for them by simplifying something else. **Tests are exempt** — never trade test
-coverage for line count. Measure before and after:
-
-```powershell
-(Get-ChildItem src -Recurse -Include *.ts,*.tsx,*.js,*.css -File |
-  Where-Object { $_.FullName -notmatch '\\tests\\|__mocks__' } |
-  Get-Content | Measure-Object -Line).Lines
-```
-
 ## Releasing
 
 **Never bump, commit, push, or deploy without asking the user first.** Wait for

@@ -40,3 +40,18 @@ test('progress leaves the worker alive until the final result', async () => {
   expect((await task.promise)).toMatchObject({ processed: 100, remainingMs: 0 });
   expect(mockWorker.terminate).toHaveBeenCalledTimes(1);
 });
+test('assembles ordered chunks only for the current task without exposing transport progress', async () => {
+  const progress = jest.fn(), task = dataTask({ type: 'local', resident: true }, progress);
+  const taskId = mockWorker.postMessage.mock.calls[0][0].taskId;
+  const send = (id: number, rows: { id: string }[]) => mockWorker.onmessage!(new MessageEvent('message', {
+    data: { taskId: id, chunk: rows, progress: { processed: rows.length, total: 3 } },
+  }));
+  send(taskId + 1, [{ id: 'stale' }]);
+  send(taskId, [{ id: 'a' }, { id: 'b' }]);
+  send(taskId, [{ id: 'c' }]);
+  expect(progress).not.toHaveBeenCalled();
+  expect(mockWorker.terminate).not.toHaveBeenCalled();
+  mockWorker.onmessage!(new MessageEvent('message', { data: { taskId, result: { solves: [] } } }));
+  await expect(task.promise).resolves.toEqual({ solves: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] });
+  expect(mockWorker.terminate).not.toHaveBeenCalled();
+});

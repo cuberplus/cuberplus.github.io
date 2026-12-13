@@ -11,6 +11,108 @@ import { readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
 import { readFileSync } from 'node:fs';
 import { importSolveCSVs } from '../../timer/src/Data/csvImport';
 import { CrossColor, StepName } from '../../smartcubeanalyzer/src/Models/Types';
+import { cachedStepTime, decodeAnalysis, encodeAnalysis, visitExportSteps } from '../../timer/src/Data/analysisSnapshot';
+import { computeCaseFailureStats, computeSolveEfficiency } from '../../smartcubeanalyzer/src/Analysis/MoveAnalysis';
+import { compressSolves, markLuckiness } from '../../smartcubeanalyzer/src/Analysis/filterData';
+import { Const } from '../../smartcubeanalyzer/src/Models/Constants';
+import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
+
+test('bounded binary snapshots preserve timing precision, gaps, penalties, DNFs and nullable inspection across chunks', async () => {
+  const seed = solveAnalysis(sample(), cube), solves = Array.from({ length: 1100 }, (_, index) => ({
+    ...seed, id: String(index), revision: String(index), time: index % 13 === 0 ? Infinity : 12.34451,
+    dnf: index % 13 === 0, inspectionTime: index % 7 === 0 ? null : 7.123456,
+    date: new Date(Date.UTC(2026, 0, 1, 0, 0, index)), endDate: index % 3 ? new Date(Date.UTC(2026, 0, 1, 0, 1, index)) : undefined,
+    steps: seed.steps.map(step => ({ ...step, turnGaps: [0.123456789, 0, 1.25] })),
+  }));
+  const chunks = await encodeAnalysis(solves);
+  expect(chunks).toHaveLength(2);
+  const restored = await decodeAnalysis(chunks);
+  expect(Object.getOwnPropertyDescriptor(restored[0], 'steps')?.get).toBeDefined();
+  const step = restored[0].steps[0];
+  expect(Object.getOwnPropertyDescriptor(step, 'turnGaps')?.get).toBeDefined();
+  const gaps = step.turnGaps;
+  expect(gaps).toEqual(solves[0].steps[0].turnGaps);
+  expect(step.turnGaps).toBe(gaps);
+  step.turnGaps = undefined;
+  expect(step.turnGaps).toBeUndefined();
+  step.turnGaps = gaps;
+  expect(step.turnGaps).toBe(gaps);
+  const replacement = [...restored[0].steps];
+  restored[0].steps = replacement;
+  expect(restored[0].steps).toBe(replacement);
+  expect(Object.getOwnPropertyDescriptor(restored[1].steps[0], 'turnGaps')?.get).toBeDefined();
+  expect(restored).toEqual(solves);
+});
+test('shared step vectors reconstruct scaled and nonmatching recordings without rounding', async () => {
+  const seed = solveAnalysis(sample(), cube), solves = Array.from({ length: 2500 }, (_, index) => {
+    const ratio = (6123 + index * 13) / 11237;
+    return { ...seed, id: String(index), steps: seed.steps.map((step, slot) => ({
+      ...step, time: (1.1234567 + slot) * ratio, turns: 13, tps: 13 / ((1.1234567 + slot) * ratio),
+      recognitionTime: .12345678 * ratio, executionTime: ratio, preAufTime: .03123 * ratio, postAufTime: .01234 * ratio,
+      turnGaps: [.012345, .051, .2319, .312345678, index % 31 ? .11235 : .94123].map(gap => gap * ratio),
+    })) };
+  });
+  solves[3].steps[0].tps = Infinity; solves[4].steps[0].preAufTime = -0; solves[5].steps[0].executionTime = NaN;
+  const chunks = await encodeAnalysis(solves);
+  const restored = await decodeAnalysis(chunks), readSteps = jest.spyOn(restored[0], 'steps', 'get');
+  const exported = restored.map(solve => {
+    const rows: (string | number)[][] = [];
+    visitExportSteps(solve, (...fields) => rows.push(fields));
+    return rows;
+  });
+  expect(readSteps).not.toHaveBeenCalled(); readSteps.mockRestore();
+  expect(exported).toEqual(solves.map(solve => solve.steps.map((step, index) =>
+    [step.name, step.moves, step.case, step.time, step.turns, step.tps, step.recognitionTime, step.executionTime, index])));
+  expect(restored).toEqual(solves);
+});
+
+test('cached phase totals match fresh compression without constructing unneeded steps', async () => {
+  const seed = solveAnalysis(sample(), cube), solves = Array.from({ length: 6 }, (_, index) => ({
+    ...seed, id: String(index), inspectionTime: index === 0 ? null : index === 1 ? NaN : index === 2 ? Infinity : 1.23456,
+    steps: seed.steps.map((step, slot) => ({ ...step, time: slot + .12345678, executionTime: slot + .02345, recognitionTime: .1,
+      turns: slot + 2, preAufTime: .001234, postAufTime: .002345, turnGaps: [.123456789] })),
+  }));
+  const restored = await decodeAnalysis(await encodeAnalysis(solves));
+  for (const steps of [Const.MethodSteps[seed.method], [StepName.OLL], [StepName.PLL], [StepName.F2L_1, StepName.F2L_2, StepName.F2L_3, StepName.F2L_4], [StepName.Cross, StepName.F2L_1]]) {
+    const compressed = compressSolves(restored, steps);
+    const fresh = compressSolves(solves, steps), readSteps = jest.spyOn(compressed[0], 'steps', 'get');
+    for (const name of Const.MethodSteps[seed.method])
+      expect(cachedStepTime(compressed[0], name)).toBe(fresh[0].steps.find(step => step.name === name)?.time);
+    for (const name of [StepName.OLL, StepName.PLL, StepName.F2L])
+      expect(computeCaseFailureStats(compressed, name)).toEqual(computeCaseFailureStats(fresh, name));
+    expect(compressed.map(solve => computeSolveEfficiency(solve))).toEqual(fresh.map(solve => computeSolveEfficiency(solve)));
+    expect(readSteps).not.toHaveBeenCalled(); readSteps.mockRestore();
+    expect(Object.getOwnPropertyDescriptor(restored[1], 'steps')?.get).toBeDefined();
+    expect(Object.getOwnPropertyDescriptor(compressed[1], 'steps')?.get).toBeDefined();
+    expect(compressed).toEqual(fresh);
+  }
+  markLuckiness(restored);
+  expect(restored.map(solve => solve.isFullStep)).toEqual(markLuckiness(solves).map(solve => solve.isFullStep));
+});
+
+test('cached pause histories match full scoring across windows, duplicate steps and invalid samples', async () => {
+  const seed = solveAnalysis(sample(), cube), solves = Array.from({ length: 180 }, (_, index) => {
+    const steps = Const.MethodSteps[seed.method].map((name, slot) => ({
+      ...seed.steps[0], name, case: slot === 5 ? '27' : slot === 6 ? 'Ua' : '', moves: 'R U R\' U\'',
+      time: 1.7 + index / 191, turns: 8, recognitionTime: index % 11 ? .1 : .8, executionTime: 1.4,
+      preAufTime: .01, postAufTime: index % 19 ? .1 : .7, turnGaps: [-0, .01, .03, index % 17 ? .09 : 1.1, NaN, Infinity, -1, 2],
+    }));
+    if (index % 7 === 0) steps.push({ ...steps[0], recognitionTime: .6, turnGaps: [.3, .9] });
+    return { ...seed, id: String(180 - index), date: new Date(Date.UTC(2026, 0, 1, 0, 0, Math.floor(index / 2))),
+      time: index % 13 ? 12 + index / 100 : Infinity, dnf: index % 13 === 0, isCorrupt: index % 37 === 0, steps };
+  });
+  markMistakes(solves, 12);
+  const restored = await decodeAnalysis(await encodeAnalysis(solves));
+  markMistakes(restored, 12, true);
+  const selected = new Set(solves.slice(-25).map(solve => solve.id));
+  for (const window of [5, 17, 5]) {
+    markMistakes(solves, window, false, selected);
+    markMistakes(restored, window, true, selected);
+    expect(restored.map(({ mistakes, isMistake, mistakeContext }) => ({ mistakes, isMistake, mistakeContext })))
+      .toEqual(solves.map(({ mistakes, isMistake, mistakeContext }) => ({ mistakes, isMistake, mistakeContext })));
+    expect(compressSolves(restored, Const.MethodSteps[seed.method])).toEqual(compressSolves(solves, Const.MethodSteps[seed.method]));
+  }
+});
 
 let cube: Cube;
 beforeAll(async () => { cube = await loadCube(); });

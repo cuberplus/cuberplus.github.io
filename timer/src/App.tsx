@@ -7,7 +7,8 @@ import { TimerEngine, inspectionPenalty, solveTime, type Solve } from './Core/en
 import { PB_CATEGORIES, PB_NOTIFICATION_SETTINGS, readPbNotifications, type PbNotificationMode, type PbNotifications } from './Core/pbNotifications';
 import { inverse, loadCube, movesOf, simplifyMoves, SOLVED, type Cube } from './Core/puzzle';
 import { readSessionScramblers, SESSION_SCRAMBLERS, sessionScramble, type Scrambler } from './Core/scramblers';
-import { averageDetails, cubeastCSV, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolves, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
+import { averageDetails, dailyStreakNotification, dailyStreakSolves, deleteSolve, formatTime, newPersonalBests, numberedSolves, personalBestNotifications, readSolve, readSolves, readSolveSummaries, readSessionNames, readLatestSolve, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession } from './Data/storage';
+import { dataTask } from '../../shared/workers/dataClient';
 import { userBackupJSON, validateUserBackup } from '../../src/cloud/userBackup';
 import { restoreSettings } from '../../src/cloud/backupSettings';
 import { AverageDetails, averageSnapshot } from './Components/AverageDetails';
@@ -93,6 +94,8 @@ export default function App() {
   const [, render] = useReducer((n: number) => n + 1, 0);
   const [cube, setCube] = useState<Cube | null>(null);
   const [history, setHistory] = useState<Solve[]>([]);
+  const [knownSessions, setKnownSessions] = useState<string[]>([]);
+  const loadedScope = useRef<{ session?: string } | null>(null);
   const [celebrations, setCelebrations] = useState<{ id: string; name: string; time: number; solve: Solve; average: ReturnType<typeof averageDetails> }[]>([]);
   const [streaks, setStreaks] = useState<{ id: string; current: number; label: string; solves: Solve[] }[]>([]);
   const [streakDetails, setStreakDetails] = useState<{ label: string; solves: Solve[] } | null>(null);
@@ -374,7 +377,11 @@ export default function App() {
       if (pending.current === 0) setStorage(failedSaves.current.size ? 'Some solves not saved - export a backup now' : 'Saved locally');
     };
     window.addEventListener('timer-solve-deleted', removeSavedSolve);
-    const refreshHistory = () => { void readSolves(100).then(items => { if (mounted.current) updateHistory(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }).catch(() => setError('Local history could not be refreshed.')); };
+    const refreshHistory = () => { void readSolves(100, true).then(async items => {
+      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (items[0]?.summary) { const raw = await readSolve(items[0].id); if (raw) items[0] = raw; }
+      if (mounted.current) updateHistory(items);
+    }).catch(() => setError('Local history could not be refreshed.')); };
     window.addEventListener('timer-solves-changed', refreshHistory);
     const visibilityChanged = () => console.info('[Timer diagnostics] Page visibility changed', {
       hidden: document.hidden, phase: engine.current?.phase, solveId: engine.current?.active?.id,
@@ -391,7 +398,11 @@ export default function App() {
       setCube(model); console.info('[Timer Bluetooth] Puzzle loaded; connection controls ready');
       let recovered: Solve[] = [];
       try {
-        recovered = await recoverLocalSolves(model, id => engine.current?.active?.id === id || historyRef.current.some(solve => solve.id === id));
+        const scope = allSessionsRef.current ? undefined : sessionRef.current;
+        recovered = await recoverLocalSolves(model, id => engine.current?.active?.id === id || historyRef.current.some(solve => solve.id === id), true, scope);
+        const [latest, names] = await Promise.all([readLatestSolve(), readSessionNames()]);
+        if (latest) recovered = [...recovered.filter(solve => solve.id !== latest.id), latest];
+        loadedScope.current = { session: scope }; if (mounted.current) setKnownSessions(names);
         if (mounted.current && pending.current === 0) setStorage('Saved locally');
       } catch (failure) {
         if (mounted.current) {
@@ -420,6 +431,22 @@ export default function App() {
     });
     return () => { mounted.current = false; scrambleAbort.current?.abort(); unsubscribe(); document.removeEventListener('visibilitychange', visibilityChanged); window.removeEventListener('timer-solve-deleted', removeSavedSolve); window.removeEventListener('timer-solves-changed', refreshHistory); clearInterval(interval); checks.forEach(check => clearTimeout(check.timeout)); checks.clear(); };
   }, []);
+  useEffect(() => {
+    const scope = allSessions ? undefined : selectedSession;
+    if (!historyReady || !loadedScope.current || loadedScope.current.session === scope) return;
+    let active = true; setChangingSession(true);
+    historyLoading.current = writes.current.then(async () => {
+      const [items, latest, names] = await Promise.all([readSolveSummaries(scope), readLatestSolve(), readSessionNames()]);
+      if (!active || !mounted.current) return;
+      const retained = historyRef.current.filter(solve => !deletedSolves.current.has(solve.id) && (scope !== undefined && solve.session !== scope || !solve.summary));
+      const failed = historyRef.current.filter(solve => failedSaves.current.has(solve.id));
+      const merged = [...new Map([...retained, ...items, ...(latest ? [latest] : []), ...failed].map(solve => [solve.id, solve])).values()];
+      recordChecks.current.forEach(check => { check.previous = [...new Map([...merged.filter(solve => solve.id !== check.solve.id), ...check.previous].map(solve => [solve.id, solve])).values()]; });
+      loadedScope.current = { session: scope }; setKnownSessions(names);
+      updateHistory(merged.filter(solve => solve.status !== 'active').sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    }).catch(() => { if (active) setError('Local history could not be loaded.'); }).finally(() => { if (active) setChangingSession(false); });
+    return () => { active = false; };
+  }, [selectedSession, allSessions, historyReady]);
 
   useEffect(() => {
     const timer = engine.current;
@@ -439,14 +466,27 @@ export default function App() {
     if (!cube || !historyReady) return;
     const url = new URL(address || location.href, location.origin);
     if (!/^\/timer(?:\/(?:index\.html)?)?$/.test(url.pathname)) return;
+    let active = true;
     const id = url.searchParams.get('solve');
-    if (id) setReplay(historyRef.current.find(solve => solve.id === id) ?? null);
+    if (id) {
+      const solve = historyRef.current.find(solve => solve.id === id);
+      if (solve) setReplay(solve); else void readSolve(id).then(solve => { if (active) setReplay(solve?.status === 'active' ? null : solve ?? null); }).catch(() => { if (active) setError('This solve could not be loaded.'); });
+    }
     const retryId = url.searchParams.get('retry');
     if (retryId) {
       const solve = historyRef.current.find(solve => solve.id === retryId && solve.status !== 'active');
-      if (solve) retrySolve(solve); else setError('This solve is no longer saved in Timer.');
+      if (solve) retrySolve(solve); else void readSolve(retryId).then(solve => {
+        if (active) { if (solve && solve.status !== 'active') retrySolve(solve); else setError('This solve is no longer saved in Timer.'); }
+      }).catch(() => { if (active) setError('This solve could not be loaded.'); });
     }
+    return () => { active = false; };
   }, [cube, address, historyReady]);
+  useEffect(() => {
+    if (!replay?.summary) return;
+    let active = true;
+    void readSolve(replay.id).then(raw => { if (active) setReplay(raw ?? null); }).catch(() => { if (active) setError('This solve could not be loaded.'); });
+    return () => { active = false; };
+  }, [replay]);
 
   async function prepareScramble(recover = false, existingScramble = retry.current?.scramble ?? '') {
     const timer = engine.current;
@@ -633,20 +673,27 @@ export default function App() {
       await restoreSettings(settings, () => saveSolves(solves));
       solves.forEach(solve => deletedSolves.current.delete(solve.id));
       recordChecks.current.forEach(check => clearTimeout(check.timeout)); recordChecks.current.clear(); setCelebrations([]);
-      updateHistory((await readSolves()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      updateHistory((await readSolves(100, true)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setStorage('Saved locally'); setError('');
       if (Object.keys(settings).length) location.reload();
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Import failed.'); }
   }
 
-  function exportHistory(format: 'json' | 'csv') {
+  async function exportHistory(format: 'json' | 'csv') {
     if (!cube) return;
+    try {
+    await writes.current;
     const active = engine.current?.active;
-    const solves = active && !deletedSolves.current.has(active.id) ? [active, ...historyRef.current.filter(solve => solve.id !== active.id)] : historyRef.current;
-    const url = URL.createObjectURL(new Blob([format === 'csv' ? cubeastCSV(solves, cube) : userBackupJSON(solves)], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' }));
+    const solves = historyRef.current.filter(solve => !solve.summary && solve.id !== active?.id);
+    if (active && !deletedSolves.current.has(active.id)) solves.unshift({ ...active, moves: active.moves.map(move => ({ ...move })) });
+    const settings = format === 'json' ? (JSON.parse(userBackupJSON([])) as { settings?: Record<string, string | null> }).settings : undefined;
+    const result = await dataTask({ type: 'export', format, solves, settings }).promise;
+    if (!('blob' in result)) throw new Error('The backup could not be generated.');
+    const url = URL.createObjectURL(result.blob);
     const link = document.createElement('a');
     link.href = url; link.download = `timer-${new Date().toISOString().slice(0, 10)}.${format}`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Export failed.'); }
   }
 
   const timer = engine.current, solve = timer?.active ?? (timer?.result ? history.find(solve => solve.id === timer.result?.id) ?? null : history.find(solve => solve.status !== 'active')), elapsed = timer?.elapsed(performance.now()) ?? 0;
@@ -656,24 +703,33 @@ export default function App() {
     formatTime(inspecting ? inspectionTime : timer?.active ? elapsed : solve ? solveTime(solve) : elapsed, precision);
   const inspectionStatus = inspection ? inspectionPenalty(inspectionTime) : 0;
   const message = status || timer?.message || 'Loading local puzzle tools...';
-  const sessions = useMemo(() => [...new Set([...createdSessions, ...history.map(solve => solve.session)])], [createdSessions, history]);
+  const sessions = useMemo(() => [...new Set([...createdSessions, ...knownSessions, ...history.map(solve => solve.session)])], [createdSessions, knownSessions, history]);
   const sessionHistory = useMemo(() => history.filter(solve => (allSessions || solve.session === selectedSession) && solve.status !== 'active'), [history, selectedSession, allSessions]);
   const filtered = useMemo(() => latestSolves(sessionHistory, solveLimit, solve => Date.parse(solve.createdAt)).reverse(), [sessionHistory, solveLimit]);
   const recordHistory = useMemo(() => sessionHistory.filter(solve => solve.session !== 'Retries'), [sessionHistory]);
   const previousStatistics = useMemo(() => sessionStats(recordHistory.slice(1, 1001)), [recordHistory]);
   const statistics = useMemo(() => sessionStats(recordHistory), [recordHistory]);
-  const historyRows = useMemo(() => {
+  const unsortedHistoryRows = useMemo(() => {
     const numbered = numberedSolves(sessionHistory);
-    const rows = (solveLimit ? numbered.slice(-solveLimit) : numbered).map(({ solve, number }) => {
-      const count = historySort.column === 'turns' || historySort.column === 'tps' ? turns(solve) : 0;
-      return { solve, number, duration: solveTime(solve), turns: count, tps: solve.duration > 0 ? count * 1000 / solve.duration : null };
+    return solveLimit ? numbered.slice(-solveLimit) : numbered;
+  }, [sessionHistory, solveLimit]);
+  const historyRows = useMemo(() => {
+    const rows = unsortedHistoryRows;
+    if (historySort.column === 'number') return historySort.direction === 'ascending' ? rows.slice() : rows.slice().reverse();
+    const values = new Float64Array(rows.length), missing = new Uint8Array(rows.length), indices = new Uint32Array(rows.length);
+    for (let index = 0; index < rows.length; index++) {
+      const solve = rows[index].solve, count = historySort.column === 'duration' ? 0 : turns(solve);
+      const value = historySort.column === 'duration' ? solveTime(solve) : historySort.column === 'turns' ? count : solve.duration > 0 ? count * 1000 / solve.duration : null;
+      values[index] = value ?? 0; missing[index] = Number(value === null); indices[index] = index;
+    }
+    const direction = historySort.direction === 'ascending' ? 1 : -1;
+    // Indices retain solve-number order for the existing numeric and null tie-breaks.
+    indices.sort((left, right) => {
+      if (missing[left] || missing[right]) return missing[left] === missing[right] ? left - right : missing[left] ? 1 : -1;
+      return (values[left] - values[right]) * direction || left - right;
     });
-    return rows.sort((a, b) => {
-      const left = a[historySort.column], right = b[historySort.column];
-      if (left === null || right === null) return left === right ? a.number - b.number : left === null ? 1 : -1;
-      return (left - right) * (historySort.direction === 'ascending' ? 1 : -1) || a.number - b.number;
-    });
-  }, [sessionHistory, historySort, solveLimit]);
+    return Array.from(indices, index => rows[index]);
+  }, [unsortedHistoryRows, historySort]);
   useEffect(() => setHistoryPage(0), [session, allSessions, historySort, solveLimit]);
   const page = Math.min(historyPage, Math.max(0, Math.ceil(historyRows.length / 100) - 1));
   const historyTable = useMemo(() => <div className="table-responsive" role="region" aria-label="Scrollable solve history" tabIndex={0}><table className="table align-middle history-table" aria-label="Solve history">
@@ -797,7 +853,7 @@ export default function App() {
         {cube && timer && <CubeView cube={cube} facelets={timer.facelets} moves={timer.visualizationMoves} animateSeeks />}
       </div>}</div>
           {!hideProgressBar && cube && solve && <SolveTimeline compact cube={cube} solve={solve} history={history} elapsed={elapsed} precision={precision} open={solve.status === 'active' ? undefined : () => setReplay(history.find(item => item.id === solve.id) ?? solve)} />}
-          {cube && solve && solve.status !== 'active' && <div className="timer-feedback"><SolveMistakes cube={cube} solve={solve} history={filtered} brief /></div>}
+          {cube && solve && solve.status !== 'active' && <div className="timer-feedback"><SolveMistakes cube={cube} solve={solve} history={filtered} brief local /></div>}
           {demo && <div className="demo mt-4">
             <p className="text-warning">Simulated cube - not a physical Bluetooth connection</p>
             <div className="d-flex justify-content-center gap-2 flex-wrap">
@@ -857,7 +913,7 @@ export default function App() {
     {average && <AverageDetails details={average} history={history} precision={precision} view={setReplay} close={() => setAverage(null)} />}
     {streakDetails && <AverageDetails showDate title={`${streakDetails.solves.length}-Day ${streakDetails.label} Streak`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}
       history={history} precision={precision} view={setReplay} close={() => setStreakDetails(null)} />}
-    {cube && replay && <Replay key={replay.id} cube={cube} solve={replay} history={history} precision={precision} change={changeSolve} remove={removeSolve} retry={retrySolve} retryDisabled={solving || resynchronizing.current} close={() => setReplay(null)} />}
+    {cube && replay && !replay.summary && <Replay key={replay.id} cube={cube} solve={replay} history={history} localHistory precision={precision} change={changeSolve} remove={removeSolve} retry={retrySolve} retryDisabled={solving || resynchronizing.current} close={() => setReplay(null)} />}
     {(!!celebrations.length || !!streaks.length) && <Notifications>
       {streaks.map(streak => <Notification key={streak.id} className="pb-celebration streak-celebration" label="Daily streak"
         dismissLabel="Dismiss daily streak" dismiss={() => setStreaks(current => current.filter(item => item.id !== streak.id))}>

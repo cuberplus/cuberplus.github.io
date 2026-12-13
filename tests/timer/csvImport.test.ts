@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import 'fake-indexeddb/auto';
 import { jest } from '@jest/globals';
 import { IDBFactory } from 'fake-indexeddb';
 import { deserialize, serialize } from 'node:v8';
@@ -52,6 +53,14 @@ test('local analysis prepares the selected session recent solves even when other
   expect(analysis).toHaveLength(3);
   expect(analysis.find(solve => solve.id === '1')!.steps.some(step => !!step.moves)).toBe(true);
   expect((await readSolves()).filter(solve => solve.analysis).map(solve => solve.id)).toEqual(['1']);
+});
+
+test('older compact records retain imported source, full-step and corrupt flags outside the detailed scope', async () => {
+  await importSolveCSVs([file('cubeast.csv', cubeast), file('acubemy.csv', acubemy)]);
+  const imported = (await readSolves()).find(solve => solve.imported?.source === 'acubemy')!;
+  await saveSolves([{ ...imported, imported: { ...imported.imported!, isFullStep: false, isCorrupt: true } }, native]);
+  const analyzed = await readLocalAnalysis(1, ['Default']);
+  expect(analyzed.find(solve => solve.id === imported.id)).toMatchObject({ source: 'acubemy', rawSourceId: 'same', isFullStep: false, isCorrupt: true });
 });
 
 test('multiple sources merge into native storage with provenance, skip duplicates, and refresh Analyzer', async () => {

@@ -1,22 +1,6 @@
 import React from "react";
-import {
-    AlgoPracticeRow,
-    ChartPanelProps,
-    ChartPanelState,
-    ChartDataBundle,
-    ChartType,
-    DatedPoint,
-    FastestSolve,
-    getStep,
-    caseCategory,
-    caseSteps,
-    LabelledChart,
-    MethodName,
-    Solve,
-    StepName,
-    OllEdgeOrientation,
-    PllCornerPermutation,
-} from "../Models/Types";
+import { ChartType, getStep, caseCategory, caseSteps, MethodName, StepName, OllEdgeOrientation, PllCornerPermutation } from "../Models/Types";
+import type { AlgoPracticeRow, ChartPanelProps, ChartPanelState, ChartDataBundle, ChartTheme, DatedPoint, FastestSolve, LabelledChart, Solve, Filters } from "../Models/Types";
 import { Chart as ChartJS, CategoryScale, ActiveElement, ChartData, ChartEvent } from 'chart.js/auto';
 import { createOptions, buildChartHtml, databaseCaseUrl, withCaseTooltip } from "../Charts/ChartHelpers";
 import { Row, Spinner } from "react-bootstrap";
@@ -48,15 +32,10 @@ const SECTIONS: Record<string, string[]> = {
     Cases: ['Average Recognition Time and Execution Time per Case', 'Algorithm Practice', 'OLL Edge Orientation', 'PLL Corner Permutation'],
     Records: ['Current Records', 'History of Records', 'Longest Daily Streaks', 'Daily Fastest Solve', `Top ${Const.FastestSolvesCount} Fastest Solves`],
 };
-/** Each watched prop is compared with !==, so only identity-comparable values belong here. */
-type WatchedProp = Solve[] | number | string | boolean | MethodName;
-
-type ThemeContextValue = { isDark?: boolean; precision?: 2 | 3; showMinutes?: boolean; disabledMistakes?: import('../../../shared/mistakes').MistakeCategory[] };
+type WatchedProp = Solve[] | number | string | boolean | MethodName | Worker | Filters;
 
 /** Fill the chart card / Ratio box; DataGrid defaults to ~350px without an explicit height chain. */
 const chartDataGridWrapStyle: React.CSSProperties = { height: '100%', width: '100%', minHeight: 0, overflow: 'auto' };
-
-// ── Static DataGrid column definitions ───────────────────────────────────────
 
 const STREAK_COLS = [
     { key: 'time', name: 'Target Time' },
@@ -99,15 +78,11 @@ export function algoCols(step: StepName, openCase: (key: string) => void = () =>
 }
 
 
-// ── Sortable grid ────────────────────────────────────────────────────────────
-
 /** Matches Date.toDateString() output, which is how dates reach these grids. */
 const DATE_CELL = /^(?:\w{3} \w{3} \d{2} \d{4}|\d{4}-\d{2}-\d{2}T)/;
 
-/** Natural ordering for formatted times, percentages, case numbers and AoN. */
 const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 
-/** Everything these grids display is already formatted for the user. */
 export type CellValue = string | number | undefined;
 
 export function compareCells(a: CellValue, b: CellValue): number {
@@ -154,37 +129,51 @@ export const BEST_SOLVES_COLS: Column<FastestSolve>[] = [
     { key: 'date', name: 'When', renderCell: ({ row }) => <time dateTime={row.date} title={new Date(row.date).toLocaleString()}>{relativeTime(row.date)}</time> },
 ];
 
-// ── Component ─────────────────────────────────────────────────────────────────
-
 export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState & { _propsKey?: string }> {
     static contextType = ThemeContext;
     state: ChartPanelState & { _propsKey?: string } = { chartData: null, isComputing: false };
 
     static getDerivedStateFromProps(nextProps: ChartPanelProps, prevState: ChartPanelState & { _propsKey?: string }): Partial<ChartPanelState & { _propsKey?: string }> | null {
         const propsKey = `${nextProps.steps.join(',')}|${nextProps.methodName}`;
-        return prevState._propsKey === propsKey ? null : { chartData: null, isComputing: true, _propsKey: propsKey, section: prevState.section === 'Cases' && !caseCategory(nextProps.steps) ? 'Overview' : prevState.section };
+        return prevState._propsKey === propsKey ? null : { isComputing: true, _propsKey: propsKey, section: prevState.section === 'Cases' && !caseCategory(nextProps.steps) ? 'Overview' : prevState.section };
     }
 
     private _worker: Worker | null = null;
+    private caseWindow?: { solves: Solve[]; size: number; recent: Solve[] };
+    private recentCases() {
+        const { solves, windowSize: size } = this.props;
+        if (this.caseWindow?.solves !== solves || this.caseWindow.size !== size) {
+            let recent: Solve[];
+            if (size > 0) {
+                recent = [];
+                for (let i = solves.length - 1; i >= 0 && recent.length < Math.trunc(size); i--) if (!solves[i].dnf) recent.push(solves[i]);
+                recent.reverse();
+            } else recent = solves.filter(solve => !solve.dnf).slice(-size);
+            this.caseWindow = { solves, size, recent };
+        }
+        return this.caseWindow.recent;
+    }
     private caseColumns = new Map([StepName.OLL, StepName.PLL, StepName.F2L].map(step => [step, algoCols(step, caseKey => this.setState({ caseKey }), name => {
-        const solve = this.props.solves.filter(solve => !solve.dnf).slice(-this.props.windowSize).find(solve => caseSteps(solve, StepName.F2L).some(step => step.case === name));
+        const solve = this.recentCases().find(solve => caseSteps(solve, StepName.F2L).some(step => step.case === name));
         return this.props.recordSolves?.find(original => original.id === solve?.id) ?? solve;
     })]));
     private _pendingRequestId = 0;
     private readyFrame = 0;
 
-    /** Snapshot of the props the worker depends on; `solves` is compared by reference. */
     private _lastWatched: WatchedProp[] = [];
 
     private _isDark(): boolean {
-        return (this.context as ThemeContextValue | undefined)?.isDark ?? false;
+        return (this.context as ChartTheme | undefined)?.isDark ?? false;
     }
-    private _precision(): 2 | 3 { return (this.context as ThemeContextValue | undefined)?.precision ?? 2; }
+    private _precision(): 2 | 3 { return (this.context as ChartTheme | undefined)?.precision ?? 2; }
 
     private _watched(): WatchedProp[] {
         const p = this.props;
-        return [p.solves, p.recordSolves ?? p.solves, p.windowSize, p.pointsPerGraph, p.steps.join(','), p.useLogScale,
-            p.goodTime, p.badTime, p.methodName, p.use4SegmentTiming, p.chopAverages !== false, p.chopPercentage ?? 5, this._isDark(), this._precision(), (this.context as ThemeContextValue)?.showMinutes !== false, (this.context as ThemeContextValue)?.disabledMistakes?.join(',') ?? ''];
+        return [p.resident ?? p.solves, p.resident ?? p.recordSolves ?? p.solves, p.filterWork?.filters ?? '', p.filterWork?.autoWindowSize ?? false, p.filterWork?.autoBenchmarks ?? false,
+            p.filterWork?.solveLimit ?? 0, p.filterWork?.sessionFirst ?? false, p.filterWork?.disabled.join(',') ?? '', p.resident ? this.state.section ?? 'Overview' : '',
+            p.resident && p.filterWork?.autoWindowSize ? 0 : p.windowSize, p.pointsPerGraph, p.steps.join(','), p.useLogScale,
+            p.resident && p.filterWork?.autoBenchmarks ? 0 : p.goodTime, p.resident && p.filterWork?.autoBenchmarks ? 0 : p.badTime,
+            p.methodName, p.use4SegmentTiming, p.chopAverages !== false, p.chopPercentage ?? 5, this._isDark(), this._precision(), (this.context as ChartTheme)?.showMinutes !== false, (this.context as ChartTheme)?.disabledMistakes?.join(',') ?? ''];
     }
 
     private _propsChanged(): boolean {
@@ -197,11 +186,13 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
         const p = this.props;
         this._pendingRequestId++;
         this._lastWatched = this._watched();
-        this.setState({ isComputing: true, chartData: null, average: undefined });
+        this.setState({ isComputing: true, average: undefined });
         this._worker.postMessage({
+            type: 'charts',
+            section: p.resident ? this.state.section ?? 'Overview' : undefined,
+            filterWork: p.filterWork,
             requestId: this._pendingRequestId,
-            solves: p.solves,
-            recordSolves: p.recordSolves?.map(solve => ({ ...solve, steps: [], recording: undefined, mistakes: undefined })),
+            ...(p.resident ? {} : { solves: Array.from(p.solves), recordSolves: p.recordSolves?.map(solve => ({ ...solve, steps: [], recording: undefined, mistakes: undefined })) }),
             windowSize: p.windowSize,
             pointsPerGraph: p.pointsPerGraph,
             steps: p.steps,
@@ -211,31 +202,43 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
             use4SegmentTiming: p.use4SegmentTiming,
             isDark: this._isDark(),
             precision: this._precision(),
-            showMinutes: (this.context as ThemeContextValue)?.showMinutes, disabledMistakes: (this.context as ThemeContextValue)?.disabledMistakes,
+            showMinutes: (this.context as ChartTheme)?.showMinutes, disabledMistakes: (this.context as ChartTheme)?.disabledMistakes,
             chopPercentage: p.chopAverages === false ? 0 : p.chopPercentage ?? 5,
         });
     }
 
-    componentDidMount() {
-        this._worker = createChartWorker();
-        this._worker.onmessage = (e: MessageEvent<WorkerOutput>) => {
+    private connectWorker() {
+        this._worker = this.props.resident ?? createChartWorker();
+        if (this._worker.addEventListener) this._worker.addEventListener('message', this.receive); else this._worker.onmessage = this.receive;
+    }
+    componentDidMount() { this.connectWorker(); this._sendWork(); }
+    private receive = async (e: MessageEvent<WorkerOutput>) => {
+            if (e.data.error && e.data.requestId === this._pendingRequestId) { this.setState({ isComputing: false }); console.error(e.data.error); return; }
+            if (!e.data.chartData) return;
             if (e.data.requestId !== this._pendingRequestId) return; // stale response
+            if (e.data.derived) await this.props.onDerived?.(e.data.derived);
+            if (e.data.requestId !== this._pendingRequestId) return;
+            if (this.props.resident) this._worker?.postMessage({ type: 'derived-ready', requestId: e.data.requestId });
             this.setState({ chartData: e.data.chartData, isComputing: false }, () => {
                 const request = e.data.requestId;
                 cancelAnimationFrame(this.readyFrame);
                 this.readyFrame = requestAnimationFrame(() => { this.readyFrame = requestAnimationFrame(() => { if (request === this._pendingRequestId) this.props.onReady?.(); }); });
             });
-        };
-        this._sendWork();
-    }
+    };
 
-    componentDidUpdate() {
+    componentDidUpdate(previous: ChartPanelProps) {
+        if (previous.resident !== this.props.resident) {
+            this._worker?.removeEventListener?.('message', this.receive);
+            if (!previous.resident) this._worker?.terminate();
+            this.connectWorker();
+        }
         if (this._propsChanged()) this._sendWork();
     }
 
     componentWillUnmount() {
         cancelAnimationFrame(this.readyFrame);
-        this._worker?.terminate();
+        this._worker?.removeEventListener?.('message', this.receive);
+        if (!this.props.resident) this._worker?.terminate();
         this._worker = null;
     }
 
@@ -334,7 +337,7 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
         const hasPll = p.steps.includes(StepName.PLL);
         // Some exports record a method as one block (Acubemy does for Roux and ZZ), so
         // steps exist by name with zero times. Those charts would be flat zeroes.
-        const hasStepTimings = p.solves.some(s => s.steps.some(step => step.time > 0));
+        const hasStepTimings = p.hasStepTimings ?? p.solves.some(s => s.steps.some(step => step.time > 0));
 
         const category = caseCategory(p.steps);
         if (hasStepTimings && category && c.caseData) {

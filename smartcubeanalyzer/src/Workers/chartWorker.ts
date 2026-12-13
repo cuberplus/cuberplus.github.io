@@ -5,25 +5,19 @@ import { analyzeStepMoves, computeCaseFailureStats, computeSolveEfficiency } fro
 import { getAufMovesForSolve } from '../Data/CsvParser';
 import { summarizeMistakes } from '../Analysis/MistakeAnalysis';
 import { Const } from '../Models/Constants';
-import { AlgoPracticeRow, CaseStats, ChartDataBundle, ChartSettings, FastestSolve, LabelledChart, caseCategory, caseSteps, getStep, MethodName, RecordRow, Solve, StepName, StreakRow } from '../Models/Types';
+import { AlgoPracticeRow, CaseStats, ChartDataBundle, ChartPanelProps, ChartSettings, ChartTheme, FastestSolve, LabelledChart, caseCategory, caseSteps, getStep, MethodName, RecordRow, Solve, StepName, StreakRow } from '../Models/Types';
 import { calendarDay, STREAK_TARGETS, streakLabel, streakWindows } from '../../../shared/statistics/streaks';
 import { formatSeconds, setTimeDisplay } from '../../../shared/display';
-import type { MistakeCategory } from '../../../shared/mistakes';
+import { cachedCases, cachedStepCount, cachedStepTime, visitExportSteps } from '../../../timer/src/Data/analysisSnapshot';
 
-export interface WorkerInput extends ChartSettings {
+export interface WorkerInput extends ChartSettings, ChartTheme, Pick<ChartPanelProps, 'solves' | 'recordSolves' | 'steps' | 'methodName' | 'chopPercentage'> {
+    cacheToken?: Solve[];
+    type?: 'charts';
+    section?: string;
+    filterWork?: import('../Analysis/filterData').FilterWork;
     requestId: number;
-    solves: Solve[];
-    recordSolves?: Solve[];
-    steps: StepName[];
-    methodName: MethodName;
     isDark: boolean;
-    precision?: 2 | 3;
-    showMinutes?: boolean;
-    disabledMistakes?: MistakeCategory[];
-    chopPercentage?: number;
 }
-
-// ── Streak helpers ───────────────────────────────────────────────────────────
 
 export function buildAllStreakRows(solves: Solve[], today = new Date()): StreakRow[] {
     const daily = [...fastestByDay(solves).values()];
@@ -40,9 +34,8 @@ export function buildAllStreakRows(solves: Solve[], today = new Date()): StreakR
     });
 }
 
-// ── Records ──────────────────────────────────────────────────────────────────
-
 const RECORD_WINDOWS = [1, 5, 12, 100, 1000];
+const recordCache = new WeakMap<Solve[], { solves: Solve[]; records: number[][]; numbers?: Map<string, number> }>();
 const recordTimes = (solves: Solve[]) => {
     const times = solves.map(s => s.dnf ? Infinity : s.time);
     return RECORD_WINDOWS.map(window => window === 1 ? times : calculateMovingAverageChopped(times, window));
@@ -76,14 +69,12 @@ export function buildRecordHistory(solves: Solve[], records = recordTimes(solves
     };
 }
 
-// ── Per-step charts ──────────────────────────────────────────────────────────
-
 export function buildStepAverages(solves: Solve[], steps: StepName[], windowSize: number, pointsPerGraph: number) {
     if (solves.length === 0 || steps.length === 0) {
         return { labels: [], datasets: [] };
     }
     return buildMovingLineChart(solves, windowSize, pointsPerGraph, steps.map(step => ({
-        extract: solve => getStep(solve, step)?.time ?? 0, calcFn: calculateMovingAverage, label: `${step} Average of ${windowSize}`,
+        extract: solve => cachedStepCount(solve) === undefined ? getStep(solve, step)?.time ?? 0 : cachedStepTime(solve, step) ?? 0, calcFn: calculateMovingAverage, label: `${step} Average of ${windowSize}`,
     })));
 }
 
@@ -91,8 +82,6 @@ export function buildDailyRecordData(solves: Solve[]) {
     const days = fastestByDay(solves), labels = [...days.keys()].sort();
     return singleSeries(labels, 'Fastest Solve Each Day', labels.map(day => days.get(day)!.time));
 }
-
-// ── Efficiency ───────────────────────────────────────────────────────────────
 
 export function buildRunningEfficiencyData(
     solves: Solve[],
@@ -112,10 +101,10 @@ export function buildRunningEfficiencyData(
 
     const ollMap = caseMap(needOll, StepName.OLL), pllMap = caseMap(needPll, StepName.PLL);
     const effList = solves.map(solve => computeSolveEfficiency(solve, ollMap, pllMap));
-    const recorded = (solve: Solve) => solve.steps.some(step => !!step.moves);
-    const efficiencies = effList.map((e, i) => recorded(solves[i]) ? e.moveEfficiency * 100 : 0);
+    const recordedValues = solves.map(solve => { let present = false; visitExportSteps(solve, (_name, moves) => { if (moves) present = true; }); return present; });
+    const efficiencies = effList.map((e, i) => recordedValues[i] ? e.moveEfficiency * 100 : 0);
 
-    const coverage = reduceDataset(calculateMovingPercentage(solves, windowSize, recorded), pointsPerGraph);
+    const coverage = reduceDataset(calculateMovingPercentage(recordedValues, windowSize, value => value), pointsPerGraph);
     const averages = calculateMovingAverage(efficiencies, windowSize);
     const labels = makeLabels(averages.length, pointsPerGraph, windowSize);
     const movingAvg = reduceDataset(averages, pointsPerGraph).map((value, i) => coverage[i] ? value * 100 / coverage[i] : null);
@@ -130,8 +119,11 @@ export function buildRunningEfficiencyData(
             { name: 'PLL', needed: needPll, failed: (e: typeof effList[number]) => e.hadPllFailure },
         ].filter(stage => stage.needed).map(stage => ({
             ...stage, rates: reduceDataset(calculateMovingPercentage(effList, windowSize, stage.failed), pointsPerGraph),
-            coverage: reduceDataset(calculateMovingPercentage(solves, windowSize, solve =>
-                (stage.name === 'OLL' ? Const.OllEdgeOrientationMapping : Const.PllCornerPermutationMapping).has(getStep(solve, stage.name === 'OLL' ? StepName.OLL : StepName.PLL)?.case ?? '')), pointsPerGraph),
+            coverage: reduceDataset(calculateMovingPercentage(solves, windowSize, solve => {
+                const cases = cachedCases(solve), caseName = cases ? stage.name === 'OLL' ? cases.oll : cases.pll
+                    : getStep(solve, stage.name === 'OLL' ? StepName.OLL : StepName.PLL)?.case;
+                return (stage.name === 'OLL' ? Const.OllEdgeOrientationMapping : Const.PllCornerPermutationMapping).has(caseName ?? '');
+            }), pointsPerGraph),
         }));
         const rate = (stage: typeof failures[number], i: number) => stage.rates[i] * 100 / stage.coverage[i];
         datasets.push({ label: 'Solve efficiency', data: movingAvg.map((eff, i) =>
@@ -142,8 +134,6 @@ export function buildRunningEfficiencyData(
 
     return { labels, datasets };
 }
-
-// ── Case data (OLL/PLL single-step) ──────────────────────────────────────────
 
 export function buildCaseData(solves: Solve[], steps: StepName[], windowSize: number, use4SegmentTiming: boolean) {
     const category = caseCategory(steps);
@@ -198,8 +188,6 @@ export function buildAlgorithmPracticeRows(solves: Solve[], steps: StepName[], w
     });
 }
 
-// ── Best solves ───────────────────────────────────────────────────────────────
-
 export function computeBestSolvesData(solves: Solve[], precision = 3): FastestSolve[] {
     return solves.slice().sort((a, b) => a.time - b.time).slice(0, Const.FastestSolvesCount).map(solve => ({
         date: solve.date.toISOString(), time: formatSeconds(solve.time, precision),
@@ -208,14 +196,29 @@ export function computeBestSolvesData(solves: Solve[], precision = 3): FastestSo
     }));
 }
 
-// ── Main computation ──────────────────────────────────────────────────────────
-
+const families: Record<string, (keyof ChartDataBundle)[]> = {
+    Overview: ['runningAverage', 'recordRows', 'recordHistory', 'mistakes', 'runningRecognitionExecution'],
+    Progress: ['runningAverage', 'runningTps', 'runningTurns', 'runningStdDev', 'goodBad', 'histogram'],
+    Technique: ['runningRecognitionExecution', 'runningEfficiency', 'runningColorPercentages', 'runningFirstPairPercentages', 'inspection', 'stepAverages', 'runningInspection', 'typicalCompare', 'stepPercentages', 'mistakes'],
+    Cases: ['caseData', 'algoPracticeRows', 'ollCategory', 'pllCategory'],
+    Records: ['recordRows', 'recordHistory', 'streakRows', 'dailyRecord', 'bestSolvesData'],
+};
+type Series = { data: ChartDataBundle; computed: Set<keyof ChartDataBundle>; records?: Solve[] };
+const seriesCache = new WeakMap<Solve[], Map<string, Series>>();
 export function computeAllChartData(input: WorkerInput): ChartDataBundle {
     setTimeDisplay(input.showMinutes !== false);
-    const { windowSize, pointsPerGraph, steps, goodTime, badTime, methodName, use4SegmentTiming, isDark } = input;
+    const { windowSize, steps, goodTime, badTime, methodName, use4SegmentTiming, isDark } = input, pointsPerGraph = Math.max(1, input.solves.length);
+    const key = JSON.stringify([windowSize, steps, goodTime, badTime, methodName, use4SegmentTiming, isDark, input.precision, input.showMinutes, input.chopPercentage, input.disabledMistakes]);
+    const owner = input.cacheToken ?? input.solves, entries = seriesCache.get(owner) ?? new Map<string, Series>();
+    let cached = input.filterWork ? entries.get(key) : undefined;
+    const required = families[input.section ?? ''];
+    if (cached && cached.records === input.recordSolves && required?.every(name => cached!.computed.has(name))) return resampleCharts(cached, input.pointsPerGraph);
     const solves = input.solves.filter(s => !s.dnf);
-    const recordSolves = (input.recordSolves ?? input.solves).filter(solve => !solve.isCorrupt && solve.session !== 'Retries'), records = recordTimes(recordSolves);
-    const originalNumbers = new Map(input.recordSolves?.map((solve, i) => [solve.id, i + 1]));
+    const sourceRecords = input.recordSolves ?? input.solves;
+    let recordData = input.filterWork ? recordCache.get(sourceRecords) : undefined;
+    if (!recordData) { const eligible = sourceRecords.filter(solve => !solve.isCorrupt && solve.session !== 'Retries'); recordData = { solves: eligible, records: recordTimes(eligible) }; recordCache.set(sourceRecords, recordData); }
+    const { solves: recordSolves, records } = recordData;
+    const originalNumbers = input.recordSolves ? recordData.numbers ??= new Map(input.recordSolves.map((solve, i) => [solve.id, i + 1])) : new Map<string, number>();
     const numbers = input.solves.map((solve, i) => originalNumbers.get(solve.id) ?? i + 1), solveNumbers = numbers.filter((_, i) => !input.solves[i].dnf);
 
     // Acubemy exports don't include inspection time. When sources are combined, only Cubeast solves
@@ -229,65 +232,79 @@ export function computeAllChartData(input: WorkerInput): ChartDataBundle {
     const paintRolling = (data: LabelledChart<'line'>, numbers = solveNumbers): LabelledChart<'line'> =>
         paint({ ...data, labels: data.labels?.map(label => String(numbers[Number(label) - 1])) });
 
-    const cache: ChartDataBundle = {
-        mistakes: summarizeMistakes(solves, windowSize, input.disabledMistakes),
-        runningAverage: paintRolling(buildRunningAverageData(input.solves, windowSize, pointsPerGraph, input.chopPercentage), numbers),
-        runningStdDev: paintRolling(buildRunningStdDevData(solves, windowSize, pointsPerGraph)),
-        runningTps: paintRolling(buildRunningTpsData(solves, windowSize, pointsPerGraph)),
-        runningInspection: showInspectionCharts
+    const builders: Partial<{ [K in keyof ChartDataBundle]: () => ChartDataBundle[K] }> = {
+        mistakes: () => summarizeMistakes(solves, windowSize, input.disabledMistakes),
+        runningAverage: () => paintRolling(buildRunningAverageData(input.solves, windowSize, pointsPerGraph, input.chopPercentage), numbers),
+        runningStdDev: () => paintRolling(buildRunningStdDevData(solves, windowSize, pointsPerGraph)),
+        runningTps: () => paintRolling(buildRunningTpsData(solves, windowSize, pointsPerGraph)),
+        runningInspection: () => showInspectionCharts
             ? paintRolling(buildRunningInspectionData(inspectionSolves, windowSize, pointsPerGraph), solveNumbers.filter((_, i) => solves[i].inspectionTime != null))
             : null,
-        runningTurns: paintRolling(buildRunningTurnsData(solves, windowSize, pointsPerGraph)),
-        runningRecognitionExecution: paintRolling(buildRunningRecognitionExecution(solves, windowSize, pointsPerGraph, use4SegmentTiming, caseCategory(steps) === StepName.F2L)),
-        runningEfficiency: paintRolling(buildRunningEfficiencyData(solves, steps, methodName, windowSize, pointsPerGraph)),
-        histogram: paint(buildHistogramData(solves, windowSize)),
-        stepAverages: paintRolling(buildStepAverages(solves, steps, windowSize, pointsPerGraph)),
-        runningColorPercentages: paintRolling(buildRunningColorPercentages(solves, windowSize, pointsPerGraph, isDark)),
-        runningFirstPairPercentages: methodName.startsWith('CFOP') ? paintRolling(buildFirstPairPercentages(solves, windowSize, pointsPerGraph)) : undefined,
-        inspection: showInspectionCharts
+        runningTurns: () => paintRolling(buildRunningTurnsData(solves, windowSize, pointsPerGraph)),
+        runningRecognitionExecution: () => paintRolling(buildRunningRecognitionExecution(solves, windowSize, pointsPerGraph, use4SegmentTiming, caseCategory(steps) === StepName.F2L)),
+        runningEfficiency: () => paintRolling(buildRunningEfficiencyData(solves, steps, methodName, windowSize, pointsPerGraph)),
+        histogram: () => paint(buildHistogramData(solves, windowSize)),
+        stepAverages: () => paintRolling(buildStepAverages(solves, steps, windowSize, pointsPerGraph)),
+        runningColorPercentages: () => paintRolling(buildRunningColorPercentages(solves, windowSize, pointsPerGraph, isDark)),
+        runningFirstPairPercentages: () => methodName.startsWith('CFOP') ? paintRolling(buildFirstPairPercentages(solves, windowSize, pointsPerGraph)) : undefined,
+        inspection: () => showInspectionCharts
             ? paint(buildInspectionData(inspectionSolves, windowSize, input.precision))
             : null,
-        dailyRecord: paint(buildDailyRecordData(recordSolves.filter(solve => !solve.dnf))),
-        streakRows: buildAllStreakRows(recordSolves),
-        recordRows: buildRecordRows(recordSolves, input.precision, records),
-        goodBad: paintRolling(buildGoodBadData(solves, windowSize, pointsPerGraph, goodTime, badTime)),
-        recordHistory: applyPaletteToChartData(buildRecordHistory(recordSolves, records), isDark),
-        stepPercentages: paint(buildStepPercentages(solves, steps, windowSize), true),
-        typicalCompare: paint(buildTypicalCompare(solves, windowSize)),
-        bestSolvesData: computeBestSolvesData(recordSolves.filter(solve => !solve.dnf), input.precision),
+        dailyRecord: () => paint(buildDailyRecordData(recordSolves.filter(solve => !solve.dnf))),
+        streakRows: () => buildAllStreakRows(recordSolves),
+        recordRows: () => buildRecordRows(recordSolves, input.precision, records),
+        goodBad: () => paintRolling(buildGoodBadData(solves, windowSize, pointsPerGraph, goodTime, badTime)),
+        recordHistory: () => applyPaletteToChartData(buildRecordHistory(recordSolves, records), isDark),
+        stepPercentages: () => paint(buildStepPercentages(solves, steps, windowSize), true),
+        typicalCompare: () => paint(buildTypicalCompare(solves, windowSize)),
+        bestSolvesData: () => computeBestSolvesData(recordSolves.filter(solve => !solve.dnf), input.precision),
     };
 
-    if (steps.includes(StepName.OLL)) cache.ollCategory = paintRolling(buildOllCategoryChart(solves, windowSize, pointsPerGraph));
-    if (steps.includes(StepName.PLL)) cache.pllCategory = paintRolling(buildPllCategoryChart(solves, windowSize, pointsPerGraph));
+    if (steps.includes(StepName.OLL)) builders.ollCategory = () => paintRolling(buildOllCategoryChart(solves, windowSize, pointsPerGraph));
+    if (steps.includes(StepName.PLL)) builders.pllCategory = () => paintRolling(buildPllCategoryChart(solves, windowSize, pointsPerGraph));
     if (caseCategory(steps)) {
-        cache.caseData = paint(buildCaseData(solves, steps, windowSize, use4SegmentTiming));
-        cache.algoPracticeRows = buildAlgorithmPracticeRows(solves, steps, windowSize, input.precision);
+        builders.caseData = () => paint(buildCaseData(solves, steps, windowSize, use4SegmentTiming));
+        builders.algoPracticeRows = () => buildAlgorithmPracticeRows(solves, steps, windowSize, input.precision);
     }
 
-    return cache;
+    if (!cached || cached.records !== input.recordSolves) {
+        const empty = { labels: [], datasets: [] };
+        cached = { records: input.recordSolves, computed: new Set(), data: { mistakes: { sampleCount: 0, windowSize, counts: [] },
+            runningAverage: empty, runningStdDev: empty, runningTps: empty, runningInspection: null, runningTurns: empty, runningRecognitionExecution: empty,
+            runningEfficiency: empty, histogram: empty, stepAverages: empty, runningColorPercentages: empty, inspection: null, dailyRecord: empty,
+            streakRows: [], recordRows: [], goodBad: empty, recordHistory: empty, stepPercentages: empty, typicalCompare: empty, bestSolvesData: [] } };
+        entries.set(key, cached); if (entries.size > 8) entries.delete(entries.keys().next().value!); seriesCache.set(owner, entries);
+    }
+    for (const name of families[input.section ?? ''] ?? Object.keys(builders) as (keyof ChartDataBundle)[]) {
+        if (!cached.computed.has(name) && builders[name]) { Object.assign(cached.data, { [name]: builders[name]() }); cached.computed.add(name); }
+    }
+    return resampleCharts(cached, input.pointsPerGraph);
+}
+function resampleCharts(cached: Series, pointsPerGraph: number): ChartDataBundle {
+    const result = { ...cached.data };
+    for (const name of cached.computed) {
+        const chart = cached.data[name];
+        if (!chart || !('datasets' in chart) || !chart.labels || !(name.startsWith('running') || name === 'goodBad' || name === 'stepAverages' || name === 'ollCategory' || name === 'pllCategory')) continue;
+        const selected = new Set(reduceDataset(Array.from({ length: chart.labels.length }, (_, i) => i), pointsPerGraph));
+        if (name === 'runningAverage') {
+            const values = cached.data.runningAverage.datasets[0].data;
+            let best = -1, worst = -1;
+            values.forEach((value, i) => { if (typeof value === 'number') { if (best < 0 || value < Number(values[best])) best = i; if (worst < 0 || value > Number(values[worst])) worst = i; }
+                if (i && (value === null) !== (values[i - 1] === null)) { selected.add(i - 1); selected.add(i); } });
+            if (best >= 0) { selected.add(best); selected.add(worst); }
+        }
+        const indices = [...selected].sort((a, b) => a - b);
+        Object.assign(result, { [name]: { ...chart, labels: indices.map(i => chart.labels![i]), datasets: chart.datasets.map(dataset => ({ ...dataset, data: indices.map(i => dataset.data[i]) })) } });
+    }
+    return result;
 }
 
-// ── Worker message handler ────────────────────────────────────────────────────
-
-export interface WorkerOutput {
-    requestId: number;
+export interface WorkerOutput extends Pick<WorkerInput, 'requestId'> {
+    error?: string;
     chartData: ChartDataBundle;
+    derived?: { indices: Uint32Array; records: Uint32Array; windowSize: number; goodTime: number; badTime: number; exclusions?: string;
+        recent?: Solve[]; values?: Float64Array; reuseValues?: boolean; hasStepTimings?: boolean };
 }
 
-/**
- * Inside a worker the global is a DedicatedWorkerGlobalScope, but this project compiles
- * with the DOM lib, where `globalThis` is typed as a Window. Only the two members the
- * worker actually uses are declared.
- */
-export interface ChartWorkerScope {
-    onmessage: ((e: MessageEvent<WorkerInput>) => void) | null;
-    postMessage(message: WorkerOutput): void;
-}
-
-const workerGlobal = globalThis as ChartWorkerScope;
-workerGlobal.onmessage = function (e: MessageEvent<WorkerInput>) {
-    workerGlobal.postMessage({
-        requestId: e.data.requestId,
-        chartData: computeAllChartData(e.data),
-    });
-};
+// The DOM lib types globalThis as Window; declare only the worker APIs used here.
+export type ChartWorkerScope = { onmessage: ((e: MessageEvent<WorkerInput>) => void) | null; postMessage(message: WorkerOutput): void };

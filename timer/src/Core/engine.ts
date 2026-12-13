@@ -21,6 +21,8 @@ export interface Solve {
   status: 'active' | 'complete' | 'incomplete';
   reason: string; timingBasis: 'host' | 'device-fit';
   moves: RecordedTurn[];
+  revision?: string;
+  summary?: { turns: number; end: number; imported?: boolean; recorded?: boolean; csvCompatible?: boolean; exportId?: string; csvCross?: number | null; data?: Pick<AnalyzedSolve, 'source' | 'rawSource' | 'rawSourceId' | 'method' | 'crossColor' | 'isFullStep' | 'isCorrupt' | 'inspectionTime' | 'firstF2LPair'> };
   imported?: Omit<AnalyzedSolve, 'date' | 'endDate'> & { date: string; endDate?: string };
   crossOverride?: number;
   analysis?: { version: number; key: string; data: NonNullable<Solve['imported']> };

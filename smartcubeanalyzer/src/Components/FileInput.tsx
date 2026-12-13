@@ -1,7 +1,7 @@
 import React from "react";
 import Navigation, { PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { FileInputState, MethodName, Solve, StepName } from "../Models/Types";
-import { dataTask } from '../../../shared/workers/dataClient';
+import { dataTask, setAnalysisWorker } from '../../../shared/workers/dataClient';
 import type { DataTask } from '../../../shared/workers/dataTasks';
 import { FilterPanel } from "./FilterPanel";
 import { GetDemoData, DEMO_DATASETS } from "../Data/SampleData"
@@ -46,8 +46,11 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
     private loadedIds = new Set<string>();
     private mounted = false;
     private preparedSolves?: Solve[];
+    private ordered = new WeakSet<Solve[]>();
+    private analysisWorker?: Worker;
     private solveLimit = DEFAULT_SOLVE_LIMIT;
     private sessions: string[] = [];
+    private availableSessions: string[] = [];
     private sessionScope?: string;
     private changeSessions = (sessions: string[], userInitiated = true) => { if (JSON.stringify(sessions) === JSON.stringify(this.sessions)) return; this.sessions = sessions; if (userInitiated && this.mounted && this.solveLimit && (this.state.isParsing || this.state.solves.length > this.solveLimit)) this.reload?.(); };
     private reload?: () => void;
@@ -72,6 +75,7 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
 
     private removeSolve = (event: Event) => {
         const detail = (event as CustomEvent<string | string[]>).detail, ids = new Set(Array.isArray(detail) ? detail : [detail]);
+        this.analysisWorker?.postMessage({ type: 'remove', ids: [...ids] });
         this.setState(state => ({ solves: state.solves.filter(solve => !ids.has(solve.id) || (solve.source !== 'timer' && !solve.id.startsWith(`${solve.source}:`))) }),
             () => { if (this.state.source === 'Shown solves' && !this.hasSession(this.state.solves)) this.showTimerData(); });
     };
@@ -83,11 +87,21 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
     }).catch(() => {}); };
     componentDidMount() { this.mounted = true; this.wasVisible = this.context !== false; window.addEventListener('timer-solve-deleted', this.removeSolve); window.addEventListener('timer-solves-changed', this.refresh); this.showTimerData(); }
     componentDidUpdate() { const visible = this.context !== false, entering = visible && !this.wasVisible; this.wasVisible = visible; if (entering) this.refresh(); }
-    componentWillUnmount() { this.mounted = false; this.requestId++; this.tasks.forEach(cancel => cancel()); window.removeEventListener('timer-solve-deleted', this.removeSolve); window.removeEventListener('timer-solves-changed', this.refresh); }
-    private async read(task: DataTask): Promise<Solve[]> {
+    componentWillUnmount() { this.mounted = false; this.requestId++; this.tasks.forEach(cancel => cancel()); this.analysisWorker?.terminate(); setAnalysisWorker(); window.removeEventListener('timer-solve-deleted', this.removeSolve); window.removeEventListener('timer-solves-changed', this.refresh); }
+    private async read(task: DataTask, resident = true): Promise<Solve[]> {
         if (!this.mounted) throw new Error('Data loading cancelled.');
-        const { promise, cancel } = dataTask(task.type === 'parse' || task.type === 'local' ? { ...task, solveLimit: this.solveLimit, sessions: task.sessions ?? this.sessions } : task); this.tasks.add(cancel);
-        try { const result = await promise; if (!('solves' in result)) throw new Error('Invalid analysis data.'); return result.solves; }
+        const sessions = task.type === 'parse' || task.type === 'local' ? task.sessions ?? this.sessions : [];
+        const scope = sessions.length && this.availableSessions.length && this.availableSessions.every(session => sessions.includes(session)) ? [] : sessions;
+        const shared = task.type === 'local' && this.state.source === 'Shown solves' ? this.analysisWorker : undefined;
+        const request = task.type === 'local' ? { ...task, reuse: !!shared } : task;
+        const { promise, cancel, worker } = dataTask(request.type === 'parse' || request.type === 'local' ? { ...request, resident, solveLimit: this.solveLimit, sessions: scope } : request, undefined, shared); this.tasks.add(cancel);
+        if (resident && worker && worker !== this.analysisWorker) { this.analysisWorker?.terminate(); this.analysisWorker = worker; setAnalysisWorker(worker); }
+        try {
+            const result = await promise;
+            if ('unchanged' in result) return this.state.solves;
+            if (!('solves' in result)) throw new Error('Invalid analysis data.');
+            this.ordered.add(result.solves); return result.solves;
+        }
         finally { this.tasks.delete(cancel); }
     }
 
@@ -100,18 +114,21 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
         this.dataDialogRef.current?.close();
         this.setState({ isParsing: true, loadError: undefined });
         try {
-            const solves = (await read(requestId)).sort((a, b) => a.date.getTime() - b.date.getTime());
+            const solves = await read(requestId);
+            if (!this.ordered.has(solves)) solves.sort((a, b) => a.date.getTime() - b.date.getTime());
             if (requestId !== this.requestId) return;
             if (!solves.length) throw new Error('No solves found in the selected data source.');
             const sourceName = typeof source === 'function' ? source() : source;
-            const method = CalculateMostUsedMethod(solves);
+            const unchanged = solves === this.state.solves, method = unchanged ? this.state.currentMethod : CalculateMostUsedMethod(solves);
             this.preparedSolves = prepared ? solves : undefined;
-            this.loadedIds = new Set(solves.map(solve => solve.id));
+            if (!unchanged) this.loadedIds = new Set(solves.map(solve => solve.id));
             this.pendingLog = report || !this.state.solves.length;
+            const suggestedSessions = this.pendingLog ? CalculateAllSessionOptions(solves) : undefined;
+            if (suggestedSessions) this.availableSessions = suggestedSessions.map(session => session.value);
             this.setState({
                 solves, source: sourceName, currentMethod: method,
                 suggestedMethod: this.pendingLog ? { label: method, value: method } : undefined,
-                suggestedSessions: this.pendingLog ? CalculateAllSessionOptions(solves) : undefined,
+                suggestedSessions,
                 suggestedWindowSize: this.pendingLog ? CalculateWindowSize(solves.length) : undefined,
                 unloadedCount: 0,
                 savedAnalysisChanged: false,
@@ -126,11 +143,11 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
 
     showFileData(files: File[]) {
         if (!files.length) return;
+        if (files.length > 1) { this.analysisWorker?.terminate(); this.analysisWorker = undefined; setAnalysisWorker(); }
         this.sessions = []; this.setState({ csvFileNames: files.map(file => file.name).join(', ') });
-        void this.loadData(requestId => Promise.all(files.map(async file => {
-            const csv = await file.text();
-            return requestId === this.requestId ? this.read({ type: 'parse', csv }) : [];
-        })).then(results => results.flat()), 'Temporary CSV preview', files.length === 1);
+        void this.loadData(requestId => Promise.all(files.map(file =>
+            requestId === this.requestId ? this.read({ type: 'parse', file }, files.length === 1) : []
+        )).then(results => files.length === 1 ? results[0] : results.flat()), 'Temporary CSV preview', files.length === 1);
     }
 
     showTestData(file?: string) {
@@ -182,6 +199,7 @@ export class FileInput extends React.Component<Record<string, never>, FileInputS
                     {(!!this.state.unloadedCount || this.state.savedAnalysisChanged) && <Alert variant="warning">{this.state.savedAnalysisChanged ? 'Saved solve analysis has changed.' : `${this.state.unloadedCount} saved solves are not loaded.`} Your current data has been kept. <Button variant="outline-primary" disabled={this.state.isParsing} onClick={() => this.showTimerData()}>Reload all solves</Button></Alert>}
                     {this.state.loadError && <Alert variant="warning">{this.state.loadError}</Alert>}
                     <SettingsContext.Consumer>{({ solveLimit, session, allSessions, disabledMistakes }) => <><ScopeSync limit={solveLimit} session={allSessions ? '' : session} change={this.changeScope} /><FilterPanel mistakePreferences={disabledMistakes.join(',')}
+                        resident={this.analysisWorker}
                         ref={this.filterPanelRef}
                         solves={this.state.solves} solveLimit={solveLimit} sessionScope={this.state.source?.startsWith('Demo:') || this.state.source === 'Temporary CSV preview' ? undefined : allSessions ? '' : session} onSessionsChange={this.changeSessions}
                         preparedSolves={this.preparedSolves}

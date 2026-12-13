@@ -25,6 +25,12 @@ export function sumStepTotals(steps: Step[]): StepTotals {
     return totals;
 }
 
+export function projectStepTotals(solve: Solve, selected: Step[], full: boolean, hasTimings?: boolean) {
+    const totals = sumStepTotals(selected), turns = totals.turns > 0 ? totals.turns : solve.turns;
+    return { ...totals, time: full || !(hasTimings ?? solve.steps.some(step => step.time > 0)) ? solve.time : totals.time,
+        turns, tps: totals.time > 0 && turns > 0 ? turns / totals.time : solve.tps };
+}
+
 export function CalculateMostUsedMethod(solves: Solve[]): MethodName {
     const counts = new Map(Object.values(MethodName).map(method => [method, 0]));
     let max = 0, method = MethodName.CFOP;

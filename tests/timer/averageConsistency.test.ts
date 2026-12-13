@@ -16,6 +16,50 @@ import { buildRunningAverageData } from '../../smartcubeanalyzer/src/Charts/Char
 import { CalculateAllSessionOptions, CalculateMostUsedMethod } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
 import { SettingsContext } from '../../shared/navigation/settings';
 import type { Solve as AnalyzedSolve } from '../../smartcubeanalyzer/src/Models/Types';
+import { movingAverages } from '../../shared/statistics/averages';
+
+function originalAverages(values: number[], window: number, chop: number): number[] {
+  const sorted = values.slice(0, window).sort((a, b) => a - b), result: number[] = [];
+  let sum = 0, correction = 0, dnfs = 0;
+  const adjust = (value: number, direction: number) => {
+    if (value === Infinity) dnfs += direction;
+    else {
+      const delta = direction * value - correction, next = sum + delta;
+      correction = (next - sum) - delta; sum = next;
+    }
+  };
+  const position = (value: number) => {
+    let low = 0, high = sorted.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (sorted[mid] < value) low = mid + 1; else high = mid; }
+    return low;
+  };
+  sorted.slice(chop, window - chop).forEach(value => adjust(value, 1));
+  result.push(dnfs ? Infinity : sum / (window - chop * 2));
+  for (let i = window; i < values.length; i++) {
+    const outgoing = position(values[i - window]);
+    adjust(sorted[outgoing < chop ? chop : outgoing >= window - chop ? window - chop - 1 : outgoing], -1);
+    sorted.splice(outgoing, 1);
+    const incoming = position(values[i]);
+    adjust(incoming < chop ? sorted[chop - 1] : incoming >= window - chop ? sorted[window - chop - 1] : values[i], 1);
+    sorted.splice(incoming, 0, values[i]);
+    result.push(dnfs ? Infinity : sum / (window - chop * 2));
+  }
+  return result;
+}
+
+test.each([129, 1000, 10000])('indexed averages match every original %i-solve window bit-for-bit', window => {
+  let seed = 1234567;
+  const values = Array.from({ length: window + 1500 }, (_, index) => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    return index % 31 === 0 ? Infinity : index % 17 === 0 ? 12.34451 : (seed >>> 0) % 50000 / 1000;
+  });
+  for (const chop of [0, 1, Math.ceil(window / 20)]) expect(movingAverages(values, window, chop)).toEqual(originalAverages(values, window, chop));
+});
+
+test('invalid timing fallbacks retain the original average behavior', () => {
+  const values = Array.from({ length: 250 }, (_, index) => index === 170 ? NaN : index === 180 ? -Infinity : index % 4);
+  expect(movingAverages(values, 150)).toEqual(originalAverages(values, 150, 8));
+});
 
 jest.setTimeout(30000);
 let cube: Cube;

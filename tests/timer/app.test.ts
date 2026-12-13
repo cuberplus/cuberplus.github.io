@@ -13,8 +13,14 @@ import { PageLocation, SettingsProvider } from '@cuberplus/navigation';
 import { relativeTime } from '../../timer/src/Data/relativeTime';
 import { BREAK_ACTIVE, BREAK_SETTINGS, breakDefaults } from '../../timer/src/Core/breakReminder';
 import { formatSeconds } from '../../shared/display';
+import { dataTask, solveFeedback } from '../../shared/workers/dataClient';
+import type { DataTask } from '../../shared/workers/dataTasks';
 
 const cube = await loadCube();
+const exportTask = jest.fn<(task: DataTask) => ReturnType<typeof dataTask>>().mockImplementation(() => ({
+  promise: Promise.resolve({ blob: new Blob(['backup']) }), cancel: () => {}, worker: {} as Worker,
+}));
+await jest.unstable_mockModule('../../shared/workers/dataClient', () => ({ dataTask: exportTask, solveFeedback }));
 const generate = jest.fn<() => Promise<string>>();
 const calibrate = jest.fn<() => Promise<void>>();
 const save = jest.fn<(solves: Solve[], derivedOnly?: boolean | 'reanalysis') => Promise<void>>().mockResolvedValue();
@@ -51,7 +57,12 @@ await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ B
   calibrate = calibrate;
 } }));
 await jest.unstable_mockModule('../../timer/src/Data/storage', () => ({
-  saveSolves: save, deleteSolve: erase, updateSession: changeSession, readSolves: read, recoverLocalSolves: async () => recovered,
+  saveSolves: save, deleteSolve: erase, updateSession: changeSession, readSolves: read, readSolve: async (id: string) => recovered.find(solve => solve.id === id), recoverLocalSolves: async () => recovered,
+  readSolveSummaries: async () => recovered, readLatestSolve: async () => recovered.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0],
+  readSessionNames: async () => [...new Set(recovered.map(solve => solve.session))],
+  readSelectedSummaries: async (ids: string[]) => recovered.filter(solve => ids.includes(solve.id)),
+  readSelectedSolves: async (ids: string[]) => new Map(recovered.filter(solve => ids.includes(solve.id)).map(solve => [solve.id, solve])),
+  readAnalysisSummaries: async () => new Map(), analysisContext: async () => undefined, feedbackCache: async () => ({}),
   cubeastCSV, averageDetails, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats: statistics, solveEndDate, turns: countTurns,
   formatTime: (ms: number, precision: 2 | 3 = 2) => (ms / 1000).toFixed(precision),
 }));
@@ -421,9 +432,13 @@ test('active turns persist fresh snapshots and export the live attempt without r
     revokeObjectURL: { configurable: true, value: jest.fn() },
   });
   jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  backup.mockReturnValueOnce('{"settings":{}}');
   await click('Export JSON');
-  expect(backup.mock.calls.at(-1)![0]).toHaveLength(2);
-  expect(backup.mock.calls.at(-1)![0].find(solve => solve.status === 'active')?.moves).toHaveLength(4);
+  const task = exportTask.mock.calls.at(-1)![0];
+  expect(task.type).toBe('export');
+  if (task.type !== 'export') throw new Error('Missing export task.');
+  expect(task.solves).toHaveLength(2);
+  expect(task.solves.find(solve => solve.status === 'active')?.moves).toHaveLength(4);
   await act(async () => { move('U2', 700); move("R'", 900); });
   expect(statistics).toHaveBeenCalledTimes(2);
   expect(historyNumbers()).toEqual([2, 1]);
@@ -1378,21 +1393,41 @@ test.each([5, 12, 100, 1000])('current and best Ao%s open their exact windows wi
     expect(date.getAttribute('datetime')).toBe(solveEndDate(solves[(kind === 'current' ? 2 : 0) + count - 1]).toISOString());
     expect(date.className).toBe('small text-secondary');
     expect(date.parentElement?.querySelector('h2')).not.toBeNull();
-    const rows = container.querySelectorAll('[aria-label="Average solves"] tbody tr');
-    expect(rows).toHaveLength(count);
-    expect(Array.from(container.querySelectorAll('[aria-label="Average solves"] thead th'), cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS']);
+    const table = container.querySelector('[aria-label="Average solves"]')!;
+    const rows = table.querySelectorAll('tbody tr[data-average-index]');
+    if (count === 1000) {
+      expect(rows.length).toBeLessThan(50);
+      expect(table.getAttribute('aria-rowcount')).toBe('1001');
+    } else expect(rows).toHaveLength(count);
+    expect(Array.from(table.querySelectorAll('thead tr:not(.average-sizing) th'), cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS']);
     const trim = Math.ceil(count / 20);
-    expect(container.querySelectorAll('.average-trimmed-best')).toHaveLength(trim);
-    expect(container.querySelectorAll('.average-trimmed-worst')).toHaveLength(trim);
+    if (count < 1000) {
+      expect(container.querySelectorAll('.average-trimmed-best')).toHaveLength(trim);
+      expect(container.querySelectorAll('.average-trimmed-worst')).toHaveLength(trim);
+    }
     const start = kind === 'current' ? 2 : 0;
-    expect(Array.from(rows, row => row.children[0].textContent)).toEqual(solves.slice(start, start + count).map(solve => solve.id));
-    expect(Array.from(rows, row => row.children[1].textContent)).toEqual(solves.slice(start, start + count).map((solve, index) => {
+    const visible = solves.slice(start, start + rows.length);
+    expect(Array.from(rows, row => row.children[0].textContent)).toEqual(visible.map(solve => solve.id));
+    expect(Array.from(rows, row => row.children[1].textContent)).toEqual(visible.map((solve, index) => {
       const time = `${formatSeconds(solve.duration / 1000)}s`;
       return index < trim || index >= count - trim ? `(${time})` : time;
     }));
     await click(`Solve ${start + 1}, open replay`);
     expect(container.querySelector('[aria-label="Solve replay"]')?.getAttribute('data-solve-id')).toBe(solves[start].id);
     await click('Close');
+    if (count === 1000) {
+      const sortedTable = container.querySelector('[aria-label="Average solves"]')!;
+      const sortTime = sortedTable.querySelectorAll<HTMLButtonElement>('thead button')[1];
+      await act(async () => sortTime.click());
+      await act(async () => sortTime.click());
+      const worst = sortedTable.querySelector('tbody tr[data-average-index]')!;
+      expect(worst.children[0].textContent).toBe(solves[start + count - 1].id);
+      expect(worst.querySelector('.average-trimmed-worst')?.textContent).toBe(`(${formatSeconds(solves[start + count - 1].duration / 1000)}s)`);
+      expect(sortedTable.querySelectorAll('tbody tr[data-average-index]').length).toBeLessThan(50);
+      await act(async () => worst.querySelector('button')!.click());
+      expect(container.querySelector('[aria-label="Solve replay"]')?.getAttribute('data-solve-id')).toBe(solves[start + count - 1].id);
+      await click('Close');
+    }
     await click('Close average');
     expect(container.querySelector('.average-dialog')).toBeNull();
   }
@@ -2437,7 +2472,13 @@ test('records follow the shared session, ignore the recent limit, and show all s
   await click('Close');
   await click('View best Ao1000');
   expect(container.querySelector('.average-dialog h2')?.textContent).toBe('Ao1000: 1.00s');
-  expect(container.querySelectorAll('[aria-label="Average solves"] tbody tr')).toHaveLength(1000);
+  const averageTable = container.querySelector('[aria-label="Average solves"]')!;
+  const averageRows = averageTable.querySelectorAll('tbody tr[data-average-index]');
+  expect(averageTable.getAttribute('aria-rowcount')).toBe('1001');
+  expect(averageRows.length).toBeGreaterThan(0);
+  expect(averageRows.length).toBeLessThan(50);
+  expect(Array.from(averageRows, row => row.children[0].textContent)).toEqual(old.slice(0, averageRows.length).map(solve => solve.id));
+  expect(container.querySelector('.average-heading [aria-label="Average date"]')?.getAttribute('datetime')).toBe(solveEndDate(old[999]).toISOString());
   await click('Close average');
   const calls = statistics.mock.calls.length;
   await openSiteOptions();

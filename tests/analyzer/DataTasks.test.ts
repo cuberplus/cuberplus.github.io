@@ -1,6 +1,8 @@
 import { expect, test } from '@jest/globals';
 import { readFileSync } from 'node:fs';
-import { runDataTask } from '../../shared/workers/dataTasks';
+import { residentSolves, runDataTask } from '../../shared/workers/dataTasks';
+import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
+import { CalculateWindowSize } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
 
 test('CSV workers prepare the selected session recent window while retaining other sessions for records and replay', async () => {
     const header = 'id,date,dnf,time,solving_method,session_name,step_0_name,step_0_time,step_0_recognition_time,step_0_execution_time,step_0_slice_turns,step_0_moves';
@@ -25,4 +27,21 @@ test('CSV workers classify only the recent window while retaining all recordings
     expect(recent.solves.slice(-2).filter(solve => !solve.isCorrupt && !solve.dnf).every(solve => !!solve.mistakeContext)).toBe(true);
     expect(all.solves.slice(0, -2).some(solve => solve.steps.some(step => !!step.moves))).toBe(true);
     expect(all.solves.filter(solve => !!solve.mistakeContext).length).toBeGreaterThan(2);
+});
+
+test('CSV workers read file previews with exactly the same result as text previews', async () => {
+    const csv = readFileSync('smartcubeanalyzer\\public\\demo\\cfop-small.csv', 'utf8');
+    const file = new File([csv], 'preview.csv', { type: 'text/csv' });
+    const text = await runDataTask({ type: 'parse', csv, resident: true });
+    const preview = await runDataTask({ type: 'parse', file, resident: true });
+    expect(preview).toEqual(text);
+});
+test('resident previews defer scoring to chart preparation without changing its complete result', async () => {
+    const csv = readFileSync('smartcubeanalyzer\\public\\demo\\cfop-small.csv', 'utf8');
+    await runDataTask({ type: 'parse', csv, resident: true, solveLimit: 0 });
+    const prepared = residentSolves;
+    expect(prepared.every(solve => !solve.mistakeContext)).toBe(true);
+    markMistakes(prepared, CalculateWindowSize(prepared.length));
+    const original = await runDataTask({ type: 'parse', csv, solveLimit: 0 });
+    expect(original).toEqual({ solves: prepared });
 });

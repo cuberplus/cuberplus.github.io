@@ -90,12 +90,12 @@ test('increasing a capped dataset scope reloads details with the new limit', asy
     const ref = React.createRef<FileInput>();
     render(<><FileInput ref={ref} /><ChangeScope /></>);
     await ready(ref, 1005);
-    expect(localData).toHaveBeenLastCalledWith(1000, ['Practice, "Summer"']);
+    expect(localData).toHaveBeenLastCalledWith(1000, ['Practice, "Summer"'], true);
     act(() => mockFilterProps.onSessionsChange?.(['Other']));
-    await waitFor(() => expect(localData).toHaveBeenLastCalledWith(1000, ['Other']));
+    await waitFor(() => expect(localData).toHaveBeenLastCalledWith(1000, ['Other'], true));
     await ready(ref, 1005);
     fireEvent.click(screen.getByRole('button', { name: 'Analyze all solves' }));
-    await waitFor(() => expect(localData).toHaveBeenLastCalledWith(0, ['Other']));
+    await waitFor(() => expect(localData).toHaveBeenLastCalledWith(0, ['Other'], true));
     await ready(ref, 1005);
     expect(mockFilterProps.solveLimit).toBe(0);
     expect(mockFilterProps.suggestedMethod).toBeUndefined();
@@ -219,7 +219,7 @@ test('switching empty and populated scopes leaves demo mode and analyzes the rea
     fireEvent.click(screen.getByRole('button', { name: 'Populated session' }));
     await waitFor(() => expect(mockFilterProps.source).toBe('Shown solves'));
     await ready(ref);
-    expect(localData).toHaveBeenLastCalledWith(10000, ['Other']);
+    expect(localData).toHaveBeenLastCalledWith(10000, ['Other'], true);
     expect(mockFilterProps.sessionScope).toBe('Other');
     expect(localStorage.getItem('selected-session')).toBe('Other');
     fireEvent.click(screen.getByRole('button', { name: 'Empty session' }));
@@ -229,7 +229,7 @@ test('switching empty and populated scopes leaves demo mode and analyzes the rea
     fireEvent.click(screen.getByRole('button', { name: 'All saved sessions' }));
     await waitFor(() => expect(mockFilterProps.source).toBe('Shown solves'));
     await ready(ref);
-    expect(localData).toHaveBeenLastCalledWith(10000, []);
+    expect(localData).toHaveBeenLastCalledWith(10000, [], true);
     expect(mockFilterProps.sessionScope).toBe('');
     expect(localStorage.getItem('selected-session')).toBe('Missing');
 });
@@ -307,6 +307,7 @@ test('CSV reading disables competing loads and errors preserve the previous stat
     fireEvent.change(input, { target: { files: [pending] } });
     expect(input.disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Loading...' }).hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(typeof finish).toBe('function'));
     await act(async () => finish(csv));
     await ready(ref);
     const bad = Object.assign(new File([], 'bad.csv'), { text: () => Promise.reject(new Error('File could not be read')) });
@@ -321,14 +322,14 @@ test.each([1, 2])('uploading %s CSV files selects every uploaded session without
     render(<FileInput ref={ref} />);
     await ready(ref);
     const panel = new RealFilterPanel(mockFilterProps);
-    let filters = RealFilterPanel.getDerivedStateFromProps(mockFilterProps, panel.state);
+    let filters = RealFilterPanel.getDerivedStateFromProps({ ...mockFilterProps, resident: undefined }, panel.state);
     expect(filters.recordSolves.map(solve => solve.session)).toEqual(['Practice, "Summer"']);
     const uploaded = csv.replace('"Practice, ""Summer"""', 'Uploaded').replace('Other', 'Another upload');
     const files = Array.from({ length: count }, (_, i) => file(`upload-${i}.csv`, uploaded.replace('new,', `new-${i},`)));
     fireEvent.change(screen.getByLabelText('CSV files'), { target: { files } });
     await ready(ref, count * 2);
     expect(mockFilterProps.sessionScope).toBeUndefined();
-    filters = RealFilterPanel.getDerivedStateFromProps(mockFilterProps, filters);
+    filters = RealFilterPanel.getDerivedStateFromProps({ ...mockFilterProps, resident: undefined }, filters);
     expect([...filters.filters.sessions].sort()).toEqual(['Another upload', 'Uploaded']);
     expect(filters.filteredSolves).toHaveLength(count * 2);
     expect(filters.recordSolves).toHaveLength(count * 2);
@@ -339,8 +340,8 @@ test.each([1, 2])('uploading %s CSV files selects every uploaded session without
     fireEvent.click(screen.getByRole('button', { name: 'My saved solves' }));
     await ready(ref);
     expect(mockFilterProps.sessionScope).toBe('Practice, "Summer"');
-    expect(localData).toHaveBeenLastCalledWith(10000, ['Practice, "Summer"']);
-    filters = RealFilterPanel.getDerivedStateFromProps(mockFilterProps, filters);
+    expect(localData).toHaveBeenLastCalledWith(10000, ['Practice, "Summer"'], true);
+    filters = RealFilterPanel.getDerivedStateFromProps({ ...mockFilterProps, resident: undefined }, filters);
     expect(filters.recordSolves.map(solve => solve.session)).toEqual(['Practice, "Summer"']);
 });
 

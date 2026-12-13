@@ -13,6 +13,7 @@ import {
     StepName,
 } from '../../smartcubeanalyzer/src/Models/Types';
 import { makeCfopSteps, makeSolve, makeSolves, makeStep } from './testUtils';
+import { deriveFilters } from '../../smartcubeanalyzer/src/Analysis/filterData';
 
 test('session callbacks distinguish dataset and scope synchronization from user filter changes', () => {
     const solves = makeSolves(2), onSessionsChange = jest.fn();
@@ -27,6 +28,32 @@ test('session callbacks distinguish dataset and scope synchronization from user 
     expect(onSessionsChange).toHaveBeenLastCalledWith(['Practice'], false);
     panel.componentDidUpdate(props, previous);
     expect(onSessionsChange).toHaveBeenLastCalledWith(['Practice'], true);
+});
+
+test('resident numeric views retain every historical index, array operation and exact phase value', async () => {
+    const all = makeSolves(5).map(solve => ({ ...solve, steps: [] })), panel = new FilterPanel({ solves: all });
+    jest.spyOn(panel, 'setState').mockImplementation((update, callback) => {
+        if (typeof update !== 'function') Object.assign(panel.state, update);
+        callback?.();
+    });
+    const indices = [4, 0, 2], values = new Float64Array(indices.flatMap((_, index) => [12.34451 + index, 7 + index, .912345, .12345, 9.87654, .11111, .22222]));
+    await panel['derived']({ indices: new Uint32Array(indices), records: new Uint32Array([0, 1, 2, 3, 4]),
+        values, recent: [], windowSize: 5, goodTime: 15, badTime: 20 });
+    const projected = panel.state.compressedSolves;
+    expect(Array.isArray(projected)).toBe(true);
+    expect(projected.length).toBe(3);
+    expect(projected[1]).toBe(projected[1]);
+    expect(projected.map(solve => solve.id)).toEqual(indices.map(index => all[index].id));
+    expect(projected.slice(1)[0]).toMatchObject({ time: 13.34451, turns: 8, tps: .912345, recognitionTime: .12345,
+        executionTime: 9.87654, preAufTime: .11111, postAufTime: .22222 });
+    expect(projected.filter(solve => solve.turns > 7)).toHaveLength(2);
+    expect(JSON.parse(JSON.stringify(projected)).map((solve: Solve) => solve.time)).toEqual([12.34451, 13.34451, 14.34451]);
+    expect(Array.from(projected)).toEqual([...projected]);
+    expect(panel.state.recordSolves).toEqual(all);
+    await panel['derived']({ indices: new Uint32Array(indices), records: new Uint32Array([0, 1, 2, 3, 4]),
+        reuseValues: true, recent: [{ ...all[0], isMistake: true, mistakeContext: 'new-window' }], windowSize: 12, goodTime: 15, badTime: 20 });
+    expect(panel.state.compressedSolves[1]).toMatchObject({ time: 13.34451, turns: 8, tps: .912345,
+        isMistake: true, mistakeContext: 'new-window' });
 });
 
 function permissiveFilters(overrides: Partial<Filters> = {}): Filters {
@@ -63,7 +90,58 @@ function passingSolve(overrides: Partial<Solve> = {}): Solve {
     });
 }
 
+test('resident filtering restores exact mistake facts after changing windows and phases', () => {
+    const solves = Array.from({ length: 45 }, (_, index) => passingSolve({ id: String(index), date: new Date(2026, 0, index + 1),
+        time: index % 9 === 0 ? 35 : 10, steps: makeCfopSteps().map(step => ({ ...step, moves: "R R' R R' R R'", recognitionTime: index % 9 === 0 ? 3 : 0.2 })) }));
+    const work = { filters: permissiveFilters(), windowSize: 5, autoWindowSize: false, autoBenchmarks: true,
+        goodTime: 15, badTime: 20, solveLimit: 0, sessionFirst: false, disabled: [] };
+    const first = deriveFilters(solves, work), expected = JSON.stringify(first.filtered.map(solve => solve.mistakes));
+    const changed = deriveFilters(solves, { ...work, windowSize: 12 });
+    expect(changed.records).toBe(first.records);
+    expect(changed.filtered).toBe(first.filtered);
+    expect(changed.compressed).toBe(first.compressed);
+    expect(changed.compressed.map(solve => solve.mistakeContext)).toEqual(changed.filtered.map(solve => solve.mistakeContext));
+    const restored = deriveFilters(solves, work);
+    expect(JSON.stringify(restored.filtered.map(solve => solve.mistakes))).toBe(expected);
+    const phase = deriveFilters(solves, { ...work, filters: { ...work.filters, steps: [StepName.PLL] } });
+    expect(phase.filtered).toBe(restored.filtered);
+    expect(phase.compressed.map(solve => solve.time)).not.toEqual(restored.compressed.map(solve => solve.time));
+    expect(phase.exclusions).toBe(FilterPanel.exclusionSummary(solves, work.filters));
+});
+
+test('targeted mistake scoring retains the full population for learned cases and pause history', () => {
+    const solves = Array.from({ length: 75 }, (_, index) => passingSolve({ id: String(index), date: new Date(2026, 0, index + 1),
+        time: index === 37 ? 35 : 12, steps: makeCfopSteps().map(step => ({ ...step, case: '3',
+            moves: index < 20 ? "R U R' U'" : "R U R' U' R U R' U' R U R' U'",
+            recognitionTime: index === 37 ? 4 : 0.2, executionTime: 8, time: index === 37 ? 12 : 8.2 })) }));
+    const copy = () => solves.map(solve => ({ ...solve, steps: solve.steps.map(step => ({ ...step })) }));
+    const full = markMistakes(copy(), 7), targeted = markMistakes(copy(), 7, false, new Set(['37']));
+    expect(targeted[37].mistakes).toEqual(full[37].mistakes);
+    expect(targeted[37].mistakeContext).toBe(full[37].mistakeContext);
+    expect(targeted[0].mistakes).toBeUndefined();
+});
+
+test('resident historical points retain worker phase values even when detailed steps are not on the main thread', async () => {
+    const original = passingSolve({ id: 'historical', time: 15 }), solves = [{ ...original, steps: [] }];
+    const panel = new FilterPanel({ solves, resident: {} as Worker });
+    panel.state = { ...panel.state, filters: permissiveFilters({ steps: [StepName.PLL] }) };
+    jest.spyOn(panel, 'setState').mockImplementation((update, callback) => {
+        panel.state = { ...panel.state, ...(typeof update === 'function' ? update(panel.state, panel.props) : update) };
+        callback?.();
+    });
+    await panel['derived']({ indices: new Uint32Array([0]), records: new Uint32Array([0]), windowSize: 5, goodTime: 15, badTime: 20,
+        values: new Float64Array([2.125, 13, 13 / 2.125, .5, 1.625, .125, .25]) });
+    expect(panel.state.compressedSolves[0]).toMatchObject({ time: 2.125, turns: 13, recognitionTime: .5, executionTime: 1.625, preAufTime: .125, postAufTime: .25 });
+    expect(panel.state.recordSolves[0].time).toBe(15);
+});
+
 describe('FilterPanel.passesFilters', () => {
+    test('historical scalar case hints keep case filtering identical without transferring full steps', () => {
+        const [included, excluded] = Const.PllCases.map(option => option.value), filters = permissiveFilters({ pllCases: [included] });
+        const older = passingSolve({ steps: [], pllCase: included }), other = passingSolve({ steps: [], pllCase: excluded });
+        expect(FilterPanel.passesFilters(older, filters)).toBe(true);
+        expect(FilterPanel.passesFilters(other, filters)).toBe(false);
+    });
     test('explains each excluded solve exactly once without calling missing inspection corrupt', () => {
         const solves = [passingSolve({ inspectionTime: null }), passingSolve({ method: MethodName.Roux, inspectionTime: 400 }),
             passingSolve({ inspectionTime: 301 }), passingSolve({ isCorrupt: true })];

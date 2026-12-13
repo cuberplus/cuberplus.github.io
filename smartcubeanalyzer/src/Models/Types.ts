@@ -1,16 +1,12 @@
-// Local Option type, matching react-multi-select-component's interface, but without
-// pulling in React so this file can be safely imported by Web Workers.
-// The chart.js import is type-only, so it is erased before the worker bundle is built.
+// Type-only imports keep workers independent of React and Chart.js.
 import type { ChartData, DefaultDataPoint } from 'chart.js/auto';
 import type { ReactNode } from 'react';
 import type { Mistake, MistakeSummary } from '../Analysis/MistakeAnalysis';
 
-/** Every chart in this app labels its axis with strings, so TLabel is pinned rather than left as Chart.js' default. */
 export type LabelledChart<T extends 'line' | 'bar' | 'doughnut', TLabel = string> = ChartData<T, DefaultDataPoint<T>, TLabel>;
 
 export interface Option<TValue extends string = string> { value: TValue; label: string; key?: string; disabled?: boolean; }
 
-/** A collapsible sub-menu of related options inside a single dropdown. */
 export interface OptionGroup<TValue extends string = string> { label: string; options: Option<TValue>[]; }
 
 /** The subset of T's keys whose values are assignable to V. */
@@ -23,8 +19,6 @@ export enum MethodName {
     Roux = 'Roux',
     ZZ = 'ZZ',
     LayerByLayer = 'Layer by Layer'
-    // CFOP_2PLL = 'CFOP (2 look PLL)',
-    // Petrus?
 }
 
 export enum CrossColor {
@@ -87,76 +81,50 @@ export enum OllEdgeOrientation {
     Cross = "Cross"
 }
 
-export interface Filters {
+export interface Filters extends Pick<Solve, 'method'>, Record<'startDate' | 'endDate', Date>,
+    Record<'slowestTime' | 'fastestTime' | 'lowestInspection' | 'highestInspection', number>,
+    Record<'pllCases' | 'ollCases' | 'solveCleanliness' | 'solveLuckiness' | 'sessions', string[]> {
     crossColors: CrossColor[],
-    startDate: Date,
-    endDate: Date,
-    slowestTime: number,
-    fastestTime: number,
-    pllCases: string[],
-    ollCases: string[],
     steps: StepName[],
-    solveCleanliness: string[],
-    solveLuckiness: string[],
-    method: MethodName,
-    sessions: string[],
-    lowestInspection: number,
-    highestInspection: number,
     sources: Solve['source'][]
 }
 
-export interface StepTotals {
-    time: number,
-    executionTime: number,
-    recognitionTime: number,
-    preAufTime: number,
-    postAufTime: number,
-    turns: number,
-}
+export type StepTotals = Record<'time' | 'executionTime' | 'recognitionTime' | 'preAufTime' | 'postAufTime' | 'turns', number>;
 
-export interface Step extends StepTotals {
+export interface Step extends StepTotals, Record<'moves' | 'case', string> {
     turnGaps?: number[],
     tps: number,
-    moves: string,
-    case: string,
     name: StepName
 }
 
-export interface Solve extends StepTotals {
-    id: string,
+export interface Solve extends StepTotals, Pick<Step, 'tps'>, Record<'id' | 'scramble' | 'session', string>,
+    Record<'isCorrupt' | 'isMistake' | 'isFullStep', boolean>,
+    Partial<Record<'ollCase' | 'pllCase' | 'revision' | 'rawSourceId' | 'rawSource' | 'firstF2LPair' | 'mistakeContext', string>> {
     source: 'cubeast' | 'acubemy' | 'timer',
-    rawSourceId?: string,
-    rawSource?: string,
     recording?: { solution: string; timestamps?: string },
     date: Date,
     dnf?: boolean,
     crossColor: CrossColor,
-    firstF2LPair?: string,
     endDate?: Date,
-    scramble: string,
-    tps: number,
     // `null` means the source/CSV didn't report inspection time (e.g. Acubemy exports).
     inspectionTime: number | null,
     steps: Step[],
-    isCorrupt: boolean,
     method: MethodName,
-    session: string,
-    isMistake: boolean,
     mistakes?: Mistake[],
     pairChoices?: { step: StepName; wastedMoves: number }[],
-    mistakeContext?: string,
-    isFullStep: boolean
 }
 
-/** Returns the step with the given name from a solve's steps array. */
 export function getStep(solve: Solve, name: StepName): Step | undefined {
-    return solve.steps.find(s => s.name === name);
+    const step = solve.steps.find(s => s.name === name), hint = name === StepName.OLL ? solve.ollCase : name === StepName.PLL ? solve.pllCase : undefined;
+    return step ?? (hint === undefined ? undefined : { name, case: hint, moves: '', time: 0, turns: 0, tps: 0,
+        recognitionTime: 0, executionTime: 0, preAufTime: 0, postAufTime: 0 });
 }
 export const caseSteps = (solve: Solve, name: StepName): Step[] => solve.steps.filter(step => name === StepName.F2L ? step.name.startsWith('F2L') : step.name === name);
 export const caseCategory = (steps: StepName[]): StepName | undefined => steps.length && steps.every(step => step.startsWith('F2L')) ? StepName.F2L
     : steps.length === 1 && [StepName.OLL, StepName.PLL].includes(steps[0]) ? steps[0] : undefined;
 
 export interface FilterPanelProps {
+    resident?: Worker;
     solves: Solve[], solveLimit?: number, sessionScope?: string, onSessionsChange?: (sessions: string[], userInitiated?: boolean) => void,
     preparedSolves?: Solve[], mistakePreferences?: string,
     suggestedMethod?: Option<MethodName>,
@@ -169,88 +137,58 @@ export interface FilterPanelProps {
     onReady?: () => void
 }
 
-export interface ChartSettings {
-    windowSize: number;
-    pointsPerGraph: number;
-    badTime: number;
-    goodTime: number;
+export interface ChartSettings extends Record<'windowSize' | 'pointsPerGraph' | 'badTime' | 'goodTime', number> {
     use4SegmentTiming: boolean;
 }
 
-export interface FilterPanelState extends ChartSettings {
-    allSolves: Solve[], recordSolves: Solve[],
-    filteredSolves: Solve[],
-    compressedSolves: Solve[],
-    lastAppliedSolves: Solve[],
+export interface FilterPanelState extends ChartSettings,
+    Record<'allSolves' | 'recordSolves' | 'filteredSolves' | 'compressedSolves' | 'lastAppliedSolves', Solve[]>,
+    Record<'lastAppliedWindowSize' | 'lastAppliedSolveLimit' | 'tabKey' | 'chopPercentage', number>,
+    Record<'autoWindowSize' | 'autoBenchmarks' | 'showFilters' | 'useLogScale' | 'chopAverages', boolean> {
+    exclusionSummary?: string;
+    hasStepTimings?: boolean;
     lastAppliedFilters: Filters | null,
-    lastAppliedWindowSize: number,
-    lastAppliedSolveLimit: number, lastAppliedSession?: string, sessionOverride?: boolean, lastMistakePreferences?: string,
+    lastAppliedSession?: string, sessionOverride?: boolean, lastMistakePreferences?: string,
     filters: Filters,
 
     // Keep click order for the picker while analysis steps follow method order.
     chosenSteps: Option<StepName>[],
-    tabKey: number,
-    autoWindowSize: boolean,
-    autoBenchmarks: boolean,
-    showFilters: boolean,
-    method: Option<MethodName>,
-    useLogScale: boolean,
-    chopAverages: boolean,
-    chopPercentage: number
+    method: Option<MethodName>
 }
 
-export interface FileInputState {
+export interface FileInputState extends Pick<FilterPanelProps, 'solves' | 'suggestedMethod' | 'suggestedSessions' | 'suggestedWindowSize' | 'source'> {
     csvFileNames?: string,
-    solves: Solve[],
-    suggestedMethod?: Option<MethodName>,
-    suggestedSessions?: Option[],
-    suggestedWindowSize?: number,
     isParsing: boolean,
     loadError?: string,
     unloadedCount?: number,
     savedAnalysisChanged?: boolean,
     currentMethod: MethodName
     selectedSteps?: StepName[]
-    source?: string
 }
 
-export interface ChartPanelProps extends ChartSettings {
-    solves: Solve[], recordSolves?: Solve[],
+export interface ChartPanelProps extends ChartSettings, Pick<FilterPanelProps, 'resident' | 'onReady' | 'solves'>, Pick<FilterPanelState, 'useLogScale'>,
+    Partial<Pick<FilterPanelState, 'hasStepTimings' | 'chopAverages' | 'chopPercentage'>> {
+    filterWork?: import('../Analysis/filterData').FilterWork;
+    onDerived?: (derived: NonNullable<import('../Workers/chartWorker').WorkerOutput['derived']>) => Promise<void>;
+    recordSolves?: Solve[],
     methodName: MethodName,
     steps: StepName[],
-    useLogScale: boolean,
-    chopAverages?: boolean,
-    chopPercentage?: number,
-    onReady?: () => void
 }
 
 export interface ChartPanelState { chartData: ChartDataBundle | null; isComputing: boolean; section?: string; replayId?: string; caseKey?: string; average?: { solves: Solve[]; numbers: number[]; percentage: number; title?: string }; }
+export interface ChartTheme { isDark?: boolean; precision?: 2 | 3; showMinutes?: boolean; disabledMistakes?: import('../../../shared/mistakes').MistakeCategory[] }
 
-/** A record chart plots one point per personal best, so its x axis is a date rather than a category. */
 export type DatedPoint = { x: Date; y: number; endIndex?: number };
 
-/**
- * Everything the chart worker computes for a single render, keyed by chart.
- * Optional entries are only produced when the relevant steps are selected.
- */
-export interface ChartDataBundle {
+export interface ChartDataBundle extends Record<'runningAverage' | 'runningStdDev' | 'runningTps' | 'runningTurns' | 'runningRecognitionExecution' |
+    'runningEfficiency' | 'stepAverages' | 'runningColorPercentages' | 'dailyRecord' | 'goodBad', LabelledChart<'line'>> {
     mistakes: MistakeSummary;
-    runningAverage: LabelledChart<'line'>;
-    runningStdDev: LabelledChart<'line'>;
-    runningTps: LabelledChart<'line'>;
     runningInspection: LabelledChart<'line'> | null;
-    runningTurns: LabelledChart<'line'>;
-    runningRecognitionExecution: LabelledChart<'line'>;
-    runningEfficiency: LabelledChart<'line'>;
     histogram: LabelledChart<'bar', number>;
-    stepAverages: LabelledChart<'line'>;
-    runningColorPercentages: LabelledChart<'line'>;
     runningFirstPairPercentages?: LabelledChart<'line'>;
     inspection: LabelledChart<'bar'> | null;
-    dailyRecord: LabelledChart<'line'>;
     streakRows: StreakRow[];
     recordRows: RecordRow[];
-    goodBad: LabelledChart<'line'>;
     recordHistory: ChartData<'line', DatedPoint[], string>;
     stepPercentages: LabelledChart<'doughnut'>;
     typicalCompare: LabelledChart<'bar'>;
@@ -265,65 +203,24 @@ export interface StreakRow { time: string; currentstreak: string; longeststreak:
 
 export interface RecordRow { recordType: string; time: string; }
 
-export interface AlgoPracticeRow {
-    case: string;
-    total: number; failed: number;
+export interface AlgoPracticeRow extends Record<'case' | 'failureRate' | 'avgMoves' | 'avgWasted' | 'avgTime', string>,
+    Record<'total' | 'failed' | 'expectedMoves', number> {
     failedSolveIds: string[];
-    failureRate: string;
-    avgMoves: string;
-    expectedMoves: number;
-    avgWasted: string;
-    avgTime: string;
 }
 
 
-export interface FastestSolve {
-    time: string,
-    date: string,
-    scramble: string,
-    id: string,
-    source: Solve['source'],
-    fullstep: string,
-    rawSourceId?: string
-}
+export interface FastestSolve extends Pick<Solve, 'id' | 'scramble' | 'source' | 'rawSourceId'>, Record<'time' | 'date' | 'fullstep', string> {}
 
 export interface StreakData { longestStreak: number, currentStreak: number }
 
-export interface RedundantPair {
-    startIdx: number,
-    endIdx: number,
-    moves: string
-}
+export type RedundantPair = Record<'startIdx' | 'endIdx', number> & Pick<Step, 'moves'>;
+export type MoveAnalysisResult = Record<'originalTurns' | 'simplifiedTurns' | 'wastedMoves', number> & { redundantPairs: RedundantPair[] };
 
-export interface MoveAnalysisResult {
-    originalTurns: number,
-    simplifiedTurns: number,
-    wastedMoves: number,
-    redundantPairs: RedundantPair[]
-}
-
-export interface CaseStats {
+// expectedMovesBase is displayed; expectedMoves includes the failure-detection tolerance.
+export interface CaseStats extends Record<'totalCount' | 'failureCount' | 'failureRate' | 'avgMoves' | 'expectedMovesBase' | 'expectedMoves', number> {
     caseName: string,
-    totalCount: number,
-    failureCount: number,
-    failureRate: number,
-    avgMoves: number,
-    /** Expected move count before tolerance (for display). */
-    expectedMovesBase: number,
-    /** Expected move count with tolerance (used for failure detection). */
-    expectedMoves: number,
     instances: { solveId: string; turns: number; failed: boolean }[]
 }
 
-export interface AufInefficiency {
-    preAufMoves: number,
-    postAufMoves: number,
-    totalAufTime: number,
-    isHighCost: boolean
-}
-
-export interface SolveEfficiency {
-    moveEfficiency: number,
-    hadOllFailure: boolean,
-    hadPllFailure: boolean
-}
+export type AufInefficiency = Record<'preAufMoves' | 'postAufMoves' | 'totalAufTime', number> & { isHighCost: boolean };
+export type SolveEfficiency = Record<'hadOllFailure' | 'hadPllFailure', boolean> & { moveEfficiency: number };

@@ -158,7 +158,7 @@ describe('loading the bundled dev stats through the UI', () => {
                 return {
                     solves: JSON.stringify(input.solves),
                     charts: JSON.stringify(chartData),
-                    settings: JSON.stringify({ ...input, solves: [], requestId: 0 }),
+                    settings: JSON.stringify({ ...input, filterWork: undefined, solves: [], requestId: 0 }),
                 };
             };
             // Capture values, not references: mistake classification mutates source solves.

@@ -5,7 +5,7 @@ import { makeCfopSteps, makeDailySolves, makeSolve, makeSolves, makeStep } from 
 
 // The worker registers its handler on the global scope at import time. This side-effect import must
 // stay separate: the type-only import below is erased at compile time and would not run the module.
-import '../../smartcubeanalyzer/src/Workers/chartWorker';
+import '../../smartcubeanalyzer/src/Workers/chartWorkerEntry';
 import type { ChartWorkerScope, WorkerInput, WorkerOutput } from '../../smartcubeanalyzer/src/Workers/chartWorker';
 import { buildAllStreakRows } from '../../smartcubeanalyzer/src/Workers/chartWorker';
 import { streakSolves } from '../../smartcubeanalyzer/src/Charts/ChartDataBuilders';

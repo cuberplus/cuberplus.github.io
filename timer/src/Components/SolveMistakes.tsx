@@ -17,7 +17,7 @@ import { caseKeyLabel } from '../../../src/database/caseLabels';
 import { TOOLTIPS } from '../../../shared/tooltips';
 
 const emptyHistory: Solve[] = [];
-export function SolveMistakes({ solve, cube, history = emptyHistory, brief = false }: { solve: Solve; cube: Cube; history?: Solve[] | (() => Promise<Solve[]>); brief?: boolean }) {
+export function SolveMistakes({ solve, cube, history = emptyHistory, brief = false, local = false }: { solve: Solve; cube: Cube; history?: Solve[] | (() => Promise<Solve[]>); brief?: boolean; local?: boolean }) {
   const feedback = useRef<HTMLElement>(null);
   const visible = useContext(PageVisible);
   const { disabledMistakes } = useContext(SettingsContext);
@@ -36,7 +36,7 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
     let active = true;
     setFailure(null); setResult(null);
     async function analyze() {
-      const result = await solveFeedback(solve, typeof history === 'function' ? await history() : history, () => active);
+      const result = await solveFeedback(solve, local && !brief ? emptyHistory : typeof history === 'function' ? await history() : history, () => active, local, brief);
       if (!active || !('analysis' in result) || !result.analysis) return;
       const nonFavorites = enabled && !solve.imported ? nonFavoriteAlgorithms(solve, cube, favorites, categories) : [];
       const unlearned = solve.imported ? [] : unlearnAlgorithms(solve, cube, unlearn);
@@ -45,7 +45,7 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
     }
     void analyze().catch(() => { if (active) setFailure(solve); });
     return () => { active = false; };
-  }, [solve, solve.status, solve.penalty, cube, history, favorites, enabled, categories, unlearn, visible]);
+  }, [solve, solve.status, solve.penalty, cube, history, favorites, enabled, categories, unlearn, visible, local]);
   const mistakes = analysis ? rankedMistakes(analysis).filter(mistake => !disabledMistakes.includes(mistake.kind)) : [];
   const trainingKey = (mistake: typeof mistakes[number]) => analysis ? mistakeTrainingKey(analysis, mistake, result?.observed) : null;
   const cost = (use: AlgorithmUse, avoid = false) => algorithmTimeCost(use, analysis?.steps[use.step], cube, avoid

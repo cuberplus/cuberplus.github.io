@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
+import 'fake-indexeddb/auto';
 import { jest } from '@jest/globals';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { deserialize, serialize } from 'node:v8';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb';
 import { readSolves, saveSolves } from '../../timer/src/Data/storage';
 import type { Solve } from '../../timer/src/Core/engine';
 import { inverse, loadCube } from '../../timer/src/Core/puzzle';
@@ -260,20 +261,24 @@ test('received replays hide Share independently of read-only Analyzer preview pe
   await draw(solve);
   expect(share()).toBeDefined();
 });
-test('Analyzer fetches only the requested solve and loads history only when Mistakes opens', async () => {
+test('Analyzer fetches only the requested solve and reads indexed session facts only when Mistakes opens', async () => {
   const solve = recording('R', "R'");
   await saveSolves(Array.from({ length: 250 }, (_, i) => ({ ...solve, id: i ? `other-${i}` : solve.id })));
   const readAll = jest.spyOn(IDBObjectStore.prototype, 'getAll');
+  const indexed = jest.spyOn(IDBIndex.prototype, 'getAll');
   const readOne = jest.spyOn(IDBObjectStore.prototype, 'get');
   await act(async () => root.render(createElement(AnalyzerReplay, { id: solve.id, close })));
   await waitFor(() => expect(container.querySelector('.replay-header')).not.toBeNull());
   expect(readOne).toHaveBeenCalledWith(solve.id);
   expect(readAll).not.toHaveBeenCalled();
+  expect(indexed).not.toHaveBeenCalled();
   expect(container.querySelector('[aria-label="Solve mistakes"]')).toBeNull();
   const mistakes = Array.from(container.querySelectorAll('details')).find(element => element.querySelector('summary')?.textContent === 'Mistakes')!;
   await act(async () => { mistakes.open = true; mistakes.dispatchEvent(new Event('toggle')); });
-  await waitFor(() => expect(readAll).toHaveBeenCalled());
+  await waitFor(() => expect(indexed).toHaveBeenCalled());
   await feedbackReady();
+  expect(container.querySelector('[aria-label="Solve mistakes"]')!.textContent).not.toContain('could not be assessed');
+  expect(readAll.mock.contexts.every(store => (store as IDBObjectStore).name !== 'solves')).toBe(true);
 });
 test('temporary CSV replays retain reanalysis, cross selection and mistake feedback without saving or exposing penalties', async () => {
   const solve = recording(pll.split(' ').reverse().map(inverse).join(' '), `U U' ${pll}`);

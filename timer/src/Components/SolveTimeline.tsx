@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Solve } from '../Core/engine';
 import type { Cube } from '../Core/puzzle';
-import { analyzeCFOP, CFOP_STEPS, cfopTiming } from '../Analysis/cfop';
+import { analyzeCFOP, CFOP_STEPS, cfopTiming, timelineAverages } from '../Analysis/cfop';
+import { dataTask } from '../../../shared/workers/dataClient';
 import { formatTime } from '../Data/storage';
 import { TOOLTIPS } from '../../../shared/tooltips';
 
@@ -17,20 +18,21 @@ export function SolveTimeline({ cube, solve, history, elapsed, precision, open, 
   }, []);
   const analysis = useMemo(() => solve.imported ? { ends: [] } : analyzeCFOP(solve, cube), [cube, solve, solve.startFacelets, solve.moves, solve.moves.length, solve.status, solve.crossOverride]), time = Math.round(Math.max(solve.duration, elapsed));
   const cfop = !solve.imported || solve.imported.method.startsWith('CFOP');
-  const averages = useMemo(() => {
+  const recent = useMemo(() => {
     if (!compact || solve.status === 'active' || !cfop) return [];
-    const recent = (history ?? []).filter(item => item.id !== solve.id && item.createdAt <= solve.createdAt && item.status === 'complete' &&
-      item.session !== 'Retries' && (!item.imported || item.imported.method.startsWith('CFOP'))).slice(0, 1000);
-    const timings = recent.map(item => {
-      const ends = item.imported ? [] : analyzeCFOP(item, cube).ends;
-      return CFOP_STEPS.map((name, i) => item.imported ? item.imported.steps.find(step => step.name === name)?.time :
-        i < ends.length ? cfopTiming(item, ends, i).time / 1000 : undefined);
-    });
-    return CFOP_STEPS.map((_, i) => {
-      const values = timings.flatMap(row => row[i] !== undefined && Number.isFinite(row[i]) ? [row[i]] : []);
-      return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined;
-    });
+    return (history ?? []).filter(item => item.id !== solve.id && item.createdAt <= solve.createdAt && item.status === 'complete' &&
+      item.session !== 'Retries' && (item.summary?.imported ? item.summary.data?.method.startsWith('CFOP') : !item.imported || item.imported.method.startsWith('CFOP'))).slice(0, 1000);
   }, [cube, history, solve.id, solve.createdAt, solve.status, compact, cfop]);
+  const [storedAverages, setStoredAverages] = useState<{ recent: Solve[]; values: (number | undefined)[] }>();
+  const needsRecordings = recent.some(item => item.summary);
+  useEffect(() => {
+    if (!needsRecordings) return;
+    let active = true;
+    const task = dataTask({ type: 'timeline', solves: recent });
+    void task.promise.then(result => { if (active && 'averages' in result) setStoredAverages({ recent, values: result.averages }); }).catch(() => {});
+    return () => { active = false; task.cancel(); };
+  }, [recent, needsRecordings]);
+  const averages = useMemo(() => needsRecordings ? storedAverages?.recent === recent ? storedAverages.values : [] : timelineAverages(recent, cube), [needsRecordings, storedAverages, recent, cube]);
   const steps = (cfop ? CFOP_STEPS : solve.imported!.steps.map(step => step.name)).map((name, i) => {
     const step = solve.imported?.steps.find(step => step.name === name);
     const start = solve.imported ? solve.imported.steps.slice(0, solve.imported.steps.findIndex(step => step.name === name)).reduce((sum, step) => sum + step.time * 1000, 0) : 0;

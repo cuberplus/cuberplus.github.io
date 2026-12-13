@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { deserialize, serialize } from 'node:v8';
 import { solveFeedback } from '../../shared/workers/dataClient';

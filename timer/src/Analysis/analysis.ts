@@ -14,9 +14,16 @@ import { COLORS } from '../../../scrambler/src/cube/cube';
 import { comparePairs, solvePairChoices } from './f2lSuggestions';
 
 export const ANALYSIS_VERSION = 6;
+const dirty = new WeakSet<Solve>();
 export const analysisKey = (solve: Solve) => JSON.stringify([cfopKey(solve), solve.penalty, solve.duration, solve.session, solve.inspection, solve.createdAt, solve.timingBasis]);
-const serialize = ({ date, endDate, ...data }: Analysis): NonNullable<Solve['imported']> => ({ ...data, date: date.toISOString(), endDate: endDate?.toISOString() });
-const restore = (data: NonNullable<Solve['imported']>): Analysis => ({ ...data, date: new Date(data.date), endDate: data.endDate ? new Date(data.endDate) : undefined });
+const serialize = ({ date, endDate, ...data }: Analysis): NonNullable<Solve['imported']> => {
+  Reflect.deleteProperty(data, 'revision');
+  return { ...data, recording: undefined, date: date.toISOString(), endDate: endDate?.toISOString() };
+};
+const restore = (data: NonNullable<Solve['imported']>): Analysis => {
+  const result = { ...data, date: new Date(data.date), endDate: data.endDate ? new Date(data.endDate) : undefined };
+  Reflect.deleteProperty(result, 'revision'); return result;
+};
 export function validAnalysis(solve: Solve): boolean {
   const cached = solve.analysis, data = cached?.data;
   return !!cached && cached.version === ANALYSIS_VERSION && cached.key === analysisKey(solve) && !!data &&
@@ -39,6 +46,7 @@ export function solveAnalysis(solve: Solve, cube: Cube): Analysis {
   });
   if (!solve.imported) solve.cfop = { ...analyzeCFOP(solve, cube), version: 1, key: cfopKey(solve) };
   rememberAnalysis(solve, data);
+  dirty.add(solve);
   return data;
 }
 
@@ -50,15 +58,15 @@ export function recordAnalysis(solve: Solve): Analysis {
     tps: solve.duration > 0 ? count * 1000 / solve.duration : 0, turns: count, inspectionTime: null,
     recognitionTime: 0, executionTime: 0, preAufTime: 0, postAufTime: 0,
     isCorrupt: false, method: MethodName.CFOP, isMistake: false, isFullStep: true,
-    ...cached, time: solveTime(solve) / 1000, date: new Date(solve.createdAt), session: solve.session,
-    endDate: cached?.endDate ?? new Date(Date.parse(solve.createdAt) + (solve.moves.at(-1)?.elapsed ?? solve.duration)),
+    ...solve.summary?.data, ...cached, time: solveTime(solve) / 1000, date: new Date(solve.createdAt), session: solve.session,
+    endDate: cached?.endDate ?? new Date(solve.summary?.end ?? Date.parse(solve.createdAt) + (solve.moves.at(-1)?.elapsed ?? solve.duration)),
     dnf: solve.status === 'incomplete', steps: cached?.steps.map(step => ({ ...step, moves: '' })) ?? [],
     recording: undefined, mistakes: undefined,
   };
 }
 
 export function rememberAnalysis(solve: Solve, data: Analysis): void {
-  solve.analysis = { version: ANALYSIS_VERSION, key: analysisKey(solve), data: serialize(data) };
+  solve.analysis = { version: ANALYSIS_VERSION, key: solve.summary && solve.analysis ? solve.analysis.key : analysisKey(solve), data: serialize(data) };
 }
 
 export async function persistReplayAnalysis(solve: Solve, cube: Cube): Promise<void> {
@@ -114,9 +122,10 @@ export async function persistAnalysis(solves: Solve[], records: Analysis[]): Pro
   const changed = solves.filter(solve => {
     const record = byId.get(solve.id);
     if (!record) return false;
-    const previous = JSON.stringify(solve.analysis);
+    if (!dirty.has(solve) && solve.analysis?.data.mistakeContext === record.mistakeContext && solve.analysis?.data.mistakes === record.mistakes) return false;
     rememberAnalysis(solve, record);
-    return previous !== JSON.stringify(solve.analysis);
+    dirty.delete(solve);
+    return true;
   });
-  if (changed.length) await saveSolves(changed, true);
+  for (let i = 0; i < changed.length; i += 100) await saveSolves(changed.slice(i, i + 100), true);
 }

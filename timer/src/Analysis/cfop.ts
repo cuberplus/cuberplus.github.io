@@ -22,6 +22,17 @@ export function recordingKey(solve: Solve): string {
 }
 const cache = new WeakMap<Solve, { key: string; active: boolean; override?: number; pattern: KPattern; boundary: KPattern | null; processed: number; cross: number | null; ends: number[]; cases: string[]; pairs: (number | null)[]; seen: Set<number> }>();
 export const cfopKey = (solve: Solve) => `4:${solve.status}:${solve.crossOverride}:${solve.startFacelets}:${recordingKey(solve)}`;
+export function timelineAverages(solves: Solve[], cube: Cube): (number | undefined)[] {
+  const timings = solves.map(item => {
+    const ends = item.imported ? [] : analyzeCFOP(item, cube).ends;
+    return CFOP_STEPS.map((name, i) => item.imported ? item.imported.steps.find(step => step.name === name)?.time :
+      i < ends.length ? cfopTiming(item, ends, i).time / 1000 : undefined);
+  });
+  return CFOP_STEPS.map((_, i) => {
+    const values = timings.flatMap(row => row[i] !== undefined && Number.isFinite(row[i]) ? [row[i]] : []);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined;
+  });
+}
 export function analyzeCFOP(solve: Solve, cube: Cube) {
   const key = cfopKey(solve);
   if (solve.status !== 'active' && solve.cfop?.version === 1 && solve.cfop.key === key) {

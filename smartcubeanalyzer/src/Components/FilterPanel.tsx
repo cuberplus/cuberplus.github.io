@@ -4,7 +4,7 @@ import moment from "moment";
 import DatePicker from "react-datepicker";
 import Select from "react-select";
 import { MultiSelect } from "react-multi-select-component";
-import { CrossColor, FilterPanelProps, FilterPanelState, Filters, getStep, KeysOfType, MethodName, Option, OptionGroup, Solve, SolveCleanliness, SolveLuckiness, Step, StepName } from "../Models/Types";
+import { CrossColor, FilterPanelProps, FilterPanelState, Filters, KeysOfType, MethodName, Option, OptionGroup, Solve, StepName } from "../Models/Types";
 import { ChartPanel } from "./ChartPanel";
 import { GroupedMultiSelect } from "./GroupedMultiSelect";
 import { getMistakeMap, markMistakes } from "../Analysis/MistakeAnalysis";
@@ -12,23 +12,23 @@ import { DebouncedNumber } from '../../../shared/Components/DebouncedNumber';
 import { FormControl, Row, Offcanvas, Col, Button, Container, Spinner } from 'react-bootstrap';
 import { InfoTip } from '../../../shared/Components/InfoTip';
 import { Const } from "../Models/Constants";
-import { CalculateAllSessionOptions, CalculateBenchmarkTimes, CalculateWindowSize, sumStepTotals } from "../Helpers/CubeHelpers";
+import { CalculateAllSessionOptions, CalculateBenchmarkTimes, CalculateWindowSize } from "../Helpers/CubeHelpers";
 import ReactSwitch from "react-switch";
 import { PageVisible } from '@cuberplus/navigation';
 import { DEFAULT_SOLVE_LIMIT, latestSolves } from '../../../shared/Components/SolveLimit';
 import { readDisabledMistakes } from '../../../shared/mistakes';
 import { TOOLTIPS } from '../../../shared/tooltips';
+import { compressSolves, deriveFilters, filterExclusion, markLuckiness } from '../Analysis/filterData';
+import type { WorkerOutput } from '../Workers/chartWorker';
 
 /** react-bootstrap's FormControl accepts input, select and textarea events, so borrow its own handler type. */
 type FormControlChangeHandler = NonNullable<React.ComponentProps<typeof FormControl>['onChange']>;
 type MultiFilterKey = KeysOfType<Filters, string[]>;
 
-function defaultDateRange(): Pick<Filters, 'startDate' | 'endDate'> {
-    return {
-        startDate: moment().subtract(5, 'years').startOf('day').toDate(),
-        endDate: moment().endOf('day').toDate(),
-    };
-}
+const defaultDateRange = (): Pick<Filters, 'startDate' | 'endDate'> => ({
+    startDate: moment().subtract(5, 'years').startOf('day').toDate(),
+    endDate: moment().endOf('day').toDate(),
+});
 
 function datePickerFormat(): string {
     return typeof navigator !== 'undefined' && /^en-US$/i.test(navigator.language ?? '') ? 'MM/dd/yyyy' : 'dd/MM/yyyy';
@@ -50,6 +50,22 @@ function DebouncedDate({ value, onChange, id, container }: { value: Date; onChan
         popperProps={{ strategy: "fixed" }} />;
 }
 
+function numericView(solves: Solve[], values: Float64Array, steps: StepName[]): Solve[] {
+    const cached = new Map<number, Solve>();
+    return new Proxy(solves, { get(target, key) {
+        const index = typeof key === 'string' ? Number(key) : -1;
+        if (!Number.isInteger(index) || index < 0 || index >= target.length || String(index) !== key) return target[key as keyof Solve[]];
+        let solve = cached.get(index);
+        if (!solve) {
+            const offset = index * 7;
+            solve = { ...target[index], time: values[offset], turns: values[offset + 1], tps: values[offset + 2], recognitionTime: values[offset + 3],
+                executionTime: values[offset + 4], preAufTime: values[offset + 5], postAufTime: values[offset + 6], steps: target[index].steps.filter(step => steps.includes(step.name)) };
+            cached.set(index, solve);
+        }
+        return solve;
+    } });
+}
+
 const COLOR_OPTIONS: Option<CrossColor>[] =
     [CrossColor.White, CrossColor.Yellow, CrossColor.Red, CrossColor.Orange, CrossColor.Blue, CrossColor.Green, CrossColor.Unknown]
         .map(x => ({ label: x, value: x }));
@@ -57,7 +73,6 @@ const COLOR_OPTIONS: Option<CrossColor>[] =
 const SOURCE_OPTIONS: Option<Solve['source']>[] = [{ label: 'CuberPlus', value: 'timer' }, { label: 'Cubeast', value: 'cubeast' }, { label: 'Acubemy', value: 'acubemy' }];
 const filterId = (title: string) => `filter-${title.replace(/\W/g, '')}`;
 
-/** Everything the filter UI starts from, shared by the initial state and the Reset button. */
 function defaultSelections(method: MethodName, sessions: Option[], bench: { goodTime: number, badTime: number }) {
     return {
         filters: {
@@ -86,6 +101,10 @@ function defaultSelections(method: MethodName, sessions: Option[], bench: { good
         chopPercentage: 5,
     };
 }
+function methodSelection(method: Option<MethodName>, filters: Filters) {
+    return { method, filters: { ...filters, method: method.value, steps: Const.MethodSteps[method.value] },
+        chosenSteps: FilterPanel.getStepOptionsForMethod(method.value) };
+}
 
 export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelState> {
     static contextType = PageVisible;
@@ -109,36 +128,13 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
     static passesFilters(solve: Solve, filters: Filters) {
         return !this.filterExclusion(solve, filters);
     }
-    static filterExclusion(solve: Solve, filters: Filters): string {
-        if (solve.isCorrupt) return TOOLTIPS.filterPanel.invalidSourceData;
-        if (solve.method != filters.method) return TOOLTIPS.filterPanel.solvingMethod;
-        if (filters.sources.indexOf(solve.source) < 0) return TOOLTIPS.filterPanel.source;
-        if (filters.crossColors.indexOf(solve.crossColor) < 0) return TOOLTIPS.filterPanel.crossColor;
-        if (solve.date < filters.startDate || solve.date > filters.endDate) return TOOLTIPS.filterPanel.dateRange;
-        if (!solve.dnf && (solve.time < filters.fastestTime || solve.time > filters.slowestTime)) return TOOLTIPS.filterPanel.solveTime;
-        // Acubemy exports may not report inspection time. Those solves should not be excluded by inspection filters.
-        if (solve.inspectionTime != null && (solve.inspectionTime < filters.lowestInspection || solve.inspectionTime > filters.highestInspection)) return TOOLTIPS.filterPanel.inspectionTime;
-        if (filters.sessions.length > 0 && !filters.sessions.includes(solve.session || 'Default')) return TOOLTIPS.filterPanel.session;
-
-        // Only filter by case when the export reported one. Free-tier exports leave
-        // step_N_case blank, and filtering on "" would reject the whole export.
-        const pllStep = getStep(solve, StepName.PLL);
-        if (solve.method == MethodName.CFOP && pllStep?.case && filters.pllCases.indexOf(pllStep.case) < 0) return TOOLTIPS.filterPanel.pllCase;
-        const ollStep = getStep(solve, StepName.OLL);
-        if (solve.method == MethodName.CFOP && ollStep?.case && filters.ollCases.indexOf(ollStep.case) < 0) return TOOLTIPS.filterPanel.ollCase;
-
-        // Detailed mistake reasons drive the same clean/mistake filter.
-        if (filters.solveCleanliness.indexOf((solve.mistakes ? solve.mistakes.some(item => !readDisabledMistakes().includes(item.kind)) : solve.isMistake) ? SolveCleanliness.Mistake : SolveCleanliness.Clean) < 0) return TOOLTIPS.filterPanel.solveCleanliness;
-        if (filters.solveLuckiness.indexOf(solve.isFullStep ? SolveLuckiness.FullStep : SolveLuckiness.Skip) < 0) return TOOLTIPS.filterPanel.solveLuckiness;
-
-        return '';
-    }
+    static filterExclusion(solve: Solve, filters: Filters): string { return filterExclusion(solve, filters, readDisabledMistakes()); }
     static exclusionSummary(solves: Solve[], filters: Filters, limit = 0, sessionFirst = false): string {
-        const counts = new Map<string, number>();
+        const counts = new Map<string, number>(), disabled = readDisabledMistakes();
         if (sessionFirst && filters.sessions.length) { const total = solves.length; solves = solves.filter(solve => filters.sessions.includes(solve.session || 'Default')); if (solves.length < total) counts.set(TOOLTIPS.filterPanel.session, total - solves.length); }
         if (limit > 0 && solves.length > limit) counts.set(TOOLTIPS.filterPanel.outsideRecentWindow, solves.length - limit);
         for (const solve of latestSolves(solves, limit, solve => solve.date.getTime())) {
-            const reason = this.filterExclusion(solve, filters);
+            const reason = filterExclusion(solve, filters, disabled);
             if (reason) counts.set(reason, (counts.get(reason) ?? 0) + 1);
         }
         return TOOLTIPS.filterPanel.exclusionSummary(counts);
@@ -146,47 +142,14 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
 
     static getMistakeMap = getMistakeMap;
 
-    static markAllLuckiness(allSolves: Solve[]): Solve[] {
-        for (const solve of allSolves) {
-            const numSteps = Const.MethodSteps[solve.method]?.length ?? 0;
-            // A skipped step takes no time to execute. Only ever clears the flag,
-            // so a solve already known not to be full step stays that way.
-            if (solve.steps.some((step, i) => i < numSteps && step.executionTime === 0)) {
-                solve.isFullStep = false;
-            }
-        }
-
-        return allSolves;
-    }
+    static markAllLuckiness = markLuckiness;
 
     static applyFiltersToSolves(allSolves: Solve[], filters: Filters, windowSize: number, prepared = false): Solve[] {
-        const marked = this.markAllLuckiness(markMistakes(allSolves, windowSize, prepared));
-        return marked.filter(x => this.passesFilters(x, filters));
+        const marked = this.markAllLuckiness(markMistakes(allSolves, windowSize, prepared)), disabled = readDisabledMistakes();
+        return marked.filter(solve => !filterExclusion(solve, filters, disabled));
     }
 
-    static compressSolves(solves: Solve[], steps: StepName[]): Solve[] {
-        return solves.map((solve) => {
-            const newSteps: Step[] = solve.steps.filter((x) => steps.find((y) => y === x.name));
-
-            const totals = sumStepTotals(newSteps), { time: stepTime, turns: stepTurns } = totals;
-            const turns = stepTurns > 0 ? stepTurns : solve.turns;
-            // Full solves retain source timing and penalties; subsets use step timing.
-            const hasStepTimings = solve.steps.some(step => step.time > 0);
-            const fullSolve = Const.MethodSteps[solve.method].every(step => steps.includes(step));
-            const time = fullSolve || !hasStepTimings ? solve.time : stepTime;
-            const tps = stepTime > 0 && turns > 0 ? turns / stepTime : solve.tps;
-
-            // Every other field is carried over untouched.
-            return {
-                ...solve,
-                ...totals,
-                time,
-                tps,
-                turns,
-                steps: newSteps,
-            };
-        });
-    }
+    static compressSolves = compressSolves;
 
     static getDerivedStateFromProps(nextProps: FilterPanelProps, prevState: FilterPanelState) {
         const solveLimit = nextProps.solveLimit ?? DEFAULT_SOLVE_LIMIT;
@@ -196,8 +159,6 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
             prevState.filters === prevState.lastAppliedFilters &&
             prevState.windowSize === prevState.lastAppliedWindowSize && solveLimit === prevState.lastAppliedSolveLimit && !scopeChanged && nextProps.mistakePreferences === prevState.lastMistakePreferences;
 
-        // Everything carries over; only the incoming solves and whatever depends
-        // on them is recomputed below.
         const newState: FilterPanelState = { ...prevState, allSolves: nextProps.solves };
         if (inputsUnchanged) return newState;
         if (scopeChanged) newState.sessionOverride = false;
@@ -205,10 +166,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         const solvesChanged = nextProps.solves !== prevState.lastAppliedSolves;
         if (solvesChanged) {
             if (nextProps.suggestedMethod !== undefined) {
-                const method = nextProps.suggestedMethod.value;
-                newState.method = nextProps.suggestedMethod;
-                newState.filters = { ...newState.filters, method, steps: Const.MethodSteps[method] };
-                newState.chosenSteps = FilterPanel.getStepOptionsForMethod(method);
+                Object.assign(newState, methodSelection(nextProps.suggestedMethod, newState.filters));
             }
             if (nextProps.suggestedSessions !== undefined && nextProps.sessionScope === undefined) {
                 newState.filters = { ...newState.filters, sessions: nextProps.suggestedSessions.map(x => x.value) };
@@ -221,23 +179,12 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
             const sessions = nextProps.sessionScope ? [nextProps.sessionScope] : CalculateAllSessionOptions(nextProps.solves).map(option => option.value);
             newState.filters = { ...newState.filters, sessions };
         }
-        newState.recordSolves = nextProps.solves.filter(solve => !newState.filters.sessions.length || newState.filters.sessions.includes(solve.session || 'Default'));
-        const recent = latestSolves(nextProps.sessionScope === undefined ? nextProps.solves : newState.recordSolves, solveLimit, solve => solve.date.getTime());
-        if (newState.autoWindowSize) {
-            const firstPass = newState.filters.solveCleanliness.length === Const.solveCleanliness.length
-                ? FilterPanel.markAllLuckiness(recent).filter(solve => FilterPanel.passesFilters(solve, newState.filters))
-                : FilterPanel.applyFiltersToSolves(recent, newState.filters, newState.windowSize);
-            newState.windowSize = CalculateWindowSize(Math.min(firstPass.length, solveLimit || Infinity));
-        } else if (!Number.isFinite(newState.windowSize) || newState.windowSize < 5) {
-            newState.windowSize = 5;
+        if (!nextProps.resident) {
+            const result = deriveFilters(nextProps.solves, { ...newState, solveLimit, sessionFirst: nextProps.sessionScope !== undefined, disabled: readDisabledMistakes() },
+                { cache: false, prepared: solvesChanged && nextProps.preparedSolves === nextProps.solves });
+            Object.assign(newState, { recordSolves: result.records, filteredSolves: result.filtered, compressedSolves: result.compressed,
+                windowSize: result.windowSize, goodTime: result.goodTime, badTime: result.badTime });
         }
-        newState.filteredSolves = FilterPanel.applyFiltersToSolves(recent, newState.filters, newState.windowSize, solvesChanged && nextProps.preparedSolves === nextProps.solves);
-        if (newState.autoBenchmarks) {
-            const bench = CalculateBenchmarkTimes(newState.filteredSolves);
-            newState.goodTime = bench.goodTime;
-            newState.badTime = bench.badTime;
-        }
-        newState.compressedSolves = FilterPanel.compressSolves(newState.filteredSolves, newState.filters.steps);
         newState.lastAppliedSolves = nextProps.solves;
         newState.lastAppliedFilters = newState.filters;
         newState.lastAppliedWindowSize = newState.windowSize;
@@ -251,6 +198,21 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         if (previous.filters.steps !== this.state.filters.steps) this.props.onStepsChange?.(this.state.filters.steps);
         if (previous.filters.sessions !== this.state.filters.sessions) this.props.onSessionsChange?.(this.state.filters.sessions, _props.solves === this.props.solves && _props.sessionScope === this.props.sessionScope);
     }
+    private numericValues?: Float64Array;
+    private numericSource?: Solve[];
+    private derived = async (result: NonNullable<WorkerOutput['derived']>) => {
+        const all = this.props.solves, filters = this.state.filters, windowSize = this.state.windowSize;
+        const facts = new Map(result.recent?.map(solve => [solve.id, solve]));
+        const at = (index: number) => facts.has(all[index].id) ? { ...all[index], ...facts.get(all[index].id) } : all[index];
+        const filtered = Array.from(result.indices, at), records = Array.from(result.records, at);
+        const values = result.values ?? (result.reuseValues && this.numericSource === all ? this.numericValues : undefined);
+        const compressed = values ? numericView(filtered, values, filters.steps) : compressSolves(markLuckiness(filtered), filters.steps);
+        if (all !== this.props.solves || filters !== this.state.filters || windowSize !== this.state.windowSize) return;
+        if (result.values) { this.numericValues = result.values; this.numericSource = all; }
+        await new Promise<void>(resolve => this.setState({ filteredSolves: filtered, compressedSolves: compressed,
+            recordSolves: records, exclusionSummary: result.exclusions, hasStepTimings: result.hasStepTimings,
+            windowSize: result.windowSize, goodTime: result.goodTime, badTime: result.badTime }, resolve));
+    };
 
     /** Filters own the selection; labels come from the available options, in selection order. */
     selectedOptions(filterKey: MultiFilterKey, options: Option[]): Option[] {
@@ -258,7 +220,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
     }
 
     setMulti(filterKey: MultiFilterKey, selectedList: Option[]) {
-        this.setState(prev => ({ ...prev, filters: { ...prev.filters, [filterKey]: selectedList.map(x => x.value) }, sessionOverride: filterKey === 'sessions' || prev.sessionOverride }));
+        this.setFilter(filterKey, selectedList.map(x => x.value));
     }
 
     setFilter<K extends keyof Filters>(filterKey: K, value: Filters[K]) {
@@ -279,19 +241,11 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
             : stateKey === 'windowSize' ? Math.max(5, Number(raw) || 5) : parseInt(raw));
     }
 
-    windowSizeChanged(newWindowSize: number) {
-        this.setState({ windowSize: newWindowSize });
-    }
-
     chosenStepsChanged(selectedList: Option<StepName>[]) {
         const selectedSteps: StepName[] = selectedList.map(x => x.value);
         const allSteps = Const.MethodSteps[this.state.filters.method];
 
-        // Sort the steps to match the order in the method
-        const sortOrder = Object.fromEntries(allSteps.map((k, i) => [k, i + 1]));
-        selectedSteps.sort((a, b) =>
-            (sortOrder[a] || Number.MAX_VALUE) - (sortOrder[b] || Number.MAX_VALUE)
-        );
+        selectedSteps.sort((a, b) => (allSteps.indexOf(a) + 1 || Number.MAX_VALUE) - (allSteps.indexOf(b) + 1 || Number.MAX_VALUE));
 
         this.setState({
             filters: { ...this.state.filters, steps: selectedSteps },
@@ -306,16 +260,16 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
     static getStepOptionsForMethod(method: MethodName) { return FilterPanel.toOptions(Const.MethodSteps[method]); }
     getMethodOptions(): Option<MethodName>[] { return FilterPanel.toOptions(Object.values(MethodName)); }
 
-    getSessionOptions() { return CalculateAllSessionOptions(this.props.solves); }
+    private sessionOptions?: { solves: Solve[]; options: Option[] };
+    getSessionOptions() {
+        if (this.sessionOptions?.solves !== this.props.solves) this.sessionOptions = { solves: this.props.solves, options: CalculateAllSessionOptions(this.props.solves) };
+        return this.sessionOptions.options;
+    }
 
     methodChanged(newValue: Option<MethodName> | null) {
         if (!newValue) return;
         const newMethod = newValue.value;
-        this.setState({
-            method: newValue,
-            filters: { ...this.state.filters, method: newMethod, steps: Const.MethodSteps[newMethod] },
-            chosenSteps: FilterPanel.getStepOptionsForMethod(newMethod)
-        });
+        this.setState(methodSelection(newValue, this.state.filters));
         this.props.onMethodChange?.(newMethod);
     }
 
@@ -326,6 +280,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
     }
 
     setAutoBenchmarks(checked: boolean) {
+        if (this.props.resident) { this.setState({ autoBenchmarks: checked }); return; }
         const baseSolves = this.state.filteredSolves.length > 0 ? this.state.filteredSolves : this.state.allSolves;
         this.setState(previous => ({ autoBenchmarks: checked, ...(checked ? CalculateBenchmarkTimes(baseSolves) : { goodTime: previous.goodTime, badTime: previous.badTime }) }));
     }
@@ -340,7 +295,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         this.filterRevision++;
         const solves = this.state.allSolves;
         const sessions = this.props.sessionScope ? [{ label: this.props.sessionScope, value: this.props.sessionScope }] : CalculateAllSessionOptions(solves);
-        this.setState({ ...defaultSelections(this.state.method.value, sessions, CalculateBenchmarkTimes(solves)), sessionOverride: false });
+        this.setState({ ...defaultSelections(this.state.method.value, sessions, this.props.resident ? this.state : CalculateBenchmarkTimes(solves)), sessionOverride: false });
     }
 
     createFilterHtml(filter: JSX.Element, title: string, tooltip: string): JSX.Element {
@@ -349,17 +304,14 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         </fieldset>;
     }
 
-    /** A multi-select filter card; every one of these shares the same wiring. */
     multiFilter(options: Option[], filterKey: MultiFilterKey, title: string, tooltip: string): JSX.Element {
         return this.createFilterHtml(<MultiSelect options={options} value={this.selectedOptions(filterKey, options)} onChange={(selected: Option[]) => this.setMulti(filterKey, selected)} labelledBy={filterId(title)} />, title, tooltip);
     }
 
-    /** A multi-select filter card whose options are split into expandable sub-menus. */
     groupedMultiFilter(groups: OptionGroup[], filterKey: MultiFilterKey, title: string, tooltip: string): JSX.Element {
         return this.createFilterHtml(<GroupedMultiSelect groups={groups} value={this.selectedOptions(filterKey, groups.flatMap(group => group.options))} onChange={selected => this.setMulti(filterKey, selected)} labelledBy={filterId(title)} />, title, tooltip);
     }
 
-    /** A filter card holding a low/high pair of numeric inputs. */
     rangeFilter(
         max: string, fields: [KeysOfType<Filters, number>, string][],
         title: string, tooltip: string): JSX.Element {
@@ -371,7 +323,6 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         </div>, title, tooltip);
     }
 
-    /** A filter card with an "Auto" switch that disables its numeric inputs. */
     autoFilter(
         auto: 'autoWindowSize' | 'autoBenchmarks', fields: KeysOfType<FilterPanelState, number>[], min: string, max: string,
         title: string, tooltip: string): JSX.Element {
@@ -385,7 +336,6 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
         </div>, title, tooltip);
     }
 
-    /** A filter card holding a single on/off switch. */
     switchFilter(id: string, checked: boolean, onChange: (v: boolean) => void, title: string, tooltip: string): JSX.Element {
         return this.createFilterHtml(<ReactSwitch id={id} aria-labelledby={filterId(title)} checked={checked} onChange={onChange} />, title, tooltip);
     }
@@ -399,7 +349,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
                     {this.createFilterHtml(
                         <></>,
                         `Showing ${this.state.filteredSolves.length} / ${this.state.allSolves.length} solves`,
-                        this.state.showFilters ? FilterPanel.exclusionSummary(this.state.allSolves, this.state.filters, this.props.solveLimit ?? DEFAULT_SOLVE_LIMIT, this.props.sessionScope !== undefined) : TOOLTIPS.filterPanel.openFilters
+                        this.state.showFilters ? this.state.exclusionSummary ?? FilterPanel.exclusionSummary(this.state.allSolves, this.state.filters, this.props.solveLimit ?? DEFAULT_SOLVE_LIMIT, this.props.sessionScope !== undefined) : TOOLTIPS.filterPanel.openFilters
                     )}
 
                     <details open className="filter-group"><summary>Basics</summary>
@@ -483,6 +433,10 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
                     <Row className="mt-3">
                         <Col>
                             <ChartPanel
+                                resident={this.props.resident} onDerived={this.derived} hasStepTimings={this.props.resident ? this.state.hasStepTimings : undefined}
+                                filterWork={{ filters: this.state.filters, windowSize: this.state.windowSize, autoWindowSize: this.state.autoWindowSize, autoBenchmarks: this.state.autoBenchmarks,
+                                    goodTime: this.state.goodTime, badTime: this.state.badTime, solveLimit: this.props.solveLimit ?? DEFAULT_SOLVE_LIMIT,
+                                    sessionFirst: this.props.sessionScope !== undefined, disabled: this.props.mistakePreferences?.split(',').filter(Boolean) ?? [] }}
                                 windowSize={this.state.windowSize}
                                 solves={this.state.compressedSolves} recordSolves={this.state.recordSolves}
                                 pointsPerGraph={this.state.pointsPerGraph}

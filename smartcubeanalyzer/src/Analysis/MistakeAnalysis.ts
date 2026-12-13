@@ -4,6 +4,7 @@ import { consolidateMoves, countMovesExcludingRotations, getAufMovesForSolve, to
 import { Solve, StepName } from '../Models/Types';
 import { memoize } from '../Helpers/memoize';
 import lastLayerMoves from '../../../shared/config/last-layer-moves.json';
+import { cachedStepCount, visitAnalysisSteps } from '../../../timer/src/Data/analysisSnapshot';
 
 import { MISTAKES } from '../../../shared/mistakes';
 export { MISTAKES } from '../../../shared/mistakes';
@@ -30,43 +31,52 @@ const factsForFace = memoize((face: string) => memoize((moves: string) => {
 }));
 const moveFacts = (moves: string, auf: Set<string>) => factsForFace(String(auf.values().next().value))(moves);
 const multiply = Math.imul, gapBuffer = new Float64Array(1), gapBits = new Uint32Array(gapBuffer.buffer);
-let latest: { context: string; reasons: Pick<Solve, 'mistakes' | 'isMistake'>[] } | undefined;
+let latest: { context: string; reasons: Pick<Solve, 'mistakes' | 'isMistake'>[]; partial?: boolean } | undefined;
 const moveHash = memoize((moves: string): number => {
     let hash = 2166136261;
     for (let i = 0; i < moves.length; i++) hash = multiply(hash ^ moves.charCodeAt(i), 16777619);
     return hash;
 });
 const gapHash = (gaps: number[] = []) => gaps.reduce((hash, gap) => { gapBuffer[0] = gap; return multiply(multiply(hash ^ gapBits[0], 16777619) ^ gapBits[1], 16777619); }, 2166136261);
-type PauseHistory = { sum: number; squares: number; samples: number[] };
-function pauseCosts(solves: Solve[], windowSize: number): number[][][] {
-    const costs = solves.map(solve => solve.steps.map(() => [0, 0, 0]));
-    const histories = new Map<string, PauseHistory>(), limit = Math.max(5, Number.isFinite(windowSize) ? Math.floor(windowSize) : 5);
-    for (const { solve, index } of solves.map((solve, index) => ({ solve, index })).sort((a, b) => a.solve.date.getTime() - b.solve.date.getTime() || a.solve.id.localeCompare(b.solve.id))) {
-        const pending: { history: PauseHistory; value: number }[] = [];
-        solve.steps.forEach((step, stepIndex) => {
-            if (!(step.time > 0) || !(step.turns > 0)) return;
-            const readings = [step.case !== 'Solved' && step.recognitionTime <= step.time ? [step.recognitionTime] : [],
-                step.turnGaps ?? [], step.postAufTime <= step.executionTime && step.postAufTime > 0 ? [step.postAufTime] : []];
-            readings.forEach((raw, metric) => {
-                const values = raw.filter(value => Number.isFinite(value) && value >= 0 && (metric !== 1 || value <= step.executionTime));
-                if (!values.length) return;
-                const key = `${solve.method}:${step.name}:${metric}`, history = histories.get(key) ?? { sum: 0, squares: 0, samples: [] };
-                histories.set(key, history);
-                if (history.samples.length >= 5) {
-                    const count = Math.min(limit, history.samples.length), mean = history.sum / count;
+type PauseHistory = { sum: number; squares: number; samples: number[]; count: number };
+type PauseData = { costs: Float64Array; offsets: Uint32Array };
+const pauseCache = new WeakMap<Solve[], Map<number, { selected?: ReadonlySet<string>; data: PauseData }>>(), pauseOrders = new WeakMap<Solve[], number[]>();
+function pauseCosts(solves: Solve[], windowSize: number, selected?: ReadonlySet<string>, prepared = false): PauseData {
+    const entries = prepared ? pauseCache.get(solves) ?? new Map<number, { selected?: ReadonlySet<string>; data: PauseData }>() : undefined, previous = entries?.get(windowSize);
+    if (previous && previous.selected?.size === selected?.size && (!selected || Array.from(selected).every(id => previous.selected?.has(id)))) return previous.data;
+    const offsets = new Uint32Array(solves.length + 1);
+    solves.forEach((solve, i) => { offsets[i + 1] = offsets[i] + (!selected || selected.has(solve.id) ? (prepared ? cachedStepCount(solve) : undefined) ?? solve.steps.length : 0); });
+    const costs = new Float64Array(offsets[solves.length] * 3);
+    const histories = new Map<Solve['method'], Map<StepName, PauseHistory[]>>(), limit = Math.max(5, Number.isFinite(windowSize) ? Math.floor(windowSize) : 5);
+    const order = prepared && pauseOrders.get(solves) || solves.map((_, index) => index).sort((a, b) => solves[a].date.getTime() - solves[b].date.getTime() || solves[a].id.localeCompare(solves[b].id));
+    if (prepared) pauseOrders.set(solves, order);
+    for (const index of order) {
+        const solve = solves[index], score = !selected || selected.has(solve.id);
+        let method = histories.get(solve.method); if (!method) { method = new Map(); histories.set(solve.method, method); }
+        const pending = new Map<PauseHistory, number>();
+        visitAnalysisSteps(solve, (name, _case, _moves, _time, stepIndex, recognition, gap, auf) => {
+            let metrics = method.get(name); if (!metrics) { metrics = []; method.set(name, metrics); }
+            for (let metric = 0; metric < 3; metric++) {
+                const value = metric === 0 ? recognition : metric === 1 ? gap : auf; if (!Number.isFinite(value)) continue;
+                const history = metrics[metric] ??= { sum: 0, squares: 0, samples: [], count: 0 };
+                if (score && history.count >= 5) {
+                    const count = Math.min(limit, history.count), mean = history.sum / count;
                     const threshold = mean + (metric === 1 ? 3 : 2) * Math.sqrt(Math.max(0, (history.squares - history.sum * mean) / (count - 1)));
-                    costs[index][stepIndex][metric] = values.reduce((loss, value) => loss + (value > threshold + 8 * Number.EPSILON * Math.max(1, threshold) ? value - mean : 0), 0);
+                    const step = solve.steps[stepIndex], raw = metric === 1 ? step.turnGaps ?? [] : [value];
+                    costs[(offsets[index] + stepIndex) * 3 + metric] = raw.reduce((loss, value) => loss + (Number.isFinite(value) && value >= 0 && (metric !== 1 || value <= step.executionTime) && value > threshold + 8 * Number.EPSILON * Math.max(1, threshold) ? value - mean : 0), 0);
                 }
-                if (!pending.some(item => item.history === history)) pending.push({ history, value: metric === 1 ? values.reduce((a, b) => Math.max(a, b)) : values[0] });
-            });
-        });
+                if (!pending.has(history)) pending.set(history, value);
+            }
+        }, prepared);
         // Score every step before learning from this solve, including duplicate step records.
-        for (const { history, value } of pending) {
-            const expired = history.samples.at(-limit) ?? 0; history.samples.push(value);
+        for (const [history, value] of pending) {
+            const index = history.count++ % limit, expired = history.samples[index] ?? 0; history.samples[index] = value;
             history.sum += value - expired; history.squares += value * value - expired * expired;
         }
     }
-    return costs;
+    const data = { costs, offsets };
+    if (entries) { if (entries.size >= 3) entries.delete(entries.keys().next().value!); entries.set(windowSize, { selected, data }); pauseCache.set(solves, entries); }
+    return data;
 }
 
 export function getMistakeMap(values: number[], windowSize: number): boolean[] {
@@ -74,43 +84,54 @@ export function getMistakeMap(values: number[], windowSize: number): boolean[] {
     return values.map((value, i) => value > average[Math.max(0, i - windowSize)] + 3 * stdDev[Math.max(0, i - windowSize)]);
 }
 
-export function markMistakes(solves: Solve[], windowSize: number, prepared = false): Solve[] {
-    const valid = solves.filter(s => !s.isCorrupt && !s.dnf);
+const fingerprints = new WeakMap<Solve[], { valid: Solve[]; hash: number }>();
+const baselines = new WeakMap<Solve[], { thresholds: Map<string, number>; stepTimes: Map<StepName, number[]>; times: number[] }>();
+export function markMistakes(solves: Solve[], windowSize: number, prepared = false, selected?: ReadonlySet<string>): Solve[] {
+    if (!prepared) fingerprints.delete(solves);
+    const fingerprint = prepared ? fingerprints.get(solves) : undefined, valid = fingerprint?.valid ?? solves.filter(s => !s.isCorrupt && !s.dnf);
     // Only freshly worker-analyzed, unchanged datasets may bypass content hashing.
-    const preparedContext = valid[0]?.mistakeContext;
-    if (prepared && preparedContext?.startsWith(`8:${windowSize}:`) && valid.every(s => s.mistakeContext === preparedContext && s.mistakes)) return solves;
-    let hash = 2166136261;
-    for (const solve of valid) {
+    const preparedContext = (selected ? valid.find(solve => selected.has(solve.id)) : valid[0])?.mistakeContext;
+    if (prepared && preparedContext?.startsWith(`8:${windowSize}:`) && valid.every(s => selected && !selected.has(s.id) || s.mistakeContext === preparedContext && s.mistakes)) {
+        fingerprints.set(solves, { valid, hash: Number(preparedContext.split(':').at(-1)) }); return solves;
+    }
+    let hash = fingerprint?.hash ?? 2166136261;
+    if (!fingerprint) for (const solve of valid) {
         const key = `${solve.id}:${solve.time}:${solve.method}:${solve.source}:${solve.date.getTime()}:${solve.crossColor}:${solve.executionTime}:${solve.turns}:${JSON.stringify(solve.pairChoices)}:${solve.steps.map(s => `${s.name},${s.case},${s.time},${s.turns},${s.recognitionTime},${s.executionTime},${s.preAufTime},${s.postAufTime},${gapHash(s.turnGaps)},${moveHash(s.moves)}`).join(';')}`;
         for (let i = 0; i < key.length; i++) hash = multiply(hash ^ key.charCodeAt(i), 16777619);
     }
+    if (prepared) fingerprints.set(solves, { valid, hash });
     const context = `8:${windowSize}:${hash}`;
     if (valid.every(solve => solve.mistakeContext === context && solve.mistakes)) return solves;
-    if (latest?.context === context) {
+    if (!selected && latest?.context === context && !latest.partial) {
         valid.forEach((solve, i) => Object.assign(solve, latest!.reasons[i], { mistakeContext: context })); return solves;
     }
-    const pauses = pauseCosts(valid, windowSize);
+    const pauses = pauseCosts(valid, windowSize, selected, prepared);
+    let baseline = prepared ? baselines.get(valid) : undefined;
+    if (!baseline) {
     const examples = new Map<string, number[]>();
     const stepTimes = new Map<StepName, number[]>();
     for (const [i, solve] of valid.entries()) {
         const seen = new Set<StepName>();
-        for (const { name, case: caseName, moves, time } of solve.steps) {
+        visitAnalysisSteps(solve, (name, caseName, moves, time) => {
             if (!seen.has(name)) {
                 if (!stepTimes.has(name)) stepTimes.set(name, new Array<number>(valid.length).fill(0));
                 stepTimes.get(name)![i] = time ?? 0; seen.add(name);
             }
-            if ((name !== StepName.OLL && name !== StepName.PLL) || !caseName || caseName === 'Solved' || !moves) continue;
+            if ((name !== StepName.OLL && name !== StepName.PLL) || !caseName || caseName === 'Solved' || !moves) return;
             const key = `${solve.method}:${name}:${caseName}`;
             if (!examples.has(key)) examples.set(key, []);
             examples.get(key)!.push(moveFacts(moves, getAufMovesForSolve(solve)).core);
-        }
+        }, prepared);
     }
     const thresholds = new Map<string, number>();
     examples.forEach((values, key) => { if (values.length >= 5) thresholds.set(key, typicalCaseMoves(values.sort((a, b) => a - b)) + 2); });
-    const slowSolves = getMistakeMap(valid.map(s => s.time), windowSize);
-    const average = calculateMovingAverage(valid.map(s => s.time), windowSize);
+    baseline = { thresholds, stepTimes, times: valid.map(s => s.time) }; if (prepared) baselines.set(valid, baseline);
+    }
+    const { thresholds, stepTimes, times } = baseline, slowSolves = getMistakeMap(times, windowSize);
+    const average = calculateMovingAverage(times, windowSize);
     const slowSteps = Array.from(stepTimes, ([actualStep, times]) => ({ actualStep, step: PAIRS.has(actualStep) ? StepName.F2L : actualStep, times, average: calculateMovingAverage(times, windowSize), map: getMistakeMap(times, windowSize) }));
     valid.forEach((solve, i) => {
+        if (selected && !selected.has(solve.id)) return;
         const reasons = new Map<string, Mistake>();
         const add = (kind: MistakeKind, step?: StepName, auf?: boolean, cost?: number, actualStep = step) => {
             const mistake = { kind, step, auf, estimatedSeconds: Math.min(solve.time, Math.max(0, cost ?? 0)) };
@@ -122,9 +143,10 @@ export function markMistakes(solves: Solve[], windowSize: number, prepared = fal
         if (slowSolves[i]) add('slowSolve', undefined, undefined, solve.time - (average[Math.max(0, i - windowSize)] ?? solve.time));
         slowSteps.forEach(({ actualStep, step, map, times, average }) => { if (map[i]) add('slowStep', step, undefined, times[i] - (average[Math.max(0, i - windowSize)] ?? times[i]), actualStep); });
         const auf = getAufMovesForSolve(solve);
-        for (const choice of solve.pairChoices ?? []) { const step = solve.steps.findIndex(s => s.name === choice.step), current = solve.steps[step]; add('f2lChoice', choice.step, false, current ? Math.min(current.executionTime, choice.wastedMoves * turningPace(current, 0, pauses[i][step][1])) : 0); }
+        for (const choice of solve.pairChoices ?? []) { const step = solve.steps.findIndex(s => s.name === choice.step), current = solve.steps[step]; add('f2lChoice', choice.step, false, current ? Math.min(current.executionTime, choice.wastedMoves * turningPace(current, 0, pauses.costs[(pauses.offsets[i] + step) * 3 + 1])) : 0); }
         for (const [stepIndex, current] of solve.steps.entries()) {
-            const { name, turns, moves, case: caseName, executionTime } = current, [recognitionLoss, extraLook, aufLoss] = pauses[i][stepIndex];
+            const { name, turns, moves, case: caseName, executionTime } = current, offset = (pauses.offsets[i] + stepIndex) * 3;
+            const recognitionLoss = pauses.costs[offset], extraLook = pauses.costs[offset + 1], aufLoss = pauses.costs[offset + 2];
             const pair = PAIRS.has(name), ll = LAST_LAYER.has(name), extraLookKind = pair || name === StepName.F2L ? 'extraLookF2l' : name === StepName.Cross ? 'extraLookCross' : name === StepName.OLL ? 'extraLookOll' : name === StepName.PLL ? 'extraLookPll' : undefined;
             const facts = moveFacts(moves, auf), turnTime = turningPace(current, facts.core, extraLook);
             const recognitionKind = pair ? 'f2lPause' : name === StepName.OLL ? 'ollRecognition' : name === StepName.PLL ? 'pllRecognition' : undefined;
@@ -143,7 +165,7 @@ export function markMistakes(solves: Solve[], windowSize: number, prepared = fal
         solve.isMistake = reasons.size > 0;
         solve.mistakeContext = context;
     });
-    latest = { context, reasons: valid.map(({ mistakes, isMistake }) => ({ mistakes, isMistake })) }; return solves;
+    latest = { context, reasons: valid.map(({ mistakes, isMistake }) => ({ mistakes, isMistake })), partial: !!selected }; return solves;
 }
 
 export function mistakeWindow(solves: Solve[], windowSize: number): Solve[] {

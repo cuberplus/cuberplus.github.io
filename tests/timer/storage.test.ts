@@ -1,13 +1,19 @@
 import 'fake-indexeddb/auto';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb';
 import { jest } from '@jest/globals';
 import { TimerEngine, setPenalty, type Solve } from '../../timer/src/Core/engine';
 import { parseCsv } from '../../smartcubeanalyzer/src/Data/CsvParser';
 import { Cube, inverse, loadCube, SOLVED } from '../../timer/src/Core/puzzle';
 import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPersonalBests, numberedSolves, personalBestNotifications, readSolveIds, readSolves, recordTime, recoverLocalSolves, saveSolves, sessionStats, turns, updateSession, validateBackup } from '../../timer/src/Data/storage';
 import { defaultPbNotifications } from '../../timer/src/Core/pbNotifications';
-import { readTimerData } from '../../timer/src/Analysis/analyzer-data';
+import { readTimerData, readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
 import { APP_VERSION } from '@cuberplus/navigation';
+import { readSolveSummaries, readSolve, readSelectedSolves, readLatestSolve, readSessionNames, feedbackCache, exportStoredSolves, deleteSolve, saveAnalysisSnapshot, readAnalysisSnapshot } from '../../timer/src/Data/storage';
+import { solveAnalysis } from '../../timer/src/Analysis/analysis';
+import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
+import { runDataTask } from '../../shared/workers/dataTasks';
+import { decodeSummaries, encodeSummaries } from '../../timer/src/Data/summarySnapshot';
+import { analyzeCFOP, cfopKey, timelineAverages } from '../../timer/src/Analysis/cfop';
 
 let cube: Cube;
 beforeAll(async () => { cube = await loadCube(); });
@@ -18,6 +24,302 @@ function sample(): Solve {
   ['R', 'U2', 'U2', "R'"].forEach((move, i) => timer.turn({ move, hostTime: i * 100, localTimestamp: i * 100, cubeTimestamp: null }));
   return timer.result!;
 }
+test('summary startup and session queries keep exact timing without reading completed recordings', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), other = { ...seed, id: 'other-session', session: 'Other' };
+    await saveSolves([seed, other]);
+    const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
+    const summaries = await recoverLocalSolves(cube, undefined, true);
+    expect(reads.mock.instances.filter(store => store.name === 'solves')).toHaveLength(0);
+    expect(summaries.map(turns)).toEqual([turns(seed), turns(other)]);
+    expect(summaries.every(solve => solve.moves.length === 0)).toBe(true);
+    expect(await readSolveSummaries('Other')).toEqual([expect.objectContaining({ id: other.id, duration: other.duration })]);
+    expect((await readSolve(seed.id))?.moves).toEqual(seed.moves);
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('legacy startup migrates only the requested session while retaining all session names and resumable global migration', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = { ...sample(), moves: [] };
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer', 2);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore('solves', { keyPath: 'id' });
+        for (let i = 0; i < 2002; i++) store.put({ ...seed, id: `legacy-${String(i).padStart(4, '0')}`, session: i < 2 ? 'Small' : 'Other' });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    expect((await readSolveSummaries('Small')).map(solve => solve.id)).toEqual(['legacy-0000', 'legacy-0001']);
+    const inspect = () => new Promise<{ count: number; complete: boolean }>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer');
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction(['summaries', 'metadata']);
+        const count = tx.objectStore('summaries').count(), marker = tx.objectStore('metadata').get('summaries');
+        tx.oncomplete = () => { resolve({ count: count.result, complete: marker.result.complete }); db.close(); };
+        tx.onerror = () => { reject(tx.error); db.close(); };
+      };
+      request.onerror = () => reject(request.error);
+    });
+    expect(await inspect()).toEqual({ count: 2, complete: false });
+    expect((await readSessionNames()).sort()).toEqual(['Other', 'Small']);
+    const reads = jest.spyOn(IDBIndex.prototype, 'getAll');
+    expect(await readSolveSummaries('Small')).toHaveLength(2);
+    expect(reads).not.toHaveBeenCalled(); reads.mockRestore();
+    expect(await readSolveSummaries()).toHaveLength(2002);
+    expect(await inspect()).toEqual({ count: 2002, complete: true });
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('the session-index upgrade preserves a completed version-five summary migration', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample();
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer', 5);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        db.createObjectStore('solves', { keyPath: 'id' }).put(seed);
+        db.createObjectStore('summaries', { keyPath: 'id' }).put({ ...seed, moves: [], summary: { turns: 2, end: Date.parse(seed.createdAt) + seed.duration } });
+        db.createObjectStore('metadata', { keyPath: 'id' }).put({ id: 'summaries', complete: true });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
+    expect(await readSolveSummaries()).toHaveLength(1);
+    expect(reads.mock.instances.filter(store => store.name === 'solves')).toHaveLength(0);
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('indexed startup retains global latest ordering, session ordering, and complete selected-session history', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), date = '2026-01-01T00:00:00.000Z';
+    await saveSolves([{ ...seed, id: 'b', session: 'Older', createdAt: date }, { ...seed, id: 'a', session: 'New', createdAt: date },
+      { ...seed, id: 'active', session: 'Active only', status: 'active', createdAt: '2026-01-02T00:00:00.000Z' }]);
+    expect((await recoverLocalSolves(cube, id => id === 'active', true, 'Older')).map(solve => solve.id)).toEqual(['b']);
+    expect((await readLatestSolve())?.id).toBe('a');
+    expect(await readSessionNames()).toEqual(['New', 'Older']);
+  } finally { globalThis.indexedDB = previous; }
+});
+test('summary-backed timeline comparisons preserve the original imported and recorded phase colors', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), analyzed = solveAnalysis(seed, cube);
+    const imported = { ...seed, id: 'timeline-imported', moves: [], imported: { ...analyzed, date: seed.createdAt,
+      steps: analyzed.steps.map((step, index) => ({ ...step, time: 1.25 + index / 10 })) } };
+    await saveSolves([seed, imported]);
+    const summaries = await readSolveSummaries(), result = await runDataTask({ type: 'timeline', solves: summaries });
+    expect(result).toEqual({ averages: timelineAverages(await readSolves(), cube) });
+  } finally { globalThis.indexedDB = previous; }
+});
+test('compact history snapshots retain exact scalar values and avoid repeated indexed reads until an edit', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(); await saveSolves([seed, { ...seed, id: 'other', session: 'Other' }]);
+    const summaries = await readSolveSummaries();
+    const special = { ...summaries[0], createdAt: '2026-01-01 12:00 UTC', duration: NaN, inspection: -0, penalty: Infinity,
+      summary: { ...summaries[0].summary!, turns: -0, end: NaN } };
+    const decoded = await decodeSummaries(await encodeSummaries([special, ...summaries]));
+    expect(decoded).toEqual([special, ...summaries]);
+    expect(Object.is(decoded[0].inspection, -0)).toBe(true);
+    expect(Object.is(decoded[0].summary!.turns, -0)).toBe(true);
+    const reads = jest.spyOn(IDBIndex.prototype, 'getAll');
+    expect(await readSolveSummaries()).toEqual(summaries);
+    expect((await readSolveSummaries('Other')).map(solve => solve.id)).toEqual(['other']);
+    expect(reads.mock.calls).toHaveLength(0);
+    const scoped = await new Promise<Blob>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction('metadata'), entry = tx.objectStore('metadata').get('summary:6:1:"Other"');
+        tx.oncomplete = () => { resolve(entry.result.blob); db.close(); };
+        tx.onerror = () => { reject(tx.error); db.close(); };
+      };
+    });
+    expect((await decodeSummaries(scoped)).map(solve => solve.id)).toEqual(['other']);
+    await saveSolves([{ ...seed, penalty: 2000 }]);
+    expect((await readSolveSummaries()).find(solve => solve.id === seed.id)?.penalty).toBe(2000);
+    expect(reads.mock.calls.length).toBeGreaterThan(0);
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('replay snapshots are invalidated by history edits and cannot cross different supplied scopes', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(); await saveSolves([seed]);
+    const analysis = markMistakes([solveAnalysis(seed, cube)], 100)[0], snapshot = await feedbackCache(seed);
+    await feedbackCache(seed, { revision: snapshot.revision, analysis });
+    expect((await feedbackCache(seed)).analysis).toEqual(analysis);
+    expect((await feedbackCache(seed, undefined, [seed.id])).analysis).toBeUndefined();
+    expect((await feedbackCache({ ...seed, penalty: 2000 })).analysis).toBeUndefined();
+    await saveSolves([{ ...seed, id: 'new-member' }]);
+    expect((await feedbackCache(seed)).analysis).toBeUndefined();
+  } finally { globalThis.indexedDB = previous; }
+});
+test('full-session replay reuses verified compact analysis without loading nested history and rejects stale snapshots', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), recordings = Array.from({ length: 4 }, (_, i) => ({
+      ...seed, id: `replay-snapshot-${i}`, session: i === 3 ? 'Other' : seed.session,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), duration: 1000 + i * 500,
+    }));
+    const analyses = recordings.map(solve => solveAnalysis(solve, cube));
+    await saveSolves(recordings);
+    const target = recordings[2], state = await feedbackCache(target);
+    await saveAnalysisSnapshot(JSON.stringify([0, []]), state.revision, analyses);
+    const expected = markMistakes(structuredClone(analyses.slice(0, 3)), 100, false, new Set([target.id]))[2];
+    const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
+    const indexedReads = jest.spyOn(IDBIndex.prototype, 'getAll');
+    const result = await runDataTask({ type: 'local-mistakes', solve: target });
+    if (!('analysis' in result) || !result.analysis) throw new Error('Expected replay analysis');
+    expect(result.analysis.mistakes).toEqual(expected.mistakes);
+    expect(result.analysis.mistakeContext).toEqual(expected.mistakeContext);
+    expect(result.analysis.steps).toEqual(expected.steps);
+    expect((await feedbackCache(target)).analysis).toEqual(result.analysis);
+    expect(await runDataTask({ type: 'local-mistakes', solve: target })).toEqual(result);
+    expect(reads.mock.instances.filter(store => store.name === 'analysis' || store.name === 'summaries')).toHaveLength(0);
+    expect(indexedReads.mock.calls).toHaveLength(0);
+    const changed = { ...target, penalty: 2000 }; await saveSolves([changed]);
+    const edited = await runDataTask({ type: 'local-mistakes', solve: changed });
+    if (!('analysis' in edited) || !edited.analysis) throw new Error('Expected updated replay analysis');
+    expect(edited.analysis.time).toBe((changed.duration + changed.penalty) / 1000);
+    expect(indexedReads.mock.calls.length).toBeGreaterThan(0);
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('resident saved-data reload retains the dataset only while the stored revision and requested scope match', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(); await saveSolves([seed]);
+    const first = await readLocalAnalysis(0, [], true);
+    expect(await readLocalAnalysis(0, [], true)).toBe(first);
+    const scoped = await readLocalAnalysis(0, [seed.session], true);
+    expect(scoped).not.toBe(first);
+    await saveSolves([{ ...seed, id: 'added-recording' }]);
+    const changed = await readLocalAnalysis(0, [seed.session], true);
+    expect(changed).not.toBe(scoped);
+    expect(changed).toHaveLength(2);
+  } finally { globalThis.indexedDB = previous; }
+});
+test('a corrupt derived snapshot falls back to stored recordings instead of preventing Analyzer loading', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(); await saveSolves([seed]);
+    const state = await feedbackCache(seed), key = JSON.stringify([0, []]);
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer');
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction('metadata', 'readwrite');
+        tx.objectStore('metadata').put({ id: `analysis:6:7:${key}`, revision: state.revision, chunks: [new Blob(['not a gzip snapshot'])] });
+        tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+    expect((await readAnalysisSnapshot(key)).solves).toBeUndefined();
+    expect(await readLocalAnalysis()).toHaveLength(1);
+  } finally { globalThis.indexedDB = previous; }
+});
+test('derived caching never rewrites recordings or resurrects changed or deleted solves', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(); await saveSolves([seed]);
+    const analyzed = { ...seed, revision: seed.revision }; solveAnalysis(analyzed, cube);
+    const writes = jest.spyOn(IDBObjectStore.prototype, 'put');
+    const revision = (await feedbackCache(seed)).revision;
+    await saveSolves([analyzed], true);
+    expect(writes.mock.instances.every((store, i) => store.name === 'analysis' || store.name === 'summaries' || store.name === 'metadata' && writes.mock.calls[i][0].id === 'summary-revision')).toBe(true);
+    expect((await feedbackCache(seed)).revision).toBe(revision);
+    expect((await readSolve(seed.id))?.analysis).toEqual(analyzed.analysis);
+    const changed = { ...seed, penalty: 2000, penaltyReason: 'manual' }; await saveSolves([changed]);
+    await saveSolves([analyzed], true);
+    expect((await readSolve(seed.id))?.penalty).toBe(2000);
+    expect((await readSolve(seed.id))?.analysis).toBeUndefined();
+    await deleteSolve(seed.id); await saveSolves([analyzed], true);
+    expect(await readSolveSummaries()).toEqual([]);
+    expect(await readSolve(seed.id)).toBeUndefined();
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('worker-batched exports preserve exact CSV and JSON across batches and live overlays', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed: Solve = { ...sample(), moves: [] };
+    const incomplete = { ...seed, status: 'incomplete' as const };
+    const completeFrame = { version: 1 as const, key: cfopKey(seed), ...analyzeCFOP(seed, cube) };
+    const incompleteFrame = { version: 1 as const, key: cfopKey(incomplete), ...analyzeCFOP(incomplete, cube) };
+    const solves = Array.from({ length: 2001 }, (_, i) => ({
+      ...seed, id: `export-${i}`, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      cfop: i % 11 === 0 ? incompleteFrame : completeFrame,
+      ...(i % 11 === 0 ? { status: 'incomplete' as const, dnfReason: 'manual' as const } : {}),
+      ...(i % 13 === 0 ? { penalty: 2000, penaltyReason: 'manual' } : {}),
+    }));
+    await saveSolves(solves);
+    const live = { ...seed, id: 'live', status: 'active' as const, createdAt: '2026-01-02T00:00:00.000Z' };
+    const edit = { ...solves[150], penalty: 2000, penaltyReason: 'manual' };
+    const expected = [live, ...solves.map(solve => solve.id === edit.id ? edit : solve)].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    expect(await (await exportStoredSolves('csv', cube, [live, edit])).text() === cubeastCSV(expected, cube)).toBe(true);
+    const settings = { theme: 'dark' };
+    expect(await (await exportStoredSolves('json', cube, [live, edit], settings)).text() === backupJSON(expected, settings)).toBe(true);
+    const tied = solves.map(solve => ({ ...solve, createdAt: '2026-01-01T00:00:00.000Z' }));
+    globalThis.indexedDB = new IDBFactory();
+    await saveSolves(tied);
+    tied.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    expect(await (await exportStoredSolves('csv', cube)).text() === cubeastCSV(tied, cube)).toBe(true);
+    expect(await (await exportStoredSolves('json', cube)).text() === backupJSON(tied)).toBe(true);
+  } finally { globalThis.indexedDB = previous; }
+}, 30000);
+test('cached CSV matches raw exports for original source IDs, penalties, DNFs, native recordings and cached frames', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), analyzed = solveAnalysis(seed, cube), imported = { ...analyzed, date: seed.createdAt, endDate: analyzed.endDate?.toISOString() };
+    const recordings = Array.from({ length: 5 }, (_, i): Solve => ({
+      ...seed, id: `cached-csv-${i}`, imported, moves: i === 4 ? seed.moves : [], duration: 1000 + i,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      ...(i === 2 ? { penalty: 2000, penaltyReason: 'manual' } : {}),
+      ...(i === 3 ? { status: 'incomplete', dnfReason: 'manual' } : {}),
+    }));
+    recordings[0].cfop = { version: 1, key: cfopKey(recordings[0]), cross: 2, ends: [], cases: [], pairs: [null, null, null, null] };
+    recordings[1].cfop = { version: 1, key: cfopKey(recordings[1]), cross: 0, ends: [], cases: [], pairs: [null, null, null, null] };
+    await saveSolves(recordings);
+    const data = await readLocalAnalysis(0, [], true), state = await feedbackCache(seed);
+    await saveAnalysisSnapshot(JSON.stringify([0, []]), state.revision, data);
+    const edit = { ...recordings[2], penalty: 4000 }, expected = recordings.map(solve => solve.id === edit.id ? edit : solve).reverse();
+    const reads = jest.spyOn(IDBIndex.prototype, 'getAll');
+    expect(await (await exportStoredSolves('csv', cube, [{ ...edit, penalty: 2000 }, edit])).text()).toBe(cubeastCSV(expected, cube));
+    expect(reads.mock.instances.filter(index => index.objectStore.name === 'solves')).toHaveLength(0);
+    const rows = cubeastCSV(recordings.slice(0, 2), cube).trim().split('\r\n').map(row => row.split(','));
+    const rotation = rows[0].indexOf('solution_rotation');
+    expect(rows.slice(1).map(row => row[rotation])).toEqual(['BU', 'DB']);
+  } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
+});
+test('best-average details reuse session calculations without ignoring mutations to the same history array', () => {
+  const seed = sample(), solves = Array.from({ length: 15 }, (_, i) => ({ ...seed, id: `average-cache-${i}`, duration: 10000 - i * 100 }));
+  const first = averageDetails(solves, 5, true);
+  sessionStats(solves);
+  expect(averageDetails(solves, 5, true)).toEqual(first);
+  solves[14].duration = 100000;
+  const changed = averageDetails(solves, 5, true);
+  expect(changed).toEqual(averageDetails(solves.slice(), 5, true));
+  expect(changed?.time).not.toBe(first?.time);
+});
+test('cached chronological dates are invalidated when an existing solve is moved to another date', () => {
+  const seed = sample(), solves = [{ ...seed, id: 'first', createdAt: '2026-01-02T00:00:00.000Z' },
+    { ...seed, id: 'second', createdAt: '2026-01-01T00:00:00.000Z' }];
+  expect(numberedSolves(solves).map(row => row.solve.id)).toEqual(['second', 'first']);
+  solves[0].createdAt = '2025-12-31T00:00:00.000Z';
+  expect(numberedSolves(solves).map(row => row.solve.id)).toEqual(['first', 'second']);
+});
+test('CSV recording reads can reuse valid derived geometry without replacing the original cached frame', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const raw = sample(); await saveSolves([raw]);
+    const analyzed = { ...raw }; solveAnalysis(analyzed, cube); await saveSolves([analyzed], true);
+    expect((await readSelectedSolves([raw.id])).get(raw.id)?.cfop).toBeUndefined();
+    const restored = (await readSelectedSolves([raw.id], true)).get(raw.id)!;
+    expect(restored.cfop).toEqual(analyzed.cfop);
+    expect(cubeastCSV([restored], cube)).toBe(cubeastCSV([raw], cube));
+    const original = { ...restored, cfop: { ...restored.cfop!, cross: 2 } }; await saveSolves([original]);
+    await saveSolves([{ ...original, cfop: { ...original.cfop, cross: 0 } }], true);
+    expect((await readSelectedSolves([raw.id], true)).get(raw.id)?.cfop?.cross).toBe(2);
+  } finally { globalThis.indexedDB = previous; }
+});
 test('a synchronous write failure rolls back the entire batch', async () => {
   const previous = indexedDB;
   globalThis.indexedDB = new IDBFactory();
@@ -73,7 +375,8 @@ test('deleting three solves issues only three keyed deletes and never reads or s
     const reads = jest.spyOn(IDBObjectStore.prototype, 'get');
     const deletes = jest.spyOn(IDBObjectStore.prototype, 'delete');
     await updateSession(['1', '2', '3'], null);
-    expect(deletes.mock.calls).toEqual([['1'], ['2'], ['3']]);
+    expect(deletes.mock.instances.map((store, i) => [store.name, ...deletes.mock.calls[i]])).toEqual(['1', '2', '3'].flatMap(id =>
+      ['solves', 'summaries', 'analysis'].map(name => [name, id])));
     expect(scans).not.toHaveBeenCalled();
     expect(bulkReads).not.toHaveBeenCalled();
     expect(reads).not.toHaveBeenCalled();

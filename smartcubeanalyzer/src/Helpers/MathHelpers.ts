@@ -1,23 +1,16 @@
 import { Const } from "../Models/Constants";
 export { movingAverages as calculateMovingAverageChopped } from '../../../shared/statistics/averages';
 
-export function sumArray(data: number[]): number {
-    return data.reduce((acc, curr) => acc + curr, 0);
-}
-
-export function calculateAverage(data: number[]): number {
-    return sumArray(data) / data.length;
-}
+export const sumArray = (data: number[]): number => data.reduce((acc, curr) => acc + curr, 0);
+export const calculateAverage = (data: number[]): number => sumArray(data) / data.length;
 
 export function calculateStandardDeviation(data: number[]): number {
-    const samples = data.slice(-Const.StdDevWindow);
-    const mean = calculateAverage(samples);
+    const samples = data.slice(-Const.StdDevWindow), mean = calculateAverage(samples);
     return Math.sqrt(samples.reduce((variance, sample) => variance + (sample - mean) ** 2, 0) / samples.length);
 }
 
 export function calculate90thPercentile(data: number[], window: number): number {
-    const recentSolves = data.length > window ? data.slice(-window) : data;
-    const sortedSolves = recentSolves.sort((a, b) => a - b);
+    const sortedSolves = (data.length > window ? data.slice(-window) : data).sort((a, b) => a - b);
     return Math.ceil(sortedSolves[Math.max(0, Math.floor(.9 * sortedSolves.length) - 1)]);
 }
 
