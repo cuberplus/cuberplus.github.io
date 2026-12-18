@@ -323,7 +323,7 @@ describe('specific mistake reasons', () => {
         expect(check({ preAufTime: 1, postAufTime: .5 })).toEqual([]);
         expect(check({ postAufTime: .51 })).toEqual(['slowAuf']);
         expect(check({ preAufTime: NaN, postAufTime: .51 })).toEqual(['slowAuf']);
-        expect(MISTAKES.slowAuf.rule).toContain('Pre-AUF is excluded');
+        expect(MISTAKES.slowAuf.rule).toContain('Adjustments before the step are not included.');
     });
 
     test('flags slow post-AUF only for plausible last-layer timings', () => {

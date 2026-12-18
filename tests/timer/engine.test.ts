@@ -531,12 +531,14 @@ test('desync diagnostics freeze the solve context, counter gap, and bounded rece
     turn('R', 1); turn('U2', 2); turn('U', 3);
     for (let serial = 4; serial <= 63; serial++) turn('R', serial);
     const id = engine.active!.id, expectedFacelets = engine.facelets;
+    for (let i = 0; i < 45; i++) engine.snapshot(expectedFacelets, 63);
     turn('U', 65);
     const [message, serialized] = warning.mock.calls.find(([message]) => String(message).includes('counter gap'))!;
     expect(message).toContain('Move counter gap or reset');
     const report = JSON.parse(String(serialized));
-    expect(report).toMatchObject({ device: 'Test cube', phase: 'solving', solveId: id, recordedMoves: 61, lastSerial: 63, expectedFacelets });
+    expect(report).toMatchObject({ device: 'Test cube', phase: 'solving', solveId: id, recordedMoves: 61, lastSerial: 63, receivedSerial: 65, serialDistance: 2, expectedFacelets });
     expect(report.recentEvents).toHaveLength(40);
+    expect(report.recentEvents.filter((event: { type: string }) => event.type === 'MOVE')).toHaveLength(39);
     expect(report.recentEvents.at(-1)).toMatchObject({ type: 'MOVE', move: 'U', serial: 65, hostTime: expect.any(Number) });
     expect(report.action).toContain('Read cube state');
     engine.synchronize(SOLVED);
@@ -553,7 +555,8 @@ test('snapshot mismatch and disconnect diagnostics explain otherwise silent inco
     engine.snapshot(SOLVED, 3);
     const [, serialized] = warning.mock.calls.find(([message]) => String(message).includes('state differs'))!;
     expect(JSON.parse(String(serialized))).toMatchObject({
-      phase: 'solving', expectedFacelets, lastSerial: 3,
+      phase: 'solving', expectedFacelets, receivedFacelets: SOLVED, faceletsMatch: false,
+      lastSerial: 3, receivedSerial: 3, serialDistance: 0,
       recentEvents: expect.arrayContaining([{ type: 'FACELETS', facelets: SOLVED, serial: 3 }]),
     });
     const second = create();
@@ -570,6 +573,57 @@ test('counter wrap and stale snapshots across the wrap preserve the move stream'
   turn('U', 1); turn("R'", 2);
   expect(engine.result?.status).toBe('complete');
   expect(engine.result?.moves.map(move => move.serial)).toEqual([0, 1, 2]);
+});
+
+test('the reported GAN12 snapshot at counter 255 does not interrupt a matching recorded solve', () => {
+  const scramble = "D' B' R' U F' D' R D2 L' D R2 D2 F2 R2 U' L2 U' B2 R2";
+  const { engine, turn } = create(scramble), scrambleMoves = movesOf(scramble);
+  scrambleMoves.forEach((move, index) => turn(move, 247 - scrambleMoves.length + index));
+  expect(engine.phase).toBe('ready');
+  expect(engine.facelets).toBe('BLBFUDLRLUFDBRBRBRBDFUFLLUBFRUUDUFLUDRUBLFDLDLDRRBDFFR');
+  const recorded = ['L', 'D', 'L', 'F', 'F', "D'", "F'", 'R', 'F'];
+  recorded.forEach((move, index) => turn(move, 247 + index));
+  const facelets = 'RLBUUUBUBDRUBRFDBDUFRLFDDURLBFRDRLFLFLLFLBFDFRDUDBLBRU';
+  expect(engine.facelets).toBe(facelets);
+  for (let i = 0; i < 45; i++) engine.snapshot(facelets, 0);
+  expect(engine.phase).toBe('solving');
+  expect(engine.lastSerial).toBe(255);
+  expect(engine.active?.moves).toHaveLength(9);
+  [...recorded].reverse().map(inverse).concat([...scrambleMoves].reverse().map(inverse))
+    .forEach((move, index) => turn(move, index & 0xff));
+  expect(engine.result?.status).toBe('complete');
+  expect(engine.result?.moves[9].serial).toBe(0);
+});
+
+test.each(['ready', 'finished'] as const)('matching GAN boundary snapshots preserve the %s state', phase => {
+  const { engine, turn } = create();
+  if (phase === 'ready') { turn('R', 254); turn('U2', 255); }
+  else { turn('R', 252); turn('U2', 253); turn('U2', 254); turn("R'", 255); }
+  engine.snapshot(engine.facelets, 0);
+  expect(engine.phase).toBe(phase);
+  expect(engine.lastSerial).toBe(255);
+  if (phase === 'ready') { turn('U2', 0); turn("R'", 1); }
+  expect(engine.result?.status).toBe('complete');
+});
+
+test.each([
+  [255, 0, true], [254, 255, false], [255, 1, false],
+])('snapshot counter %s to %s still rejects missing turns (different state: %s)', (last, received, different) => {
+  const { engine, turn } = create();
+  turn('R', last - 2); turn('U2', last - 1); turn('U', last);
+  const facelets = different ? cube.facelets(engine.pattern.applyMove('F')) : engine.facelets;
+  engine.snapshot(facelets, received);
+  expect(engine.phase).toBe('recovery');
+  expect(engine.result?.status).toBe('incomplete');
+});
+
+test('a matching GAN boundary snapshot does not hide a subsequent missing move', () => {
+  const { engine, turn } = create();
+  turn('R', 253); turn('U2', 254); turn('U', 255);
+  engine.snapshot(engine.facelets, 0);
+  turn('F', 1);
+  expect(engine.phase).toBe('recovery');
+  expect(engine.result?.reason).toContain('counter gap');
 });
 
 test('stale snapshots do not roll back newer turns; mismatches invalidate recording', () => {

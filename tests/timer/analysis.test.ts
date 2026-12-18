@@ -4,7 +4,7 @@ import { jest } from '@jest/globals';
 import { TimerEngine, type Solve } from '../../timer/src/Core/engine';
 import { loadCube, SOLVED, type Cube } from '../../timer/src/Core/puzzle';
 import { analyzeCFOP, cfopKey } from '../../timer/src/Analysis/cfop';
-import { analysisKey, persistAnalysis, persistReplayAnalysis, reanalyzeAllSolves, reanalyzeSolve, solveAnalysis, validAnalysis } from '../../timer/src/Analysis/analysis';
+import { ANALYSIS_VERSION, analysisKey, calculateMissingFluency, persistAnalysis, persistReplayAnalysis, reanalyzeAllSolves, reanalyzeSolve, recordAnalysis, solveAnalysis, validAnalysis } from '../../timer/src/Analysis/analysis';
 import { MethodName } from '../../smartcubeanalyzer/src/Models/Types';
 import { backupJSON, deleteSolve, readSolves, saveSolves, validateBackup } from '../../timer/src/Data/storage';
 import { readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
@@ -16,6 +16,8 @@ import { computeCaseFailureStats, computeSolveEfficiency } from '../../smartcube
 import { compressSolves, markLuckiness } from '../../smartcubeanalyzer/src/Analysis/filterData';
 import { Const } from '../../smartcubeanalyzer/src/Models/Constants';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
+import { FLUENCY_VERSION, fluencyScores } from '../../shared/statistics/fluency';
+import { runDataTask } from '../../shared/workers/dataTasks';
 
 test('bounded binary snapshots preserve timing precision, gaps, penalties, DNFs and nullable inspection across chunks', async () => {
   const seed = solveAnalysis(sample(), cube), solves = Array.from({ length: 1100 }, (_, index) => ({
@@ -136,6 +138,8 @@ test('changing cross color recalculates boundaries, preserves recording and perm
 test('persisted analysis and CFOP are reused locally but omitted from backup snapshots', async () => {
   await saveSolves([sample()]);
   const first = await readLocalAnalysis(), [stored] = await readSolves();
+  expect(stored.fluency).toBeCloseTo(99.9, 1);
+  expect(first[0].fluency).toBeCloseTo(99.9, 1);
   expect(stored.analysis!.data.mistakeContext).toBeDefined();
   const [restored] = validateBackup(backupJSON([stored]), cube);
   expect(restored.analysis).toBeUndefined();
@@ -155,7 +159,7 @@ test('legacy fixed-pause caches rebuild raw gaps and cached gap arrays are valid
   solve.analysis!.data.mistakes = [{ kind: 'extraLookCross', estimatedSeconds: 100 }];
   const rebuilt = solveAnalysis(solve, cube);
   expect(rebuilt).toEqual(expected);
-  expect(solve.analysis!.version).toBe(6);
+  expect(solve.analysis!.version).toBe(ANALYSIS_VERSION);
   expect(validAnalysis(solve)).toBe(true);
   solve.analysis!.data.steps[0].turnGaps = [-1];
   expect(validAnalysis(solve)).toBe(false);
@@ -232,6 +236,61 @@ test('imported chart analysis does not re-derive recordings; opened replay bound
   const again = jest.spyOn(cube, 'parse').mockImplementation(() => { throw new Error('Should use saved replay'); });
   try { await persistReplayAnalysis(cached, cube); }
   finally { again.mockRestore(); }
+});
+test('missing Fluency is calculated, stored and backed up without replacing existing scores', async () => {
+  const scored = { ...sample(), id: 'scored', fluency: 37.5, fluencyVersion: FLUENCY_VERSION };
+  const missing = { ...sample(), id: 'missing' };
+  const imported = { ...sample(), id: 'imported' };
+  solveAnalysis(imported, cube);
+  imported.imported = { ...imported.analysis!.data, source: 'cubeast',
+    steps: imported.analysis!.data.steps.filter(step => step.name).map(step => ({ ...step, case: '' })) };
+  imported.analysis = undefined;
+  const noRecording = { ...imported, id: 'no-recording', moves: [], startFacelets: SOLVED };
+  await saveSolves([scored, missing, imported, noRecording]);
+  expect(await runDataTask({ type: 'reanalyze', onlyMissingFluency: true })).toMatchObject({ analyzed: 2, skipped: 2, failed: 0 });
+  const stored = await readSolves(), byId = new Map(stored.map(solve => [solve.id, solve]));
+  expect(byId.get('scored')!.fluency).toBe(37.5);
+  expect(byId.get('missing')!.fluency).toBeCloseTo(99.9, 1);
+  expect(byId.get('imported')!.fluency).toBeCloseTo(99.9, 1);
+  expect(byId.get('no-recording')!.fluency).toBeUndefined();
+  expect(byId.get('missing')!.moves).toEqual(missing.moves);
+  const restored = validateBackup(backupJSON(stored), cube);
+  expect(restored.find(solve => solve.id === 'scored')!.fluency).toBe(37.5);
+  expect(restored.find(solve => solve.id === 'missing')!.fluency).toBeCloseTo(99.9, 1);
+  expect(await calculateMissingFluency(jest.fn())).toMatchObject({ analyzed: 0, skipped: 4, failed: 0 });
+  expect(await readSolves()).toEqual(stored);
+});
+test('a restored Fluency score needs no analysis cache or recalculation', async () => {
+  const restored = validateBackup(backupJSON([{ ...sample(), fluency: 0, fluencyVersion: FLUENCY_VERSION }]), cube);
+  await saveSolves(restored);
+  const parse = jest.spyOn(cube, 'parse').mockImplementation(() => { throw new Error('Already scored'); });
+  try {
+    expect(await calculateMissingFluency(jest.fn())).toMatchObject({ analyzed: 0, skipped: 1, failed: 0 });
+    const analysis = recordAnalysis(restored[0]);
+    expect(fluencyScores([analysis]).get(analysis)).toBe(0);
+  } finally { parse.mockRestore(); }
+});
+test('the Fluency upgrade replaces legacy scores once and preserves current scores and recordings', async () => {
+  const legacy = { ...sample(), id: 'legacy', duration: 60000, fluency: 0 };
+  const current = { ...sample(), id: 'current', fluency: 42, fluencyVersion: FLUENCY_VERSION };
+  const missing = { ...sample(), id: 'missing' };
+  await saveSolves([legacy, current, missing]);
+  expect(await runDataTask({ type: 'upgrade-fluency' })).toMatchObject({ analyzed: 1, skipped: 2, failed: 0 });
+  const stored = await readSolves(), upgraded = stored.find(solve => solve.id === legacy.id)!;
+  expect(upgraded.fluencyVersion).toBe(FLUENCY_VERSION);
+  expect(upgraded.fluency).toBeCloseTo(79.95, 1);
+  expect(upgraded.moves).toEqual(legacy.moves);
+  expect(upgraded.duration).toBe(legacy.duration);
+  expect(stored.find(solve => solve.id === current.id)!.fluency).toBe(42);
+  expect(stored.find(solve => solve.id === missing.id)!.fluency).toBeUndefined();
+  const restored = validateBackup(backupJSON([upgraded]), cube)[0];
+  expect(restored.fluency).toBe(upgraded.fluency);
+  expect(restored.fluencyVersion).toBe(FLUENCY_VERSION);
+  const parse = jest.spyOn(cube, 'parse').mockImplementation(() => { throw new Error('Already upgraded'); });
+  try {
+    expect(await runDataTask({ type: 'upgrade-fluency' })).toMatchObject({ analyzed: 0, skipped: 3, failed: 0 });
+    expect(await readSolves()).toEqual(stored);
+  } finally { parse.mockRestore(); }
 });
 test('bulk reanalysis recovers cases, preserves source metadata and reports progress without fabricating inspection', async () => {
   const solve = sample();

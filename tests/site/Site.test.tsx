@@ -68,7 +68,7 @@ test('General groups related options in their visual and keyboard order', async 
   expect(Array.from(general.querySelectorAll('select, input[type="checkbox"]'))).toEqual([
     appearance.getByRole('combobox', { name: 'Font size' }), appearance.getByRole('combobox', { name: 'Highlight aura' }),
     time.getByRole('combobox', { name: 'Time precision' }), time.getByRole('checkbox', { name: 'Show minutes' }),
-    history.getByRole('combobox', { name: 'Recent solves', exact: true }), history.getByRole('checkbox', { name: 'Show all sessions' }),
+    history.getByRole('checkbox', { name: 'Show Fluency' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }), history.getByRole('combobox', { name: 'Recent solves', exact: true }), history.getByRole('checkbox', { name: 'Show all sessions' }),
     app.getByRole('checkbox', { name: 'Daily streak reminders' }),
   ]);
   expect(app.getByRole('button', { name: 'Install app', exact: true }).compareDocumentPosition(app.getByRole('checkbox', { name: 'Daily streak reminders' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
@@ -92,6 +92,79 @@ test('the site-wide recent-solve setting updates retained tools and survives a r
   fireEvent.change(screen.getByRole('combobox', { name: 'Recent solves', exact: true }), { target: { value: '0' } });
   await visit('Timer');
   expect(screen.getByText('Recent scope: 0')).toBeDefined();
+});
+
+test('all sessions are shown by default and an explicit opt-out survives a reload', async () => {
+  history.replaceState(null, '', '/options/');
+  const view = render(<Site />);
+  await openGeneral();
+  const option = screen.getByRole('checkbox', { name: 'Show all sessions' }) as HTMLInputElement;
+  expect(option.checked).toBe(true);
+  fireEvent.click(option);
+  expect(localStorage.getItem('timer-all-session-history')).toBe('false');
+  view.unmount();
+  render(<Site />);
+  await openGeneral();
+  expect((screen.getByRole('checkbox', { name: 'Show all sessions' }) as HTMLInputElement).checked).toBe(false);
+});
+
+test('Fluency is off by default and its general option survives a reload', async () => {
+  const view = render(<Site />);
+  await screen.findByRole('heading', { name: 'Home' });
+  await visit('Options');
+  const option = screen.getByRole('checkbox', { name: 'Show Fluency' }) as HTMLInputElement;
+  expect(option.checked).toBe(false);
+  fireEvent.click(option);
+  expect(localStorage.getItem('show-fluency')).toBe('true');
+  view.unmount();
+  render(<Site />);
+  await openGeneral();
+  expect((screen.getByRole('checkbox', { name: 'Show Fluency' }) as HTMLInputElement).checked).toBe(true);
+});
+
+test('unsolved highlighting is on by default in General and preserves an opt-out after reload', async () => {
+  history.replaceState(null, '', '/options/');
+  const view = render(<Site />);
+  await openGeneral();
+  const general = within(screen.getByRole('region', { name: 'General', exact: true }));
+  const option = general.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }) as HTMLInputElement;
+  expect(option.checked).toBe(true);
+  fireEvent.click(option);
+  expect(localStorage.getItem('highlight-unsolved')).toBe('false');
+  view.unmount();
+  render(<Site />);
+  await openGeneral();
+  expect((screen.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }) as HTMLInputElement).checked).toBe(false);
+});
+
+test('the previous per-tab highlight opt-out migrates without overriding a saved general preference', async () => {
+  sessionStorage.setItem('cuberplus-developer-unfinished', 'false');
+  history.replaceState(null, '', '/options/');
+  try {
+    const view = render(<Site />);
+    await openGeneral();
+    expect((screen.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }) as HTMLInputElement).checked).toBe(false);
+    expect(localStorage.getItem('highlight-unsolved')).toBe('false');
+    expect(sessionStorage.getItem('cuberplus-developer-unfinished')).toBeNull();
+    sessionStorage.setItem('cuberplus-developer-unfinished', 'false');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }));
+    view.unmount();
+    render(<Site />);
+    await openGeneral();
+    expect((screen.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }) as HTMLInputElement).checked).toBe(true);
+  } finally { sessionStorage.removeItem('cuberplus-developer-unfinished'); }
+});
+
+test('standalone launches at the homepage open Timer but keep deliberate home navigation', async () => {
+  const matchMedia = window.matchMedia;
+  window.matchMedia = jest.fn().mockImplementation(query => ({ matches: query === '(display-mode: standalone)', addEventListener() {}, removeEventListener() {} }));
+  try {
+    render(<Site />);
+    await screen.findByRole('button', { name: 'Record 0' });
+    expect(location.pathname).toBe('/timer/');
+    await visit('Home');
+    expect(location.pathname).toBe('/');
+  } finally { window.matchMedia = matchMedia; }
 });
 test('time, font and individual mistake preferences persist while Normal leaves existing sizing untouched', async () => {
   const view = render(<Site />);
@@ -321,11 +394,11 @@ test.each(['missing', 'invalid', 'blocked'])('Dark is the default when the saved
   } finally { read?.mockRestore(); }
 }, 15000);
 
-test.each(['light', 'dark', 'aurora', 'disco', 'inferno', '90s'])('options apply and persist the %s theme across all pages', async theme => {
+test.each(['light', 'dark', 'aurora', 'disco', 'inferno', 'clown-poker', '90s'])('options apply and persist the %s theme across all pages', async theme => {
   history.replaceState(null, '', '/options/');
   const view = render(<Site />);
   await openGeneral();
-  fireEvent.click(await screen.findByRole('button', { name: `${theme[0].toUpperCase() + theme.slice(1)} theme` }));
+  fireEvent.click(await screen.findByRole('button', { name: theme === 'clown-poker' ? 'Clown Poker theme' : `${theme[0].toUpperCase() + theme.slice(1)} theme` }));
   expect(document.documentElement.dataset.theme).toBe(theme);
   expect(document.documentElement.dataset.bsTheme).toBe(theme === 'light' || theme === '90s' ? 'light' : 'dark');
   expect(localStorage.getItem('theme')).toBe(theme);

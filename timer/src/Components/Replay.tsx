@@ -21,9 +21,13 @@ import { TOOLTIPS } from '../../../shared/tooltips';
 import { ShareButton } from '../../../src/sharing/ShareButton';
 import { singleSnapshot } from '../../../src/sharing/snapshot';
 import { ActionIcon } from '../../../shared/Components/ActionIcon';
+import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
 
 export function Replay({ cube, solve, history, close, change, remove, retry, retryDisabled = false, readOnly = false, canShare = true, precision = 2, saveError, localHistory = false }: { cube: Cube; solve: Solve; history?: Solve[] | (() => Promise<Solve[]>); close: () => void; change?: (solve: Solve) => void; remove?: (solve: Solve) => Promise<void>; retry?: (solve: Solve) => void; retryDisabled?: boolean; readOnly?: boolean; canShare?: boolean; precision?: 2 | 3; saveError?: string; localHistory?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const metricSolves = useMemo(() => Array.isArray(history) ? [...history.filter(item => item.id !== solve.id), solve] : [solve], [solve, history]);
+  const metrics = useSolveMetrics(metricSolves).get(solve);
+  const { showFluency } = useContext(SettingsContext);
   const [position, setPosition] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [seekVersion, setSeekVersion] = useState(0);
@@ -129,11 +133,12 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   const facelets = useMemo(() => cube.facelets(cube.parse(solve.startFacelets).applyAlg(moves.slice(0, position).join(' '))), [cube, solve.startFacelets, moves, position]);
   return <dialog ref={dialog} className="panel replay-dialog" aria-label="Solve replay" onCancel={event => { event.preventDefault(); if (!deleting) dismiss(); }}>
     <div className="replay-header">
-      <div className="replay-summary">
+      <div className={`replay-summary${metrics?.unfinished ? ' solve-unfinished' : ''}`}>
         <strong className="replay-time" aria-label="Solve time">{formatTime(solveTime(solve), precision)}s</strong>
         <span className="d-inline-flex align-items-baseline gap-3 flex-wrap">
           <span>{turns(solve)} turns</span>
           {solve.duration > 0 && <span>{(turns(solve) * 1000 / solve.duration).toFixed(2)} TPS</span>}
+          {showFluency && <span>Fluency: {metrics?.fluency == null ? '--' : `${metrics.fluency.toFixed(1)}%`}</span>}
         </span>
         <span className="small text-secondary" aria-label="Solve date">{new Date(solve.createdAt).toLocaleString()}</span>
       </div>

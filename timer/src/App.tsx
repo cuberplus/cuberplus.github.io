@@ -32,6 +32,8 @@ import { relativeTime } from './Data/relativeTime';
 import { BreakReminder } from './Components/BreakReminder';
 import { BREAK_ACTIVE, BREAK_CHANGED, BREAK_SETTINGS, breakReason, readBreakSettings, readTimerBreak } from './Core/breakReminder';
 import { TOOLTIPS } from '../../shared/tooltips';
+import { useSolveMetrics } from '../../shared/statistics/useSolveMetrics';
+import { ExportNotification } from '../../shared/Components/ExportNotification';
 
 const errorText = (error: Error): string => error.message || 'The operation failed.';
 const historyColumns = [
@@ -39,6 +41,7 @@ const historyColumns = [
   { key: 'duration', label: 'Time' },
   { key: 'turns', label: 'Turns' },
   { key: 'tps', label: 'TPS' },
+  { key: 'fluency', label: 'Fluency' },
 ] as const;
 type HistoryColumn = typeof historyColumns[number]['key'];
 type HiddenVisuals = { timer: boolean; cube: boolean; progressBar: boolean };
@@ -102,6 +105,10 @@ export default function App() {
   const [average, setAverage] = useState<ReturnType<typeof averageDetails>>(null);
   const [historySort, setHistorySort] = useState<{ column: HistoryColumn; direction: 'ascending' | 'descending' }>({ column: 'number', direction: 'descending' });
   const [error, setError] = useState('');
+  const [csvExport, setCsvExport] = useState<{ working: boolean; url?: string; filename?: string; error?: string }>();
+  const csvUrl = useRef('');
+  const exportingCsv = useRef(false);
+  useEffect(() => () => { if (csvUrl.current) URL.revokeObjectURL(csvUrl.current); }, []);
   const [storage, setStorage] = useState('Loading local history...');
   const [historyReady, setHistoryReady] = useState(false), historyLoading = useRef<Promise<void>>(Promise.resolve());
   const [status, setStatus] = useState('');
@@ -117,7 +124,8 @@ export default function App() {
   }, []);
   const [battery, setBattery] = useState<number | null>(null);
   const [mac, setMac] = useCubeMac();
-  const { precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions } = useContext(SettingsContext);
+  const { precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions, showFluency } = useContext(SettingsContext);
+  const fluencyMetrics = useSolveMetrics(history, { highlight: false });
   const [overTurnPenalty, setOverTurnPenalty] = useState(() => { try { return localStorage.getItem('timer-over-turn-penalty') === 'true'; } catch { return false; } });
   const [inspection, setInspection] = useState(() => { try { return localStorage.getItem('timer-inspection') === 'true'; } catch { return false; } });
   const [inspectionReadiness, setInspectionReadiness] = useState(() => { try { return localStorage.getItem('timer-inspection-readiness') === 'true'; } catch { return false; } });
@@ -682,6 +690,11 @@ export default function App() {
 
   async function exportHistory(format: 'json' | 'csv') {
     if (!cube) return;
+    if (format === 'csv') {
+      if (exportingCsv.current) return;
+      exportingCsv.current = true;
+      setCsvExport({ working: true });
+    }
     try {
     await writes.current;
     const active = engine.current?.active;
@@ -693,8 +706,16 @@ export default function App() {
     const url = URL.createObjectURL(result.blob);
     const link = document.createElement('a');
     link.href = url; link.download = `timer-${new Date().toISOString().slice(0, 10)}.${format}`; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Export failed.'); }
+    if (format === 'csv') {
+      if (csvUrl.current) URL.revokeObjectURL(csvUrl.current);
+      csvUrl.current = url;
+      setCsvExport({ working: false, url, filename: link.download });
+    } else setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : 'Export failed.';
+      if (format === 'csv') setCsvExport({ working: false, error: message });
+      else setError(message);
+    } finally { if (format === 'csv') exportingCsv.current = false; }
   }
 
   const timer = engine.current, solve = timer?.active ?? (timer?.result ? history.find(solve => solve.id === timer.result?.id) ?? null : history.find(solve => solve.status !== 'active')), elapsed = timer?.elapsed(performance.now()) ?? 0;
@@ -737,7 +758,7 @@ export default function App() {
     const values = new Float64Array(rows.length), missing = new Uint8Array(rows.length), indices = new Uint32Array(rows.length);
     for (let index = 0; index < rows.length; index++) {
       const solve = rows[index].solve, count = historySort.column === 'duration' ? 0 : turns(solve);
-      const value = historySort.column === 'duration' ? solveTime(solve) : historySort.column === 'turns' ? count : solve.duration > 0 ? count * 1000 / solve.duration : null;
+      const value = historySort.column === 'fluency' ? fluencyMetrics.get(solve)?.fluency ?? null : historySort.column === 'duration' ? solveTime(solve) : historySort.column === 'turns' ? count : solve.duration > 0 ? count * 1000 / solve.duration : null;
       values[index] = value ?? 0; missing[index] = Number(value === null); indices[index] = index;
     }
     const direction = historySort.direction === 'ascending' ? 1 : -1;
@@ -747,7 +768,7 @@ export default function App() {
       return (values[left] - values[right]) * direction || left - right;
     });
     return indices;
-  }, [unsortedHistoryRows, historySort]);
+  }, [unsortedHistoryRows, historySort, fluencyMetrics]);
   useEffect(() => setHistoryPage(0), [session, allSessions, historySort, solveLimit]);
   const historyCount = unsortedHistoryRows.length, page = Math.min(historyPage, Math.max(0, Math.ceil(historyCount / 100) - 1));
   const visibleHistory = useMemo(() => {
@@ -757,8 +778,10 @@ export default function App() {
       return unsortedHistoryRows[historyOrder?.[index] ?? (historySort.direction === 'ascending' ? index : historyCount - index - 1)];
     });
   }, [unsortedHistoryRows, historyOrder, historySort.direction, historyCount, page]);
+  const visibleSolves = useMemo(() => visibleHistory.map(row => row.solve), [visibleHistory]);
+  const solveMetrics = useSolveMetrics(visibleSolves, { fluency: false });
   const historyTable = useMemo(() => <div className="table-responsive" role="region" aria-label="Scrollable solve history" tabIndex={0}><table className="table align-middle history-table" aria-label="Solve history">
-    <thead><tr>{historyColumns.map(column => <th key={column.key} scope="col" aria-sort={historySort.column === column.key ? historySort.direction : undefined}>
+    <thead><tr>{historyColumns.filter(column => showFluency || column.key !== 'fluency').map(column => <th key={column.key} scope="col" aria-sort={historySort.column === column.key ? historySort.direction : undefined}>
       <button className="history-sort" onClick={() => setHistorySort(current => ({
         column: column.key, direction: current.column === column.key && current.direction === 'ascending' ? 'descending' : 'ascending',
       }))}>{column.label}</button>
@@ -766,14 +789,15 @@ export default function App() {
     <tbody>{visibleHistory.map(({ solve, number }) => {
       const count = turns(solve), tps = solve.duration > 0 ? count * 1000 / solve.duration : null;
       const time = formatTime(solveTime(solve), precision), rate = tps === null ? '--' : tps.toFixed(2), date = relativeTime(solve.createdAt, historyNow);
-      return <tr key={solve.id}>
+      return <tr key={solve.id} className={solveMetrics.get(solve)?.unfinished ? 'solve-unfinished' : undefined}>
       <td><button className="history-cell" aria-label={`Solve ${number}: open replay`} onClick={() => setReplay(solve)}>{number}</button></td>
       <td><button className="history-cell history-time" aria-label={`Solve ${number}: ${time}s, open replay`} onClick={() => setReplay(solve)}>{time}s<SolvePenalty solve={solve} /></button></td>
       <td><button className="history-cell" aria-label={`Solve ${number}: ${count} turns, open replay`} onClick={() => setReplay(solve)}>{count}</button></td>
       <td><button className="history-cell" aria-label={`Solve ${number}: ${rate} TPS, open replay`} onClick={() => setReplay(solve)}>{rate}</button></td>
+      {showFluency && <td><button className="history-cell" aria-label={`Solve ${number}: Fluency, open replay`} onClick={() => setReplay(solve)}>{fluencyMetrics.get(solve)?.fluency == null ? '--' : `${fluencyMetrics.get(solve)!.fluency!.toFixed(1)}%`}</button></td>}
       <td><button className="history-cell" aria-label={`Solve ${number}: ${date}, open replay`} onClick={() => setReplay(solve)}><time dateTime={solve.createdAt} title={new Date(solve.createdAt).toLocaleString()}>{date}</time></button></td>
     </tr>; })}</tbody>
-  </table></div>, [visibleHistory, historySort, precision, historyNow]);
+  </table></div>, [visibleHistory, historySort, precision, historyNow, showFluency, solveMetrics, fluencyMetrics]);
   const solving = timer?.phase === 'solving';
   const hideTimer = solving && hiddenVisuals.timer, hideCube = solving && hiddenVisuals.cube, hideProgressBar = solving && hiddenVisuals.progressBar;
   const allVisualsHidden = Object.values(hiddenVisuals).every(Boolean), someVisualsHidden = Object.values(hiddenVisuals).some(Boolean);
@@ -892,7 +916,7 @@ export default function App() {
             }}>Simulate solve</button>
           </div>}
     </section>
-    <div className="timer-summary mt-3">
+    <div className="timer-summary mt-4">
     <section className="panel timer-records">
       <div className="table-responsive">
         <table className="table table-sm" aria-label="All-time statistics"><thead><tr><th scope="col">Metric <InfoTip>{TOOLTIPS.app.records}</InfoTip></th><th scope="col">Current</th><th scope="col">Best</th></tr></thead>
@@ -914,7 +938,7 @@ export default function App() {
       })}
     </div></section>}
     </div>
-    <section className="panel mt-3 timer-history" id="timer-history" aria-labelledby="timer-history-title">
+    <section className="panel mt-4 timer-history" id="timer-history" aria-labelledby="timer-history-title">
       <div className="d-flex justify-content-between flex-wrap gap-2 mb-3"><div className="d-flex flex-wrap align-items-center gap-2 mw-100">
         <h2 id="timer-history-title" className="h5 mb-0"><label htmlFor="history-session">Session history</label></h2>
         <select id="history-session" className="form-select w-auto mw-100" value={session}
@@ -923,9 +947,9 @@ export default function App() {
         </select>
         {allSessions && <span className="badge text-bg-secondary">All sessions</span>}
       </div><div className="d-flex gap-2">
-        <button className="btn btn-outline-secondary" onClick={() => exportHistory('csv')}><ActionIcon action="download" />Export CSV</button>
-        <button hidden={!developerJsonBackup} className="btn btn-outline-secondary" onClick={() => exportHistory('json')}><ActionIcon action="download" />Export JSON</button>
-        <label hidden={!developerJsonBackup} className={`btn btn-outline-secondary mb-0 ${solving ? 'disabled' : ''}`}><ActionIcon action="upload" />Import JSON<input type="file" className="visually-hidden" accept=".json,application/json" disabled={solving} onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
+        <button className="btn btn-outline-secondary" disabled={csvExport?.working} onClick={() => exportHistory('csv')}><ActionIcon action="download" /><span className="action-label">Export CSV</span></button>
+        <button hidden={!developerJsonBackup} className="btn btn-outline-secondary" onClick={() => exportHistory('json')}><ActionIcon action="download" /><span className="action-label">Export JSON</span></button>
+        <label hidden={!developerJsonBackup} className={`btn btn-outline-secondary mb-0 ${solving ? 'disabled' : ''}`}><ActionIcon action="upload" /><span className="action-label">Import JSON</span><input type="file" className="visually-hidden" accept=".json,application/json" disabled={solving} onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
       </div></div>
       {historyTable}
       {!!historyCount && <nav className="history-pagination" aria-label="Solve history pages">
@@ -935,6 +959,7 @@ export default function App() {
       </nav>}
       {!historyCount && <p className="text-secondary">{allSessions ? 'No saved solves yet.' : 'No solves in this session yet.'} Your data stays on this device.</p>}
     </section>
+    {csvExport && <ExportNotification {...csvExport} dismiss={() => setCsvExport(undefined)} />}
     {average && <AverageDetails details={average} history={history} precision={precision} view={setReplay} close={() => setAverage(null)} />}
     {streakDetails && <AverageDetails showDate title={`${streakDetails.solves.length}-Day ${streakDetails.label} Streak`} details={{ time: 0, solves: streakDetails.solves.map(solve => ({ solve, trimmed: null })) }}
       history={history} precision={precision} view={setReplay} close={() => setStreakDetails(null)} />}

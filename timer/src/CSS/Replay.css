@@ -19,6 +19,8 @@
 .replay-edit-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; }
 .replay-recording { border-top: 1px solid var(--cp-border); margin-top: .75rem; color: var(--cp-muted); font-size: .85rem; }
 .replay-dialog .scramble, .replay-dialog .move-timeline { font-family: ui-monospace, monospace; line-height: 2.1; }
+.replay-dialog .move-timeline .d-flex { flex-wrap: wrap; flex-wrap: balance; }
+.replay-dialog .move-timeline .badge { max-inline-size: 100%; white-space: normal; overflow-wrap: break-word; text-align: start; }
 .move { display: inline-block; padding: 0 .45rem; margin: 0 .1rem; border-radius: 5px; border: 0; background: transparent; color: var(--cp-text); }
 .move.done { color: var(--cp-accent); }
 .move.current { background: #65d3b0; color: #10141e; }

@@ -25,6 +25,10 @@ beforeEach(() => {
 
 afterAll(() => jest.restoreAllMocks());
 
+function loggedDetails(message: string) {
+  return JSON.parse(String(info.mock.calls.find(([text]) => String(text).endsWith(message))?.[1]));
+}
+
 function verifiedConnection(mac = 'AA:BB:CC:DD:EE:FF'): SmartCubeConnection {
   return {
     deviceName: 'Test cube', deviceMAC: mac, protocol: { id: 'test', name: 'Test' },
@@ -103,8 +107,8 @@ test('logs connection diagnostics and errors without logging incoming moves', as
   await adapter.connect('AA:BB:CC:DD:EE:FF', events, () => {}, status);
   expect(status.mock.calls).toEqual([['Connecting…'], ['Verifying connection…']]);
   expect(info).toHaveBeenCalledWith(expect.stringMatching(/Connection stage$/), 'Verifying connection…');
-  expect(info).toHaveBeenCalledWith(expect.stringMatching(/Library requested MAC address$/), expect.objectContaining({ deviceName: 'Test cube', enteredMAC: 'AA:BB:CC:DD:EE:FF', fallback: false }));
-  expect(info).toHaveBeenCalledWith(expect.stringMatching(/Library connection verified$/), expect.objectContaining({ deviceName: 'Test cube', deviceMAC: connection.deviceMAC, capabilities: connection.capabilities }));
+  expect(loggedDetails('Library requested MAC address')).toMatchObject({ deviceName: 'Test cube', enteredMAC: 'AA:BB:CC:DD:EE:FF', fallback: false });
+  expect(loggedDetails('Library connection verified')).toMatchObject({ deviceName: 'Test cube', deviceMAC: connection.deviceMAC, capabilities: connection.capabilities });
   expect(connection.sendCommand).toHaveBeenNthCalledWith(1, { type: 'REQUEST_FACELETS' });
   expect(connection.sendCommand).toHaveBeenNthCalledWith(2, { type: 'REQUEST_BATTERY' });
   expect(info).toHaveBeenCalledWith(expect.stringMatching(/Sending REQUEST_FACELETS$/), '');
@@ -144,7 +148,7 @@ test('physical snapshots, battery and unexpected disconnects retain a bounded ra
   await adapter.connect('', events, () => {}, () => {});
   const facelets = 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB';
   stream.next({ type: 'FACELETS', timestamp: 0, facelets, serial: 1 });
-  expect(info).toHaveBeenCalledWith(expect.stringContaining('Physical cube snapshot received'), expect.objectContaining({ facelets, serial: 1 }));
+  expect(loggedDetails('Physical cube snapshot received')).toMatchObject({ facelets, serial: 1 });
   stream.next({ type: 'BATTERY', timestamp: 0, batteryLevel: 42 });
   expect(info).toHaveBeenCalledWith(expect.stringContaining('Battery level'), 42);
   for (const logger of [info, errors, warnings, debug]) logger.mockClear();
@@ -158,5 +162,45 @@ test('physical snapshots, battery and unexpected disconnects retain a bounded ra
   expect(report.recentEvents).toHaveLength(40);
   expect(report.recentEvents.at(-2)).toMatchObject({ type: 'MOVE', serial: 61 });
   expect(report.recentEvents.at(-1)).toMatchObject({ type: 'DISCONNECT' });
+  await adapter.disconnect();
+});
+
+test('firmware details and physical snapshots are copyable text; repeated snapshots still reach the timer without log spam', async () => {
+  const stream = new Subject<SmartCubeEvent>(), connection = verifiedConnection();
+  connection.capabilities.hardware = true;
+  connection.events$ = stream;
+  connectSmartCube.mockResolvedValue(connection);
+  const adapter = new BluetoothCube(), events = jest.fn();
+  await adapter.connect('', events, () => {}, () => {});
+  expect(connection.sendCommand).toHaveBeenCalledWith({ type: 'REQUEST_HARDWARE' });
+  const hardware: SmartCubeEvent = { type: 'HARDWARE', timestamp: 0, hardwareName: 'GAN12 ui', softwareVersion: '1.2', hardwareVersion: '3.0' };
+  stream.next(hardware);
+  expect(loggedDetails('Cube hardware and firmware')).toMatchObject(hardware);
+  const snapshot: SmartCubeEvent = { type: 'FACELETS', source: 'device', timestamp: 1, serial: 0, facelets: 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB' };
+  for (let timestamp = 1; timestamp <= 45; timestamp++) stream.next({ ...snapshot, timestamp });
+  expect(events).toHaveBeenCalledTimes(46);
+  expect(info.mock.calls.filter(([text]) => String(text).endsWith('Physical cube snapshot received'))).toHaveLength(1);
+  expect(loggedDetails('Physical cube snapshot received')).toMatchObject({ ...snapshot, protocol: connection.protocol, hardware, receivedAt: expect.any(Number) });
+  stream.next({ ...snapshot, timestamp: 46, serial: 1 });
+  expect(info.mock.calls.filter(([text]) => String(text).endsWith('Physical cube snapshot received'))).toHaveLength(2);
+  stream.next({ type: 'DISCONNECT', timestamp: 47 });
+  const report = JSON.parse(String(warnings.mock.calls[0][1]));
+  expect(report.recentEvents).toHaveLength(4);
+  expect(report.recentEvents[0]).toMatchObject(hardware);
+  await adapter.disconnect();
+});
+
+test('failure to read firmware information does not prevent connecting or receiving turns', async () => {
+  const stream = new Subject<SmartCubeEvent>(), connection = verifiedConnection();
+  connection.capabilities.hardware = true;
+  connection.events$ = stream;
+  const failure = new Error('Hardware information unavailable');
+  jest.mocked(connection.sendCommand).mockRejectedValue(failure);
+  connectSmartCube.mockResolvedValue(connection);
+  const adapter = new BluetoothCube(), events = jest.fn();
+  await adapter.connect('', events, () => {}, () => {});
+  expect(warnings).toHaveBeenCalledWith(expect.stringContaining('Hardware information request failed'), failure);
+  stream.next({ type: 'MOVE', timestamp: 1, move: 'R', serial: 0, face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: 1 });
+  expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: 'MOVE', serial: 0 }));
   await adapter.disconnect();
 });

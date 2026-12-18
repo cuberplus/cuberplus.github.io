@@ -57,10 +57,10 @@ beforeEach(() => {
   jest.mocked(readRemote).mockResolvedValue(null);
   jest.mocked(writeRemote).mockResolvedValue();
 });
-test('backup merges cloud-only solves, dedupes both inputs and lets local matching IDs win', async () => {
+test.each(['dark', 'clown-poker'])('backup merges cloud-only solves, dedupes both inputs and lets local matching IDs win (%s theme)', async theme => {
   jest.mocked(readRemote).mockResolvedValue(await remote([cloud, { ...same, duration: 15000 }, cloud]));
   mockRead.mockResolvedValue([local, same, local, { id: 'active', status: 'active' } as Solve]);
-  localStorage.setItem('theme', 'dark');
+  localStorage.setItem('theme', theme);
   localStorage.setItem('cuberplus-database-favorites', '["PLL-T:R U R\'"]');
   localStorage.setItem('unrelated-secret', 'do-not-upload');
   expect(await backupNow()).toBe(true);
@@ -68,7 +68,7 @@ test('backup merges cloud-only solves, dedupes both inputs and lets local matchi
   const decoded = await decodeCloudBackup(content);
   expect(provider).toBe('google');
   expect(decoded.solves).toEqual([cloud, same, local]);
-  expect(decoded.settings.theme).toBe('dark');
+  expect(decoded.settings.theme).toBe(theme);
   expect(decoded.settings['cuberplus-database-favorites']).toContain('PLL-T');
   expect(decoded.settings).not.toHaveProperty('unrelated-secret');
   expect(cloudState().lastBackup).not.toBeNull();
@@ -233,15 +233,15 @@ test('restoring can repair invalid local settings and explicitly clear invalid f
   expect(localStorage.getItem('recent-solve-limit')).toBe('2500');
   expect(localStorage.getItem(attemptsKey)).toBeNull();
 });
-test('restore dedupes by ID, preserves local-only solves, and uses cloud edits and settings', async () => {
+test.each(['light', 'clown-poker'])('restore dedupes by ID, preserves local-only solves, and uses cloud edits and settings (%s theme)', async theme => {
   jest.mocked(readRemote).mockResolvedValue(await remote([cloud, { ...same, duration: 6000 }, cloud], {
-    theme: 'light', 'timer-sessions': '["Practice"]', 'cuberplus-custom-algorithms': '{"PLL-T":["R U R\'"]}',
+    theme, 'timer-sessions': '["Practice"]', 'cuberplus-custom-algorithms': '{"PLL-T":["R U R\'"]}',
     'cuberplus-database-favorites': '["PLL-T:R U R\'"]', 'timer-inspection': null,
   }));
   localStorage.setItem('theme', 'dark'); localStorage.setItem('timer-inspection', 'true');
   expect(await restoreNow()).toBe(true);
   expect(mockSave).toHaveBeenLastCalledWith([local, { ...same, duration: 6000 }, cloud]);
-  expect(localStorage.getItem('theme')).toBe('light');
+  expect(localStorage.getItem('theme')).toBe(theme);
   expect(localStorage.getItem('timer-inspection')).toBeNull();
   expect(localStorage.getItem('cuberplus-custom-algorithms')).toContain('PLL-T');
   expect(jest.mocked(writeRemote)).not.toHaveBeenCalled();

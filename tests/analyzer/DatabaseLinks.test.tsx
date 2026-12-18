@@ -175,7 +175,10 @@ describe('clickable cell styling', () => {
 
     test('the fastest-solves grid is the one wired up to open solves', () => {
         const panel = readFileSync(join(process.cwd(), "smartcubeanalyzer", "src", "Components", "ChartPanel.tsx"), 'utf8');
-        const grid = panel.split('\n').find(l => l.includes('onCellClick={({ row }) => this.openSolveSource(row)}'));
-        expect(grid).toContain('clickable-grid');
+        const grid = panel.slice(panel.indexOf('function BestSolvesGrid'), panel.indexOf('export class ChartPanel'));
+        expect(grid).toContain('className="clickable-grid"');
+        expect(grid).toContain('onCellClick={({ row }) => open(row)}');
+        const usage = panel.split('\n').find(line => line.includes('<BestSolvesGrid '));
+        expect(usage).toContain('open={row => this.openSolveSource(row)}');
     });
 });

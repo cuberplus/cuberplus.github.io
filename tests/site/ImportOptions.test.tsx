@@ -2,12 +2,16 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImportOptions } from '../../src/Pages/Options/ImportOptions';
+import { FluencyOptions } from '../../src/Pages/Options/FluencyOptions';
+import { TOOLTIPS } from '../../shared/tooltips';
 import type { DataProgress, DataResult } from '../../shared/workers/dataTasks';
 
 let mockProgress: (progress: DataProgress) => void, mockResolve: (result: DataResult) => void, mockReject: (error: Error) => void;
 const mockCancel = jest.fn();
+const mockTask = jest.fn();
 jest.mock('../../shared/workers/dataClient', () => ({
-  dataTask: (_task: object, progress: (value: DataProgress) => void) => {
+  dataTask: (task: object, progress: (value: DataProgress) => void) => {
+    mockTask(task);
     mockProgress = progress;
     return { promise: new Promise<DataResult>((resolve, reject) => { mockResolve = resolve; mockReject = reject; }), cancel: mockCancel };
   },
@@ -16,6 +20,40 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
   mockCancel.mockClear();
+  mockTask.mockClear();
+});
+test('Fluency controls explain the calculation and fill only missing scores with accessible progress', async () => {
+  const changed = jest.fn();
+  window.addEventListener('timer-solves-changed', changed);
+  const view = render(<FluencyOptions />);
+  try {
+    const option = screen.getByRole('checkbox', { name: 'Show Fluency' });
+    const help = screen.getByRole('button', { name: TOOLTIPS.options.fluency });
+    expect(option.parentElement!.parentElement!.contains(help)).toBe(true);
+    fireEvent.focus(help);
+    expect(screen.getByRole('tooltip').textContent).toContain('Fluency (0-100%)');
+    const button = screen.getByRole('button', { name: 'Calculate missing Fluency' });
+    expect(option.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(button);
+    expect(mockTask).toHaveBeenCalledWith({ type: 'reanalyze', onlyMissingFluency: true });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByLabelText('Fluency calculation progress').hasAttribute('value')).toBe(false);
+    const progress = { processed: 50, total: 100, analyzed: 25, skipped: 25, failed: 0, remainingMs: 2000 };
+    act(() => mockProgress(progress));
+    expect(screen.getByLabelText('Fluency calculation progress').getAttribute('value')).toBe('50');
+    await act(async () => mockResolve({ ...progress, processed: 100, analyzed: 30, skipped: 70, remainingMs: 0 }));
+    expect(screen.getByRole('status').textContent).toContain('Calculated Fluency for 30 solves');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(changed.mock.calls[0][0].detail).toEqual({ reanalyzed: true });
+  } finally { view.unmount(); window.removeEventListener('timer-solves-changed', changed); }
+});
+test('failed Fluency calculations announce retained work and allow a retry', async () => {
+  render(<FluencyOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Calculate missing Fluency' }));
+  await act(async () => mockReject(new Error('Local save failed')));
+  expect(screen.getByRole('alert').textContent).toContain('Local save failed');
+  expect(screen.getByRole('alert').textContent).toContain('Completed batches were retained.');
+  expect((screen.getByRole('button', { name: 'Calculate missing Fluency' }) as HTMLButtonElement).disabled).toBe(false);
 });
 test('CSV import shows reading, measured progress and saving until the worker has persisted the solves', async () => {
   render(<ImportOptions />);

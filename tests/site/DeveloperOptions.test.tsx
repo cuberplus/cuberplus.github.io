@@ -10,6 +10,27 @@ test('developer tools recognize only exact loopback hosts', () => {
   for (const host of ['cuberplus.com', 'localhost.example.com', 'notlocalhost', '192.168.1.1', '127.0.0.1.example.com']) expect(isLocalHost(host)).toBe(false);
 });
 
+test('unfinished-solve highlights are not a developer-only option', () => {
+  render(<DeveloperOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  expect(screen.queryByRole('checkbox', { name: 'Highlight solves that end unsolved' })).toBeNull();
+});
+
+test('CSV export previews include working progress and a repeat download', async () => {
+  render(<NotificationsProvider><DeveloperOptions /></NotificationsProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview CSV export in progress' }));
+  expect(await screen.findByRole('progressbar', { name: 'CSV export progress' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview completed CSV export' }));
+  const download = screen.getByRole('link', { name: 'Download CSV again' });
+  expect(download.getAttribute('download')).toBe('sample-solves.csv');
+  expect(download.classList.contains('btn-primary')).toBe(true);
+  expect(screen.queryByRole('progressbar', { name: 'CSV export progress' })).toBeNull();
+  expect(screen.getByText('Your download has started. Save another copy anytime.')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss CSV export' }));
+  expect(screen.queryByRole('status', { name: 'CSV export' })).toBeNull();
+});
+
 test('developer help does not toggle the simulated cube setting', async () => {
   render(<DeveloperOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));

@@ -1,10 +1,11 @@
-import { cubeastCSV, readSolves, readSolveSummaries, readAnalysisSummaries, readSelectedSolves, readAnalysisSnapshot, saveAnalysisSnapshot } from '../Data/storage';
+import { cubeastCSV, readSolves, readSolveSummaries, readAnalysisSummaries, readSelectedSolves, readAnalysisSnapshot, saveAnalysisSnapshot, saveFluencyScores } from '../Data/storage';
 import { loadCube } from '../Core/puzzle';
 import { ANALYSIS_VERSION, persistAnalysis, recordAnalysis, solveAnalysis } from './analysis';
 import { markMistakes } from '../../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
 import { CalculateWindowSize } from '../../../smartcubeanalyzer/src/Helpers/CubeHelpers';
 import { latestSolves } from '../../../shared/statistics/recent';
 import { preparedDatasets } from '../../../smartcubeanalyzer/src/Analysis/filterData';
+import { FLUENCY_VERSION, fluencyScores, hasCurrentFluency } from '../../../shared/statistics/fluency';
 
 export async function readTimerData(): Promise<string> {
   const solves = (await readSolves()).filter(solve => !solve.imported);
@@ -17,7 +18,22 @@ export async function cacheLocalAnalysis(solves: Parameters<typeof saveAnalysisS
 }
 
 export async function readLocalAnalysis(solveLimit = 0, sessions?: string[], resident = false) {
-  const finish = (solves: Parameters<typeof saveAnalysisSnapshot>[2]) => {
+  const finish = async (solves: Parameters<typeof saveAnalysisSnapshot>[2]) => {
+    const scores = fluencyScores(solves), missing = solves.flatMap(solve => {
+      const fluency = scores.get(solve);
+      return !hasCurrentFluency(solve) && fluency != null ? [{ id: solve.id, fluency }] : [];
+    });
+    if (missing.length) {
+      const saved = await saveFluencyScores(missing);
+      for (const solve of solves) {
+        const value = saved.scores.get(solve.id);
+        if (value) { solve.fluency = value.fluency; solve.fluencyVersion = FLUENCY_VERSION; solve.revision = value.revision; }
+      }
+      if (saved.previousRevision === snapshot.revision) {
+        if (reusable?.solves === solves) reusable.revision = saved.revision;
+        if (snapshotInput?.key === key && snapshotInput.revision === saved.previousRevision) snapshotInput.revision = saved.revision;
+      }
+    }
     if (!resident) for (const solve of solves) Reflect.deleteProperty(solve, 'revision');
     return solves;
   };
@@ -37,7 +53,7 @@ export async function readLocalAnalysis(solveLimit = 0, sessions?: string[], res
   const prepared = recent.map(solve => { const cached = caches.get(solve.id); return raw.get(solve.id) ?? { ...solve, imported: cached?.imported, analysis: cached?.analysis, cfop: cached?.cfop }; });
   const records = prepared.map(solve => {
     const data = solve.analysis?.data ?? solve.imported;
-    return data ? { ...data, id: solve.id, revision: solve.revision, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined, time: (solve.duration + (solve.status === 'complete' ? solve.penalty ?? 0 : 0)) / 1000, session: solve.session, dnf: solve.status !== 'complete', recording: undefined }
+    return data ? { ...data, ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), id: solve.id, revision: solve.revision, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined, time: (solve.duration + (solve.status === 'complete' ? solve.penalty ?? 0 : 0)) / 1000, session: solve.session, dnf: solve.status !== 'complete', recording: undefined }
       : { ...solveAnalysis(solve, cube!), revision: solve.revision };
   });
   if (!resident) markMistakes(records, CalculateWindowSize(records.length));

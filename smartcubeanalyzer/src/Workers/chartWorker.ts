@@ -2,6 +2,7 @@ import { calculateMovingAverage, calculateMovingPercentage, calculateMovingAvera
 import { buildRunningAverageData, buildRunningStdDevData, buildRunningTpsData, buildRunningInspectionData, buildRunningTurnsData, buildRunningRecognitionExecution, buildHistogramData, buildGoodBadData, buildRunningColorPercentages, buildFirstPairPercentages, buildStepPercentages, buildOllCategoryChart, buildPllCategoryChart, buildInspectionData, shouldShowInspectionCharts, buildTypicalCompare, fastestByDay, buildMovingLineChart, singleSeries } from '../Charts/ChartDataBuilders';
 import { applyPaletteToChartData, SEGMENT_COLORS } from '../Charts/ChartColors';
 import { analyzeStepMoves, computeCaseFailureStats, computeSolveEfficiency } from '../Analysis/MoveAnalysis';
+import { markLuckiness } from '../Analysis/filterData';
 import { getAufMovesForSolve } from '../Data/CsvParser';
 import { summarizeMistakes } from '../Analysis/MistakeAnalysis';
 import { Const } from '../Models/Constants';
@@ -9,6 +10,7 @@ import { AlgoPracticeRow, CaseStats, ChartDataBundle, ChartPanelProps, ChartSett
 import { calendarDay, STREAK_TARGETS, streakLabel, streakWindows } from '../../../shared/statistics/streaks';
 import { formatSeconds, setTimeDisplay } from '../../../shared/display';
 import { cachedCases, cachedStepCount, cachedStepTime, visitExportSteps } from '../../../timer/src/Data/analysisSnapshot';
+import { clampFluency, hasCurrentFluency, hasFluencyData, scoreFluency } from '../../../shared/statistics/fluency';
 
 export interface WorkerInput extends ChartSettings, ChartTheme, Pick<ChartPanelProps, 'solves' | 'recordSolves' | 'steps' | 'methodName' | 'chopPercentage'> {
     cacheToken?: Solve[];
@@ -126,8 +128,11 @@ export function buildRunningEfficiencyData(
             }), pointsPerGraph),
         }));
         const rate = (stage: typeof failures[number], i: number) => stage.rates[i] * 100 / stage.coverage[i];
-        datasets.push({ label: 'Solve efficiency', data: movingAvg.map((eff, i) =>
-            eff === null || failures.some(stage => !stage.coverage[i]) ? null : eff - failures.reduce((sum, stage) => sum + rate(stage, i), 0)) });
+        const values = solves.map((solve, i) => hasCurrentFluency(solve) ? clampFluency(solve.fluency!) : hasFluencyData(solve) ? scoreFluency(solve, effList[i]) : null);
+        const fluencyCoverage = reduceDataset(calculateMovingPercentage(values, windowSize, value => value !== null), pointsPerGraph);
+        const fluency = reduceDataset(calculateMovingAverage(values.map(value => value ?? 0), windowSize), pointsPerGraph)
+            .map((value, index) => fluencyCoverage[index] ? clampFluency(value * 100 / fluencyCoverage[index]) : null);
+        datasets.push({ label: 'Fluency', data: fluency });
         datasets.push(...failures.map(stage => ({ label: `${stage.name} success % (last ${windowSize})`,
             data: stage.rates.map((_, i) => stage.coverage[i] ? 100 - rate(stage, i) : null) })));
     }
@@ -189,7 +194,7 @@ export function buildAlgorithmPracticeRows(solves: Solve[], steps: StepName[], w
 }
 
 export function computeBestSolvesData(solves: Solve[], precision = 3): FastestSolve[] {
-    return solves.slice().sort((a, b) => a.time - b.time).slice(0, Const.FastestSolvesCount).map(solve => ({
+    return markLuckiness(solves.slice().sort((a, b) => a.time - b.time).slice(0, Const.FastestSolvesCount)).map(solve => ({
         date: solve.date.toISOString(), time: formatSeconds(solve.time, precision),
         scramble: solve.scramble, id: solve.id, fullstep: solve.isFullStep ? 'Yes 🔥' : 'No',
         source: solve.source, rawSourceId: solve.rawSourceId,

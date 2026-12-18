@@ -1,6 +1,6 @@
 import type { Solve } from '../Core/engine';
 
-const fields = ['version', 'appVersion', 'session', 'device', 'scramble', 'startFacelets', 'penaltyReason', 'dnfReason', 'status', 'reason', 'timingBasis', 'crossOverride'] as const;
+const fields = ['version', 'appVersion', 'session', 'device', 'scramble', 'startFacelets', 'penaltyReason', 'dnfReason', 'status', 'reason', 'timingBasis', 'crossOverride', 'fluency', 'fluencyVersion'] as const;
 const dataFields = ['source', 'rawSource', 'method', 'crossColor', 'isFullStep', 'isCorrupt', 'firstF2LPair'] as const;
 type Data = NonNullable<NonNullable<Solve['summary']>['data']>;
 type Description = { base: Pick<Solve, typeof fields[number]>; data?: Pick<Data, typeof dataFields[number]>;

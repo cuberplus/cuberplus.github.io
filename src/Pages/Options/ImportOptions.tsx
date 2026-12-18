@@ -31,7 +31,7 @@ export function ImportOptions() {
     }
   }
   return <SettingsSection title="Import solves" id="import-heading" help={<InfoTip>{TOOLTIPS.importOptions.merge}</InfoTip>}>
-    <label className={`btn btn-outline-primary ${busy ? 'disabled' : ''}`}><ActionIcon action="upload" />{importing ? 'Importing...' : 'Import Cubeast / Acubemy CSV'}
+    <label className={`btn btn-outline-primary ${busy ? 'disabled' : ''}`}><ActionIcon action="upload" /><span className="action-label">{importing ? 'Importing...' : 'Import Cubeast / Acubemy CSV'}</span>
       <input className="visually-hidden" aria-label="Import solve CSV files" type="file" accept=".csv,text/csv" multiple disabled={busy}
         onChange={event => { void run({ type: 'import', files: Array.from(event.target.files ?? []) }); event.target.value = ''; }} />
     </label>

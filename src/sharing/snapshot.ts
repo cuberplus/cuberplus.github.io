@@ -35,11 +35,13 @@ export async function makeSnapshot(rows: AverageRow<Solve | AnalyzedSolve>[], ti
     import('../../timer/src/Core/puzzle'), import('../../timer/src/Data/storage'), import('../../timer/src/Data/csvImport'),
   ]);
   const cube = await loadCube();
-  const ids = rows.flatMap(row => 'version' in row.solve ? [] : [row.solve.id]);
+  const ids = rows.flatMap(row => 'version' in row.solve && !row.solve.summary ? [] : [row.solve.id]);
   const saved = ids.length ? await readSelectedSolves(ids) : new Map<string, Solve>();
   const publicRows = rows.map((row, index) => {
-    const original = 'version' in row.solve ? row.solve : saved.get(row.solve.id) ?? previewSolve(row.solve, cube);
-    if (original.imported?.source === 'timer') throw new Error('This Timer recording is no longer saved locally. Re-import its backup before sharing.');
+    const original = 'version' in row.solve
+      ? row.solve.summary ? saved.get(row.solve.id) ?? row.solve : row.solve
+      : saved.get(row.solve.id) ?? previewSolve(row.solve, cube);
+    if (original.summary || original.imported?.source === 'timer') throw new Error('This Timer recording is no longer saved locally. Re-import its backup before sharing.');
     const solve = publicSolve(original, index);
     return { solve, number: row.number, time: row.time, turns: row.turns, tps: row.tps, trimmed: row.trimmed, penalty: row.penalty };
   });
@@ -68,7 +70,7 @@ export async function validateSnapshot(value: Snapshot): Promise<Snapshot> {
     numbers.add(row.number);
   }
   const [{ loadCube }, { validateBackupData }] = await Promise.all([import('../../timer/src/Core/puzzle'), import('../../timer/src/Data/storage')]);
-  const solves = validateBackupData({ format: 'timer-v1', solves: value.rows.map(row => row.solve) }, await loadCube());
+  const solves = validateBackupData({ format: 'timer-v1', solves: value.rows.map(row => row.solve) }, await loadCube(), { allowUnsolvedFinish: true });
   return { format: value.format, kind: value.kind, time: value.time, rows: value.rows.map((row, index) => ({
     solve: publicSolve(solves[index], index), number: row.number, time: row.time, turns: row.turns, tps: row.tps,
     trimmed: row.trimmed, ...(row.penalty ? { penalty: row.penalty } : {}),

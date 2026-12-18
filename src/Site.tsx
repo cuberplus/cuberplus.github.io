@@ -35,6 +35,9 @@ function Router() {
   const swipe = useRef<{ x: number; y: number; time: number; target: Element; scrollX: number; scrollY: number } | null>(null);
   const swiped = useRef<{ target: Element; time: number } | null>(null);
   const [address, setAddress] = useState(() => {
+    if (toolAt(location.pathname) === 'home' && window.matchMedia?.('(display-mode: standalone)').matches) {
+      history.replaceState(history.state, '', `/timer/${location.search}${location.hash}`);
+    }
     if (toolAt(location.pathname) === 'smartcubeanalyzer') performance.mark?.('analyzer-load-start', { startTime: 0 });
     return currentAddress();
   });

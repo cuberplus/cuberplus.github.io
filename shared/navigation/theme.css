@@ -1,3 +1,11 @@
+/* m6x11plus by Daniel Linssen: /licenses/m6x11.txt */
+@font-face {
+  font-family: "m6x11plus";
+  src: url('./m6x11plus.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
 :root {
   --cp-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --cp-bg: #10141e; --cp-panel: #181f2d; --cp-subtle: #222c3d;
@@ -42,6 +50,85 @@
   --cp-accent: #ffbc67; --cp-primary: #96351d; --cp-primary-border: #ff9660; --cp-primary-hover: #762711;
   --cp-art: radial-gradient(circle at 23% 38%, #ffcc8199 0 1px, transparent 2px), radial-gradient(circle at 72% 68%, #ff662b88 0 2px, transparent 3px), url('./inferno.svg'), radial-gradient(ellipse at 12% 100%, #ed35194a, transparent 62%), radial-gradient(ellipse at 95% 40%, #ff950032, transparent 60%);
   --cp-glow: 0 0 32px #ff5a182b, 0 16px 64px #0007; --cp-heading: linear-gradient(110deg, #ffe2a3, #ff9a42 50%, #ff5035);
+}
+:root[data-theme="clown-poker"] {
+  --cp-font: "m6x11plus", "Courier New", monospace;
+  --cp-poker-tracking: .05em;
+  --bs-body-font-size: 1.125rem;
+  --cp-bg: #154b3e; --cp-panel: #283536; --cp-subtle: #354747;
+  --cp-text: #fff8e7; --cp-muted: #c1d0c4; --cp-border: #78968a;
+  --cp-accent: #ffd279; --cp-accent-rgb: 255, 210, 121;
+  --cp-poker-blue: #009dff; --cp-poker-coral: #ff4c40; --cp-poker-red: #c93630;
+  --cp-primary: #0074b8; --cp-primary-border: var(--cp-poker-blue); --cp-primary-hover: #00639e;
+  --cp-on-primary: var(--cp-text); --cp-focus: #ffd27966;
+  --cp-danger-bg: #4b2429; --cp-danger: #ffc1b8;
+  --cp-poker-space: ;
+  --cp-art: radial-gradient(ellipse at 18% 12% var(--cp-poker-space), #4a9e7355, transparent 65%), repeating-radial-gradient(ellipse at 85% 115% var(--cp-poker-space), #62b5900a 0 2rem, #072c291a 4rem 8rem), linear-gradient(135deg var(--cp-poker-space), #21684e, #103e35);
+  --cp-glow: inset 0 2px 0 #ffffff17, 0 5px 0 #102324, 0 12px 24px #0003;
+}
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root[data-theme="clown-poker"] { --cp-poker-space: in oklab; }
+}
+:root[data-theme="clown-poker"] body {
+  font-size-adjust: from-font;
+  font-synthesis: none;
+  letter-spacing: var(--cp-poker-tracking);
+  -webkit-font-smoothing: auto;
+}
+:root[data-theme="clown-poker"] body::after {
+  content: '';
+  position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;
+  background: repeating-linear-gradient(#0000000a 0 1px, transparent 1px 4px), radial-gradient(ellipse at center, transparent 60%, #02141433);
+}
+:root[data-theme="clown-poker"] :is(.card, .panel, .tool-card, .settings-panel, .worksheet-panel, .modal-content, .offcanvas, .dropdown-menu, .theme-preview) {
+  border: 2px solid var(--cp-border); border-radius: .5rem; box-shadow: var(--cp-glow);
+}
+:root[data-theme="clown-poker"] :is(.form-control, .form-select, .replay-scramble, .saved-cube) {
+  border-radius: .35rem; box-shadow: inset 0 3px 0 #0004;
+}
+:root[data-theme="clown-poker"] :is(.btn:not(.btn-link, .info-tip, .settings-toggle), .primary-button, .cancel-button, .print-button) {
+  border-width: 2px; border-radius: .45rem;
+  box-shadow: inset 0 2px 0 #ffffff40, 0 4px 0 #101c20;
+  text-shadow: 1px 2px 0 #0008;
+}
+:root[data-theme="clown-poker"] :is(.btn-secondary, .btn-outline-secondary, .btn-danger, .btn-outline-danger) {
+  --bs-btn-color: var(--cp-on-primary); --bs-btn-bg: var(--cp-poker-red); --bs-btn-border-color: var(--cp-poker-coral);
+  --bs-btn-hover-color: var(--cp-on-primary); --bs-btn-hover-bg: #b52e28; --bs-btn-hover-border-color: var(--cp-poker-coral);
+  --bs-btn-active-color: var(--cp-on-primary); --bs-btn-active-bg: #a42623; --bs-btn-active-border-color: var(--cp-poker-coral);
+  --bs-btn-disabled-color: var(--cp-on-primary); --bs-btn-disabled-bg: var(--cp-poker-red); --bs-btn-disabled-border-color: var(--cp-poker-coral);
+}
+:root[data-theme="clown-poker"] :is(.primary-button, .print-button) {
+  background-color: var(--cp-primary); border-color: var(--cp-primary-border); color: var(--cp-on-primary);
+}
+:root[data-theme="clown-poker"] .cancel-button {
+  background-color: var(--cp-poker-red); border-color: var(--cp-poker-coral); color: var(--cp-on-primary);
+}
+:root[data-theme="clown-poker"] :is(.btn:not(.btn-link, .info-tip, .settings-toggle), .primary-button, .cancel-button, .print-button):not(:disabled, .disabled):active {
+  box-shadow: inset 0 2px 0 #0004, 0 1px 0 #101c20;
+}
+:root[data-theme="clown-poker"] :is(.route-heading, .cuberplus-brand, .theme-preview > strong) { text-shadow: 2px 2px 0 #102324; }
+:root[data-theme="clown-poker"] :is(.route-heading, .cuberplus-brand, button, input, select, textarea) { letter-spacing: var(--cp-poker-tracking); }
+:root[data-theme="clown-poker"] .site-page--scrambler { font-family: var(--cp-font); }
+:root[data-theme="clown-poker"] .site-page--scrambler :is(.algorithm, .row-number, .section-number) { font-family: inherit; }
+:root[data-theme="clown-poker"] .site-page--scrambler h2 { letter-spacing: var(--cp-poker-tracking); }
+:root[data-theme="clown-poker"] .cuberplus-navigation .cuberplus-brand { color: var(--cp-poker-blue); }
+:root[data-theme="clown-poker"] .cuberplus-brand-plus { color: var(--cp-poker-coral); }
+:root[data-theme="clown-poker"] .cuberplus-links a[aria-current="page"] { color: var(--cp-text); background: var(--cp-primary); box-shadow: 0 3px 0 #102324; }
+:root[data-theme="clown-poker"] .theme-preview-swatches i { background: var(--cp-poker-blue); box-shadow: inset 0 2px 0 #ffffff40, 0 3px 0 #102324; }
+:root[data-theme="clown-poker"] .theme-preview-swatches i:nth-child(2) { background: var(--cp-poker-coral); }
+:root[data-theme="clown-poker"] .theme-preview-swatches i:nth-child(3) { background: var(--cp-accent); }
+@media print, (forced-colors: active) {
+  :root[data-theme="clown-poker"] body::after { display: none; }
+  :root[data-theme="clown-poker"] :is(.btn, .route-heading, .cuberplus-brand, .theme-preview > strong) { text-shadow: none; box-shadow: none; }
+}
+@media (forced-colors: active) {
+  :root[data-theme="clown-poker"] {
+    --cp-bg: Canvas; --cp-panel: Canvas; --cp-subtle: Canvas;
+    --cp-text: CanvasText; --cp-muted: CanvasText; --cp-border: ButtonText; --cp-accent: LinkText;
+    --cp-primary: ButtonFace; --cp-primary-hover: ButtonFace; --cp-on-primary: ButtonText;
+    --cp-primary-border: ButtonText; --cp-poker-blue: LinkText; --cp-poker-coral: ButtonText; --cp-poker-red: ButtonFace;
+    --cp-danger-bg: Canvas; --cp-danger: CanvasText; --cp-art: none; --cp-glow: none;
+  }
 }
 :root[data-theme="90s"] {
   --cp-font: "Times New Roman", Times, serif;
@@ -105,7 +192,8 @@ body { margin: 0; background: var(--cp-bg); color: var(--cp-text); font-family: 
 .theme-preview-swatches i:nth-child(2) { background: var(--cp-primary); }
 .theme-preview-swatches i:nth-child(3) { background: var(--cp-text); }
 .theme-dots { display: grid; grid-template-columns: repeat(3, 2rem); justify-content: center; gap: .25rem .6rem; margin-top: 1rem; }
-@container (min-width: 16rem) { .theme-dots { grid-template-columns: repeat(6, 2rem); } }
+@container (min-width: 18rem) { .theme-dots { grid-template-columns: repeat(7, 2rem); } }
+.theme-font-credit { display: block; margin-block-start: .75rem; font-size: .875rem; }
 .theme-dots button { width: 2rem; height: 2rem; padding: 8px; border-radius: 50%; border: 0; background: transparent; }
 .theme-dots button::after { content: ''; display: block; width: 100%; height: 100%; border: 1px solid var(--cp-muted); border-radius: 50%; }
 .theme-dots button[aria-pressed="true"]::after { background: var(--cp-accent); border-color: var(--cp-accent); }
@@ -219,3 +307,9 @@ a, a:hover { color: var(--cp-accent); }
     --cp-art: none; --cp-glow: none; color-scheme: light;
   }
 }
+.btn:has(> .action-icon) { display: inline-flex; align-items: center; justify-content: center; }
+.btn:has(> .action-icon)[hidden] { display: none; }
+.btn > .action-label { text-box: trim-both cap alphabetic; }
+.solve-unfinished { --bs-table-bg: var(--cp-danger-bg); --bs-table-color: var(--cp-danger); background-color: var(--cp-danger-bg); }
+.solve-unfinished > :is(th, td, .rdg-cell) { background-color: var(--cp-danger-bg); }
+.solve-unfinished, .solve-unfinished :is(button, th, td, strong, .rdg-cell, .average-trimmed-best, .average-trimmed-worst) { color: var(--cp-danger) !important; }

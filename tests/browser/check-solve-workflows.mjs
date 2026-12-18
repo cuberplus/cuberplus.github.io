@@ -74,17 +74,12 @@ try {
     await expect(replay).toBeVisible();
   }
   await replay.getByRole('button', { name: 'Close replay' }).click();
+  for (const name of ['Dismiss personal best', 'Dismiss daily streak']) {
+    const buttons = page.getByRole('button', { name, exact: true });
+    while (await buttons.count()) await buttons.last().click();
+  }
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'Extra-turn +2 penalty', exact: true })).not.toBeChecked();
-  const favorites = page.locator('summary').filter({ hasText: 'Mark non-favorite algs as mistakes' });
-  await expect(favorites.getByRole('button')).toBeVisible();
-  expect(await favorites.evaluate(element => element.parentElement.open)).toBe(false);
-  await favorites.locator('input').check();
-  expect(await favorites.evaluate(element => element.parentElement.open)).toBe(false);
-  await favorites.getByRole('button').click();
-  expect(await favorites.evaluate(element => element.parentElement.open)).toBe(false);
-  await favorites.locator('span#favorite-mistakes-title').click();
-  expect(await favorites.evaluate(element => element.parentElement.open)).toBe(true);
   const summary = page.locator('summary').filter({ hasText: 'Hide distracting visuals' });
   await expect(summary.getByRole('button')).toBeVisible();
   await summary.getByRole('button').focus();
@@ -93,6 +88,14 @@ try {
   expect(await summary.evaluate(element => element.parentElement.open)).toBe(false);
   await page.getByRole('button', { name: 'Close options', exact: true }).click();
   await page.goto(`${base}/options/`);
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.getByRole('button', { name: 'Mistakes', exact: true }).click();
+  const favorites = page.getByRole('group', { name: /^Mark non-favorite algs as mistakes/ });
+  await favorites.getByRole('checkbox').first().check();
+  for (const checkbox of await favorites.getByRole('checkbox').all()) await expect(checkbox).toBeChecked();
+  await favorites.getByRole('checkbox').first().uncheck();
+  for (const checkbox of await favorites.getByRole('checkbox').all()) await expect(checkbox).not.toBeChecked();
+  await page.getByRole('button', { name: 'Import solves', exact: true }).click();
   const files = [
     { name: 'cubeast.csv', mimeType: 'text/csv', buffer: Buffer.from('id,date,dnf,time,solving_method\nsame,2026-01-01 00:00:00 UTC,false,12000,CFOP') },
     { name: 'acubemy.csv', mimeType: 'text/csv', buffer: Buffer.from('solve_id,date,total_time,analysis_type\nsame,2026-01-02T00:00:00Z,14000,CFOP') },
@@ -107,7 +110,7 @@ try {
   })));
   await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText(/Imported \d+ solves; skipped \d+ duplicates./, { timeout: 60000 });
   const recordings = await page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, read = db.transaction('solves').objectStore('solves').getAll();
@@ -142,7 +145,12 @@ try {
     await expect(replay.getByRole('slider')).toHaveAttribute('aria-valuenow', String(end));
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await replay.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
+      const layout = await replay.evaluate(dialog => ({
+        overflow: dialog.scrollWidth - dialog.clientWidth,
+        elements: [...dialog.querySelectorAll('*')].filter(element => element.getBoundingClientRect().right > dialog.getBoundingClientRect().right)
+          .slice(0, 8).map(element => ({ tag: element.tagName, class: element.className, text: element.textContent.slice(0, 100) })),
+      }));
+      expect(layout.overflow, JSON.stringify(layout.elements)).toBe(0);
       await expect(replay.locator('.replay-scramble').getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
     }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -152,10 +160,11 @@ try {
   await page.goto(`${base}/analyzer/`);
   await expect(page.getByRole('button', { name: 'Data', exact: true })).toBeEnabled({ timeout: 60000 });
   await expect(page.locator('canvas').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Records', exact: true }).click();
   const fastest = page.locator('.clickable-grid');
   await expect(fastest.getByRole('columnheader').nth(0)).toContainText('Time');
   await expect(fastest.getByRole('columnheader').nth(1)).toContainText('Full Step');
-  await expect(fastest.getByRole('columnheader')).toHaveCount(4);
+  await expect(fastest.getByRole('columnheader')).toHaveCount(3);
   for (const header of await fastest.getByRole('columnheader').all()) {
     await header.click(); await expect(header).toHaveAttribute('aria-sort', 'ascending');
     await header.click(); await expect(header).toHaveAttribute('aria-sort', 'descending');
@@ -169,7 +178,7 @@ try {
   await expect(favorite).toHaveAttribute('aria-pressed', 'false');
   await screenshot('Database');
   await page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, tx = db.transaction('solves', 'readwrite'), store = tx.objectStore('solves'), read = store.getAll();

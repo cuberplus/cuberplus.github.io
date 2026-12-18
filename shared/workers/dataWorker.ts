@@ -39,7 +39,7 @@ function chart() {
 }
 self.onmessage = (event: MessageEvent<(DataTask & { taskId?: number }) | WorkerInput | { type: 'remove'; ids: string[] } | { type: 'derived-ready'; requestId: number }>) => {
   if (event.data.type === 'derived-ready') { confirmed = sent.get(event.data.requestId); sent.clear(); return; }
-  if (event.data.type === 'remove') { removeResidentSolves(event.data.ids); return; }
+  if (event.data.type === 'remove') { const ids = event.data.ids; loading = loading.then(() => { removeResidentSolves(ids); }); return; }
   if (event.data.type === 'charts') {
     latest = event.data;
     if (!pending) { pending = true; void loading.then(() => setTimeout(chart, 0)); }

@@ -51,6 +51,7 @@ import {
     StepName,
 } from '../../smartcubeanalyzer/src/Models/Types';
 import type { WorkerInput } from '../../smartcubeanalyzer/src/Workers/chartWorker';
+import { computeAllChartData } from '../../smartcubeanalyzer/src/Workers/chartWorker';
 import { makeSolve, makeStep } from './testUtils';
 
 /** Charts that are built purely from per-step timings. */
@@ -132,6 +133,39 @@ test('histogram tooltip titles use integer seconds independently of time precisi
     await renderCharts([makeSolve({ time: 12.75 })], MethodName.CFOP);
     const histogram = screen.getByRole('region', { name: 'Count of Solves by How Long They Took' });
     expect(histogram.querySelector('[data-chart="bar"]')!.getAttribute('data-tooltip-title')).toBe('12s');
+});
+
+test.each(['cfop-small.csv', 'acubemy.csv'])('reloading %s details redraws charts without replacing the resident worker', async file => {
+    const csv = readFileSync(join(process.cwd(), 'smartcubeanalyzer', 'public', 'demo', file), 'utf8').split(/\r?\n/).slice(0, 33).join('\n');
+    const imported = parseCsv(csv, ',').filter(solve => solve.method === MethodName.CFOP && !solve.isCorrupt && !solve.dnf).slice(-5);
+    const compact = imported.map(solve => ({ ...solve, steps: [], recognitionTime: 0, executionTime: 0 }));
+    let resident = compact;
+    const worker = {
+        onmessage: null as ((event: MessageEvent) => void) | null,
+        postMessage: jest.fn((input: WorkerInput) => {
+            if (input.type !== 'charts') return;
+            const chartData = computeAllChartData({ ...input, solves: resident, recordSolves: resident });
+            worker.onmessage?.(new MessageEvent('message', { data: { requestId: input.requestId, chartData } }));
+        }),
+    };
+    const panel = React.createRef<ChartPanel>();
+    const props = { solves: compact, sourceSolves: compact, resident: worker as unknown as Worker, hasStepTimings: true,
+        steps: Const.MethodSteps[MethodName.CFOP], methodName: MethodName.CFOP, windowSize: 5,
+        pointsPerGraph: 20, goodTime: 15, badTime: 20, useLogScale: false, use4SegmentTiming: true };
+    const view = render(<ChartPanel ref={panel} {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+    const requests = worker.postMessage.mock.calls.length;
+    resident = imported;
+    const sourceSolves = [...compact];
+    view.rerender(<ChartPanel ref={panel} {...{ ...props, sourceSolves }} />);
+    await waitFor(() => expect(worker.postMessage.mock.calls.length).toBeGreaterThan(requests));
+    const charts = panel.current!.state.chartData!;
+    for (const chart of [charts.stepAverages, charts.runningRecognitionExecution, charts.ollCategory!]) {
+        expect(chart.datasets.some(series => series.data.some(value => typeof value === 'number' && value > 0))).toBe(true);
+    }
+    const refreshed = worker.postMessage.mock.calls.length;
+    view.rerender(<ChartPanel ref={panel} {...{ ...props, sourceSolves, solves: [...compact] }} />);
+    expect(worker.postMessage.mock.calls.length).toBe(refreshed);
 });
 
 describe('an Acubemy export viewed as Roux, which has no step timings', () => {

@@ -29,6 +29,6 @@ export function AverageDetails({ details, history, precision, view, close, title
 }) {
   const rows = useMemo(() => averageRows(details, history), [details, history]);
   const time = details.time === 'DNF' ? 'DNF' : details.time / 1000;
-  return <AverageDialog rows={rows} time={time} precision={precision} view={view} close={close} title={title} showDate={showDate}
+  return <AverageDialog rows={rows} time={time} precision={precision} view={view} close={close} title={title} showDate={showDate} metricContext={history}
     share={<ShareButton label={title ? 'Share solves' : 'Share average'} load={() => makeSnapshot(rows, time, title ? 'collection' : 'average')} />} />;
 }

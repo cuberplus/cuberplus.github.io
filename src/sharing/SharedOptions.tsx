@@ -8,7 +8,7 @@ export function SharedOptions({ disabled = false }: { disabled?: boolean } = {})
   const [files, setFiles] = useState<PublishedShare[] | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const id = useId(), blocked = disabled || busy;
   return <section className="cloud-backup-panel" aria-labelledby={`${id}-sharing`}>
-    <h3 id={`${id}-sharing`} className="h6 d-flex align-items-center">Shared solves <InfoTip>A public catalog in your Google Drive stores each distinct published solve once. Average links contain references, not duplicate recordings. Anyone with a link can download other catalog solves. Revoking a link keeps its solves public for reuse; Delete all shared data removes the catalog and every link. Downloaded copies cannot be recalled. Private backups are separate and unchanged. Connect the Google account used to publish.</InfoTip></h3>
+    <h3 id={`${id}-sharing`} className="h6 d-flex align-items-center">Shared solves <InfoTip>Links expose all solves in your public Drive catalog. Revoking a link keeps solves public. Delete all shared data removes every share, not downloaded copies or private backups. Use the same account.</InfoTip></h3>
     {!sharingConfigured() && <p role="status">Google Drive sharing is not configured on this site yet.</p>}
     <div className="d-flex flex-wrap gap-2 mb-3">
       <button className="btn btn-outline-primary" disabled={blocked || !sharingConfigured()} onClick={() => {

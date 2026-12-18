@@ -2,6 +2,15 @@ import { describe, expect, test } from '@jest/globals';
 import { FilterPanel } from '../../smartcubeanalyzer/src/Components/FilterPanel';
 import { CrossColor, MethodName, Solve, StepName } from '../../smartcubeanalyzer/src/Models/Types';
 
+test.each(['indices', 'records'] as const)('discards stale worker %s after the source loses solves', async field => {
+    const panel = new FilterPanel({ solves: [] }), state = panel.state;
+    await expect(panel['derived']({
+        indices: new Uint32Array(), records: new Uint32Array(), [field]: new Uint32Array([0]),
+        windowSize: 5, goodTime: 10, badTime: 30, exclusions: '', hasStepTimings: false
+    })).resolves.toBeUndefined();
+    expect(panel.state).toBe(state);
+});
+
 function makeStep(name: StepName, time: number) {
     return { name, time, executionTime: time * 0.7, recognitionTime: time * 0.3, preAufTime: 0, postAufTime: 0, turns: 5, tps: 5 / time, moves: '', case: '' };
 }
@@ -47,6 +56,24 @@ describe('FilterPanel.markAllLuckiness', () => {
         const solves = [makeSolve(stepTimes)];
         const marked = FilterPanel.markAllLuckiness(solves);
         expect(marked[0].isFullStep).toBe(true);
+    });
+
+    test.each(['U', "U U'", 'y U2 y\''])('an adjustment-only step is a skip despite positive timing: %s', moves => {
+        const solve = makeSolve(stepTimes);
+        solve.steps[6].moves = moves;
+        expect(FilterPanel.markAllLuckiness([solve])[0].isFullStep).toBe(false);
+    });
+
+    test('a step with relevant turns remains fullstep even with surrounding adjustments', () => {
+        const solve = makeSolve(stepTimes);
+        solve.steps[6].moves = "U R U R' U'";
+        expect(FilterPanel.markAllLuckiness([solve])[0].isFullStep).toBe(true);
+    });
+
+    test('older Acubemy adjustments use the recorded cross color', () => {
+        const solve = { ...makeSolve(stepTimes), source: 'acubemy' as const, date: new Date('2025-01-01') };
+        solve.steps[6].moves = 'D2';
+        expect(FilterPanel.markAllLuckiness([solve])[0].isFullStep).toBe(false);
     });
 
     test('marks not fullstep when a step has zero execution but positive total time', () => {

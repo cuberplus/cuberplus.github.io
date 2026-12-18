@@ -37,6 +37,7 @@ function openDataMenu() {
 beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('selected-session', 'Practice, "Summer"');
+    localStorage.setItem('timer-all-session-history', 'false');
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
     jest.clearAllMocks(); localData.mockReset().mockResolvedValue(own()); jest.mocked(readSolveIds).mockResolvedValue(['old', 'new']); jest.mocked(GetDemoData).mockResolvedValue(csv);
@@ -60,7 +61,7 @@ test('Analyzer receives the shared solve limit and updates without reloading its
     localStorage.removeItem('recent-solve-limit');
 });
 test('Analyzer receives session changes and the all-session option without reloading data', async () => {
-    localStorage.removeItem('timer-all-session-history');
+    localStorage.setItem('timer-all-session-history', 'false');
     function ChangeSession() {
         const { setSession, setAllSessions } = React.useContext(SettingsContext);
         return <><button onClick={() => setSession('Other')}>Other session</button><button onClick={() => setAllSessions(true)}>All sessions</button></>;
@@ -334,7 +335,7 @@ test.each([1, 2])('uploading %s CSV files selects every uploaded session without
     expect(filters.filteredSolves).toHaveLength(count * 2);
     expect(filters.recordSolves).toHaveLength(count * 2);
     expect(localStorage.getItem('selected-session')).toBe('Practice, "Summer"');
-    expect(localStorage.getItem('timer-all-session-history')).toBeNull();
+    expect(localStorage.getItem('timer-all-session-history')).toBe('false');
     act(() => mockFilterProps.onSessionsChange?.(['Uploaded'], false));
     openDataMenu();
     fireEvent.click(screen.getByRole('button', { name: 'My saved solves' }));

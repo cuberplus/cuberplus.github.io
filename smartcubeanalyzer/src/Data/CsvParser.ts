@@ -4,54 +4,10 @@ import { Solve, CrossColor, MethodName, Step, StepName } from "../Models/Types";
 import { firstF2LPair } from '../../../shared/cube/f2l';
 import { COLORS } from '../../../scrambler/src/cube/cube';
 import { memoize } from '../Helpers/memoize';
+import { AUF_MOVES, ROTATIONS, getAufMovesForSolve, isAdjustmentOnly, parseRecordedMoves, tokenizeMoves, type MoveTiming } from '../../../shared/cube/recordedMoves';
+export { AUF_MOVES, ROTATIONS, aufMovesForFace, getAufMovesForSolve, isAdjustmentOnly, parseRecordedMoves, tokenizeMoves, type MoveTiming } from '../../../shared/cube/recordedMoves';
 
-export const AUF_MOVES = new Set(['U', "U'", 'U2', "U2'", "U3", "U3'"]);
-export const ROTATIONS = new Set(['x', 'y', 'z'].flatMap(face => ['', "'", '2', "2'", '3', "3'"].map(suffix => face + suffix)));
-const ACUBEMY_AUF_REMAP_CUTOFF_UTC = new Date('2025-10-21T13:00:00.000Z');
-type FaceLetter = 'U' | 'D' | 'L' | 'R' | 'F' | 'B';
-
-export function aufMovesForFace(face: FaceLetter): Set<string> {
-    return new Set([face, `${face}'`, `${face}2`, `${face}2'`, `${face}3`, `${face}3'`]);
-}
-
-export function getAufMovesForSolve(solve: Pick<Solve, 'source' | 'date' | 'crossColor'>): Set<string> {
-    if (solve.source !== 'acubemy' || !(solve.date instanceof Date) || !(solve.date < ACUBEMY_AUF_REMAP_CUTOFF_UTC)) return AUF_MOVES;
-    const aufFace = ({ White: 'D', Yellow: 'U', Orange: 'R', Red: 'L', Green: 'B', Blue: 'F', Unknown: 'U' } as const)[solve.crossColor];
-    return aufMovesForFace(aufFace);
-}
-
-export type MoveTiming = { move: string; timestamp: number };
-
-/** Parses Cubeast format "U[100] R[200]" into MoveTiming[], filtering out rotations. */
-export function parseRecordedMoves(raw: string, includeRotations = false): MoveTiming[] {
-    const result: MoveTiming[] = [];
-    if (!raw) return result;
-    // One pass over the raw string: tokenizing it and slicing the digits out of every
-    // "[123]" allocated millions of throwaway strings on a full export.
-    const len = raw.length;
-    let i = 0;
-    while (i < len) {
-        while (i < len && raw.charCodeAt(i) <= 32) i++;
-        const start = i;
-        while (i < len && raw.charCodeAt(i) > 32) i++;
-        if (i === start || raw.charCodeAt(i - 1) !== 93) continue;
-        let open = i - 2;
-        let digits = 0;
-        for (let c = raw.charCodeAt(open); open > start && c !== 91; c = raw.charCodeAt(--open)) {
-            if (c < 48 || c > 57) { digits = -1; break; }
-            digits++;
-        }
-        if (digits <= 0 || open <= start || raw.charCodeAt(open) !== 91) continue;
-        let timestamp = 0;
-        for (let d = open + 1; d < i - 1; d++) timestamp = timestamp * 10 + (raw.charCodeAt(d) - 48);
-        const move = raw.slice(start, open);
-        const firstChar = move.charCodeAt(0) | 32;
-        // Only tokens starting with x/y/z can be rotations, so only they pay for the lookup.
-        if (!includeRotations && firstChar >= 120 && firstChar <= 122 && ROTATIONS.has(move.toLowerCase())) continue;
-        result.push({ move, timestamp });
-    }
-    return result;
-}
+export const luckinessChecked = new WeakSet<Solve>();
 
 export type StepSegments = { recognition: number; preAuf: number; coreExecution: number; postAuf: number };
 
@@ -131,13 +87,6 @@ function parseUtcDateTime(value: string): Date {
     return new Date(Date.UTC(
         +value.slice(0, 4), +value.slice(5, 7) - 1, +value.slice(8, 10),
         +value.slice(11, 13), +value.slice(14, 16), +value.slice(17, 19)));
-}
-
-// --- Shared helpers for Acubemy move parsing  ---
-
-export function tokenizeMoves(raw: string | undefined | null): string[] {
-    const normalized = raw?.trim().replace(/^"(.*)"$/, "$1").trim() ?? "";
-    return normalized ? normalized.split(/\s+/) : [];
 }
 
 const consolidationToken = memoize((token: string) => /^([RLUDFBrludfbMES]w?)(2'?|'?)$/.exec(token));
@@ -527,13 +476,22 @@ export function parseCsv(stringVal: string, splitter: string, keepRecording = fa
     const firstBreak = stringVal.indexOf("\n");
     const header = (firstBreak < 0 ? stringVal : stringVal.slice(0, firstBreak)).trim();
 
-    if (!header.includes("solve_id,date,total_time")) return parseCubeastCsv(stringVal, splitter, keepRecording);
-    const solves = parseAcubemyCsv(stringVal, splitter, keepRecording);
-    for (const solve of solves) for (const step of solve.steps) {
-        const turns = step.turns;
-        if (!consolidateStep(step)) continue;
-        solve.turns += step.turns - turns;
-        solve.tps = solve.time > 0 ? solve.turns / solve.time : 0;
+    const acubemy = header.includes("solve_id,date,total_time");
+    const solves = acubemy ? parseAcubemyCsv(stringVal, splitter, keepRecording) : parseCubeastCsv(stringVal, splitter, keepRecording);
+    for (const solve of solves) {
+        const auf = getAufMovesForSolve(solve), names = Const.MethodSteps[solve.method] ?? [];
+        for (let index = 0; index < solve.steps.length; index++) {
+            const step = solve.steps[index];
+            if (acubemy) {
+                const turns = step.turns;
+                if (consolidateStep(step)) {
+                    solve.turns += step.turns - turns;
+                    solve.tps = solve.time > 0 ? solve.turns / solve.time : 0;
+                }
+            }
+            if (solve.isFullStep && index < names.length && names.includes(step.name) && (step.executionTime === 0 || isAdjustmentOnly(step.moves, auf))) solve.isFullStep = false;
+        }
+        luckinessChecked.add(solve);
     }
     return solves;
 }

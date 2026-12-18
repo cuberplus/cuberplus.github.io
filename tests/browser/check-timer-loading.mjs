@@ -2,6 +2,10 @@ import { chromium, expect } from '@playwright/test';
 
 const base = process.env.SITE_URL ?? 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
+async function openGeneral(page) {
+  const general = page.getByRole('button', { name: 'General', exact: true });
+  if (await general.getAttribute('aria-expanded') === 'false') await general.click();
+}
 try {
   const context = await browser.newContext();
   await context.addInitScript(() => localStorage.setItem('theme', 'dark'));
@@ -60,6 +64,7 @@ try {
   const notifications = page.getByRole('button', { name: /^Dismiss (personal best|daily streak)$/ });
   while (await notifications.count()) await notifications.first().click();
   await page.getByRole('link', { name: 'Options', exact: true }).click();
+  await openGeneral(page);
   const allSessions = page.getByRole('checkbox', { name: 'Show all sessions', exact: true });
   await expect(allSessions).not.toBeChecked(); await allSessions.check();
   await page.getByRole('link', { name: 'Timer', exact: true }).click();
@@ -85,6 +90,7 @@ try {
   await expect(page.getByText('Connect your cube to retry this scramble.', { exact: true })).toBeVisible({ timeout: 10000 });
   await expect(page.getByRole('table', { name: 'Solve history' }).locator('tbody tr')).toHaveCount(2);
   await page.getByRole('link', { name: 'Options', exact: true }).click();
+  await openGeneral(page);
   await expect(page.getByRole('checkbox', { name: 'Show all sessions', exact: true })).not.toBeChecked();
   await page.getByRole('link', { name: 'Timer', exact: true }).click();
   await expect(page.getByRole('table', { name: 'Solve history' }).getByRole('columnheader', { name: 'Session', exact: true })).toHaveCount(0);
@@ -117,7 +123,7 @@ try {
   await expect(summaries.nth(0)).toContainText('Oriented edge');
   await expect(summaries.nth(1)).toContainText('Unoriented edge');
   for (const summary of await summaries.all()) await summary.click();
-  await expect(other.locator('.database-case')).toHaveCount(26);
+  await expect(other.locator('.database-case')).toHaveCount(75);
   expect(errors).toEqual([]);
   console.log('Passed: responsive startup, concurrent saves/deletions, replay/retry, all-session history and persistence, recording destination, PB history, and Other F2L groups.');
 } finally {

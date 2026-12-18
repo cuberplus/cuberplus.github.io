@@ -4,6 +4,7 @@ const base = process.env.SITE_URL ?? 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
   const context = await browser.newContext();
+  await context.addInitScript(() => localStorage.setItem('show-fluency', 'true'));
   const page = await context.newPage();
   const failedWorkers = [], workerURLs = [];
   page.on('requestfailed', request => {
@@ -77,24 +78,26 @@ try {
   await expect(simulate).toBeEnabled();
   await simulate.click();
   await expect(page.getByRole('table', { name: 'Solve history', exact: true }).locator('tbody tr')).toHaveCount(1, { timeout: 30000 });
+  await expect(page.getByRole('table', { name: 'Solve history', exact: true }).getByRole('button', { name: 'Fluency', exact: true })).toBeVisible();
+  await expect(page.locator('.timer-details')).not.toContainText('Fluency:');
   await expect(guided).toBeEnabled({ timeout: 30000 });
   expect(workerURLs.length).toBeGreaterThan(0);
   expect(failedWorkers).toEqual([]);
   console.log('Simulated cube generated a scramble, completed a solve, and prepared the next scramble without worker-entry failures.');
   await context.close();
 
-  const remote = await browser.newContext();
-  await remote.addInitScript(() => {
-    sessionStorage.setItem('cuberplus-developer-simulated-cube', 'true');
-    sessionStorage.setItem('cuberplus-developer-json-backup', 'true');
-  });
-  await remote.route(/https?:\/\/(?:cuberplus\.com|cuberplus\.test|localhost\.example\.com|192\.168\.1\.1)\//, async route => {
-    const url = new URL(route.request().url());
-    const response = await route.fetch({ url: `${base}${url.pathname}${url.search}` });
-    await route.fulfill({ response });
-  });
-  const remotePage = await remote.newPage();
   for (const origin of ['https://cuberplus.com', 'http://cuberplus.test', 'http://localhost.example.com', 'http://192.168.1.1']) {
+    const remote = await browser.newContext();
+    await remote.addInitScript(() => {
+      sessionStorage.setItem('cuberplus-developer-simulated-cube', 'true');
+      sessionStorage.setItem('cuberplus-developer-json-backup', 'true');
+    });
+    await remote.route(/https?:\/\/(?:cuberplus\.com|cuberplus\.test|localhost\.example\.com|192\.168\.1\.1)\//, async route => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: `${base}${url.pathname}${url.search}` });
+      await route.fulfill({ response });
+    });
+    const remotePage = await remote.newPage();
     await remotePage.goto(`${origin}/options/?section=developer`);
     await expect(remotePage.getByRole('heading', { name: 'Options', exact: true })).toBeVisible();
     await expect(remotePage.getByRole('button', { name: 'Developer options', exact: true })).toHaveCount(0);
@@ -104,9 +107,10 @@ try {
     await expect(remotePage.getByRole('button', { name: 'Export JSON' })).toHaveCount(0);
     await remotePage.getByRole('button', { name: 'Bluetooth cube setup', exact: true }).click({ force: true });
     await expect(remotePage.getByRole('button', { name: 'Try simulated cube' })).toHaveCount(0);
+    await remotePage.waitForLoadState('networkidle');
+    await remote.unrouteAll({ behavior: 'wait' });
+    await remote.close();
     console.log(`${origin}: developer controls absent, even with a direct query and pre-enabled session flags.`);
   }
-  await remote.unrouteAll({ behavior: 'wait' });
-  await remote.close();
   console.log('Developer previews and simulated cube work on localhost; developer options are hidden on other hosts.');
 } finally { await browser.close(); }

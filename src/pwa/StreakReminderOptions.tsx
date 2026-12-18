@@ -43,7 +43,7 @@ export function StreakReminderOptions() {
       const value = event.target.checked;
       try { localStorage.setItem('streak-reminders', String(value)); setEnabled(value); void configure(value); }
       catch { setStatus('This browser could not save the reminder preference.'); }
-    }} />Daily streak reminders</label><InfoTip>Off by default. Enable this option to allow notification permission; disable it to stop reminders. At most once per local day, if you have not done a solve and a sub-time streak is at risk. Supported installed PWAs can check after the app closes, without a server. We check from 6 PM onward, but the browser controls when or whether background checks run; delivery is not guaranteed. Safari and Firefox do not support periodic background sync.</InfoTip></div>
+    }} />Daily streak reminders</label><InfoTip>Off by default. Allow notifications for one reminder after 6 PM if a streak is at risk. Delivery depends on your browser; closed-app checks need a supported installed app. Turn off to stop reminders.</InfoTip></div>
     {enabled && status && <p className="small mt-2 mb-0" role="status">{status}</p>}
   </div>;
 }

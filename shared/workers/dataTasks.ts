@@ -8,8 +8,8 @@ import { latestSolves } from '../statistics/recent';
 import { cachedCases } from '../../timer/src/Data/analysisSnapshot';
 
 export type DataProgress = { processed: number; total: number; analyzed: number; skipped: number; failed: number; remainingMs: number | null };
-export type DataTask = { type: 'timeline'; solves: TimerSolve[] } | { type: 'session-stats'; values: Float64Array } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze' } |
-  { type: 'feedback'; solves: TimerSolve[] } | { type: 'mistakes'; ids: string[]; present: string[]; solve: TimerSolve };
+export type DataTask = { type: 'timeline'; solves: TimerSolve[] } | { type: 'session-stats'; values: Float64Array } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze'; onlyMissingFluency?: boolean } |
+  { type: 'upgrade-fluency' } | { type: 'feedback'; solves: TimerSolve[] } | { type: 'mistakes'; ids: string[]; present: string[]; solve: TimerSolve };
 export type DataResult = { averages: (number | undefined)[] } | { sessionStats: ReturnType<typeof sessionStatsFromValues> } | { blob: Blob } | { solves: Solve[] } | { unchanged: true } | { added: number; duplicates: number } | DataProgress | { analysis?: Solve };
 const feedback = new Map<string, Solve>();
 export let residentSolves: Solve[] = [];
@@ -130,7 +130,15 @@ export async function runDataTask(task: DataTask, progress: (value: DataProgress
     await persistAnalysis([task.solve], [analysis]);
     return { analysis };
   }
-  if (task.type === 'reanalyze') return (await import('../../timer/src/Analysis/analysis')).reanalyzeAllSolves(progress);
+  if (task.type === 'upgrade-fluency') {
+    const result = await (await import('../../timer/src/Analysis/analysis')).calculateMissingFluency(progress, true);
+    if (!result.failed) await (await import('../../timer/src/Data/storage')).completeFluencyUpgrade();
+    return result;
+  }
+  if (task.type === 'reanalyze') {
+    const analysis = await import('../../timer/src/Analysis/analysis');
+    return task.onlyMissingFluency ? analysis.calculateMissingFluency(progress) : analysis.reanalyzeAllSolves(progress);
+  }
   if (task.type === 'import') return (await import('../../timer/src/Data/csvImport')).importSolveCSVs(task.files, progress);
   const solves = task.type === 'parse' ? parseCsv('csv' in task ? task.csv : await task.file.text(), ',', true) : await (await import('../../timer/src/Analysis/analyzer-data')).readLocalAnalysis(task.solveLimit, task.sessions, task.resident);
   if (task.type === 'local' && task.resident && task.reuse && solves === residentSolves) return { unchanged: true };
@@ -140,7 +148,7 @@ export async function runDataTask(task: DataTask, progress: (value: DataProgress
   residentSolves = solves;
   return { solves: solves.map(solve => { const cases = cachedCases(solve); return task.resident ? { id: solve.id, time: solve.time, date: solve.date, endDate: solve.endDate, session: solve.session,
     source: solve.source, rawSource: solve.rawSource, rawSourceId: solve.rawSourceId, revision: solve.revision, dnf: solve.dnf, isCorrupt: solve.isCorrupt,
-    method: solve.method, scramble: solve.scramble, crossColor: solve.crossColor, turns: solve.turns, tps: solve.tps, inspectionTime: solve.inspectionTime, isFullStep: solve.isFullStep,
+    method: solve.method, scramble: solve.scramble, crossColor: solve.crossColor, turns: solve.turns, tps: solve.tps, inspectionTime: solve.inspectionTime, isFullStep: solve.isFullStep, fluency: solve.fluency, fluencyVersion: solve.fluencyVersion,
     firstF2LPair: solve.firstF2LPair, ollCase: cases ? cases.oll : getStep(solve, StepName.OLL)?.case, pllCase: cases ? cases.pll : getStep(solve, StepName.PLL)?.case,
     isMistake: false, recognitionTime: solve.recognitionTime, executionTime: solve.executionTime, preAufTime: solve.preAufTime, postAufTime: solve.postAufTime, steps: [] }
     : selected.has(solve) || task.type === 'parse' ? solve : { ...solve, steps: solve.steps.map(step => ({ ...step, moves: '' })), recording: undefined, mistakes: undefined }; }) };

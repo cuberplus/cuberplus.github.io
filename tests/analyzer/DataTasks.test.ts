@@ -45,3 +45,30 @@ test('resident previews defer scoring to chart preparation without changing its 
     const original = await runDataTask({ type: 'parse', csv, solveLimit: 0 });
     expect(original).toEqual({ solves: prepared });
 });
+
+test('resident deletions wait for an in-flight load so deleted solves cannot return', async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'self');
+    let finishRead!: (csv: string) => void, finishTask!: () => void;
+    const text = new Promise<string>(resolve => { finishRead = resolve; });
+    const completed = new Promise<void>(resolve => { finishTask = resolve; });
+    const file = new File([], 'pending.csv', { type: 'text/csv' });
+    Object.defineProperty(file, 'text', { value: () => text });
+    const worker: { onmessage: ((event: MessageEvent) => void) | null; postMessage(message: { taskId?: number; result?: object }): void } = {
+        onmessage: null,
+        postMessage(message) { if (message.taskId === 991 && message.result) finishTask(); }
+    };
+    Object.defineProperty(globalThis, 'self', { value: worker, configurable: true });
+    try {
+        await import('../../shared/workers/dataWorker');
+        worker.onmessage?.(new MessageEvent('message', { data: { type: 'parse', taskId: 991, file, resident: true } }));
+        await Promise.resolve();
+        worker.onmessage?.(new MessageEvent('message', { data: { type: 'remove', ids: ['cubeast:deleted'] } }));
+        finishRead('id,date,dnf,time,solving_method\ncubeast:deleted,2026-01-01 12:00:00 UTC,false,12000,CFOP\ncubeast:kept,2026-01-02 12:00:00 UTC,false,13000,CFOP');
+        await completed;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(residentSolves.map(solve => solve.id)).toEqual(['cubeast:kept']);
+    } finally {
+        if (previous) Object.defineProperty(globalThis, 'self', previous);
+        else Reflect.deleteProperty(globalThis, 'self');
+    }
+});

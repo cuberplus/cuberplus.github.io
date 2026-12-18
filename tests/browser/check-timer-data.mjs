@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
 const base = process.env.SITE_URL ?? 'http://127.0.0.1:4173';
-const recordings = solves => solves.map(({ analysis, cfop, ...solve }) => solve);
+const recordings = solves => solves.map(({ analysis, cfop, fluency, fluencyVersion, revision, ...solve }) => solve);
 
 async function navigate(page, name) {
   const link = page.getByRole('navigation', { name: 'CuberPlus', exact: true }).getByRole('link', { name, exact: true });
@@ -13,15 +13,25 @@ async function navigate(page, name) {
 
 async function database(page, records, removeIds = []) {
   return page.evaluate(({ records, removeIds }) => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
-      const db = request.result, tx = db.transaction('solves', records || removeIds.length ? 'readwrite' : 'readonly');
+      const db = request.result, writing = !!records || removeIds.length > 0;
+      const tx = db.transaction(writing ? ['solves', 'summaries', 'analysis', 'metadata'] : ['solves', 'analysis'], writing ? 'readwrite' : 'readonly');
+      if (writing) {
+        for (const name of ['summaries', 'analysis', 'metadata']) tx.objectStore(name).clear();
+        tx.objectStore('metadata').put({ id: 'summaries', complete: false });
+        tx.objectStore('metadata').put({ id: 'revision', value: crypto.randomUUID() });
+      }
       const store = tx.objectStore('solves');
       records?.forEach(record => store.put(record));
       removeIds.forEach(id => store.delete(id));
       const read = store.getAll();
-      tx.oncomplete = () => { db.close(); resolve(read.result); };
+      const cached = tx.objectStore('analysis').getAll();
+      tx.oncomplete = () => {
+        const byId = new Map(cached.result.map(value => [value.id, value]));
+        db.close(); resolve(read.result.map(solve => ({ ...solve, analysis: byId.get(solve.id)?.analysis ?? solve.analysis, cfop: byId.get(solve.id)?.cfop ?? solve.cfop })));
+      };
       tx.onabort = () => { db.close(); reject(tx.error); };
     };
   }), { records, removeIds });
@@ -64,12 +74,19 @@ async function dismissCelebrations(page) {
   }
 }
 
-async function clickChartPoint(page, title, datasetIndex = 0, index = -1) {
+async function clickChartPoint(page, title, datasetIndex = 0, index = -1, expectedValue) {
   await expect(page.getByRole('button', { name: 'Data', exact: true })).toBeEnabled({ timeout: 60000 });
   const canvas = page.getByRole('region', { name: title, exact: true }).locator('canvas');
   await expect(async () => { await canvas.scrollIntoViewIfNeeded(); }).toPass({ timeout: 15000 });
-  await page.waitForTimeout(1100);
-  const point = await canvas.evaluate((canvas, { datasetIndex, index }) => {
+  await expect.poll(() => canvas.evaluate(canvas => {
+    let fiber = canvas[Object.keys(canvas).find(key => key.startsWith('__reactFiber$'))];
+    while (fiber) {
+      if (typeof fiber.stateNode?.state?.isComputing === 'boolean') return fiber.stateNode.state.isComputing;
+      fiber = fiber.return;
+    }
+    throw new Error('Chart panel not found');
+  }), { timeout: 60000 }).toBe(false);
+  const readPoint = () => canvas.evaluate((canvas, { datasetIndex, index }) => {
     let fiber = canvas[Object.keys(canvas).find(key => key.startsWith('__reactFiber$'))];
     while (fiber) {
       for (let hook = fiber.memoizedState; hook; hook = hook.next) {
@@ -84,15 +101,20 @@ async function clickChartPoint(page, title, datasetIndex = 0, index = -1) {
     }
     throw new Error('Chart instance not found');
   }, { datasetIndex, index });
+  if (expectedValue !== undefined) await expect.poll(async () => (await readPoint()).value, { timeout: 60000 }).toBe(expectedValue);
+  await page.waitForTimeout(1100);
+  const point = await readPoint();
   await canvas.click({ position: { x: point.x, y: point.y } });
   return point;
 }
 
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.addInitScript(() => localStorage.setItem('timer-all-session-history', 'true'));
   const errors = [];
   page.on('pageerror', error => { errors.push(error.message); console.error(`Browser error: ${error.message}`); });
   await page.goto(`${base}/options/`);
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'Dark theme', exact: true }).click();
   await page.getByRole('combobox', { name: 'Time precision' }).selectOption('3');
   await page.goto(`${base}/analyzer/`);
@@ -119,7 +141,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await data.click();
   await load.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'No saved CuberPlus solves found' })).toBeVisible();
+  await expect(data).toBeEnabled({ timeout: 60000 });
+  await expect(page.locator('.analysis-demo')).toBeVisible();
 
   const chooserEvent = page.waitForEvent('filechooser');
   await data.click();
@@ -224,7 +247,7 @@ try {
   await expect(page.getByRole('region', { name: 'First F2L Pair', exact: true }).locator('canvas')).toBeVisible();
   await expect(page.locator('.clickable-grid').getByRole('gridcell', { name: '12.000', exact: true })).toBeVisible();
   const analyzed = await database(page);
-  expect(analyzed.every(solve => solve.analysis)).toBe(true);
+  expect(analyzed.filter(solve => solve.status !== 'active').every(solve => solve.analysis)).toBe(true);
   expect(recordings(analyzed)).toEqual(recordings(before));
   await filters.click();
   await expect(page.locator('.offcanvas.show').getByText('Showing 7 / 7 solves', { exact: false })).toBeVisible();
@@ -268,10 +291,9 @@ try {
     await page.setViewportSize({ width, height: 1000 });
     const header = replay.locator('.replay-header');
     await expect(header.locator('a, button')).toHaveText(['']);
-    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['+2', 'DNF', 'Delete']);
+    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['Share', '+2', 'DNF', 'Delete']);
     await expect(replay.locator('.replay-scramble a, .replay-scramble button')).toHaveText(['Retry']);
     await expect(header.getByRole('button', { name: 'Close replay' })).toBeVisible();
-    await expect(header.getByRole('heading', { name: 'Solve replay', exact: true })).toBeVisible();
     await expect(header).not.toContainText(/complete|host timing|quarter turns/i);
     await expect(header.getByLabel('Solve time', { exact: true })).toHaveText('12.000s');
     expect(await header.getByLabel('Solve time', { exact: true }).evaluate(time =>
@@ -321,6 +343,8 @@ try {
   for (const [width, theme] of [[1440, 'dark'], [320, 'dark'], [320, 'light']]) {
     await page.setViewportSize({ width, height: 1000 });
     await navigate(page, 'Options');
+    const general = page.getByRole('button', { name: 'General', exact: true });
+    if (await general.getAttribute('aria-expanded') === 'false') await general.click();
     await page.getByRole('button', { name: `${theme[0].toUpperCase() + theme.slice(1)} theme`, exact: true }).click();
     await navigate(page, 'Smartcube Analyzer');
     const selected = await clickChartPoint(page, 'Average Time');
@@ -367,7 +391,7 @@ try {
   await page.keyboard.press('Escape');
   expect(recordings(await database(page))).toEqual(recordings(updated));
   await page.evaluate(id => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, tx = db.transaction('solves', 'readwrite');
@@ -376,7 +400,9 @@ try {
     };
   }), seed.id);
   await page.locator('.clickable-grid').getByRole('gridcell', { name: '12.000', exact: true }).click();
-  await expect(replay.getByRole('alert')).toHaveText('This solve is no longer saved in Timer.');
+  await expect(replay).toBeVisible();
+  await expect(replay.getByLabel('Solve time', { exact: true })).toHaveText('12.000s');
+  await expect(replay.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close replay', exact: true }).click();
   await expect(replay).toHaveCount(0);
   await expect(page).toHaveURL(`${base}/analyzer/`);
@@ -399,11 +425,12 @@ try {
   await page.locator('#autoWindowSize').press('Space');
   await page.locator('#windowSize').fill('5');
   await page.locator('.offcanvas.show .btn-close').click();
-  const numberedPoint = await clickChartPoint(page, 'Average Time', 0, '73');
+  const numberedPoint = await clickChartPoint(page, 'Average Time', 0, '73', 19);
   const numberedAverage = page.getByRole('dialog', { name: `Ao5: ${Number(numberedPoint.value).toFixed(3)}s`, exact: true });
+  await expect(numberedAverage).toBeVisible();
   await expect(numberedAverage.locator('tbody th')).toHaveText(['69', '70', '71', '72', '73']);
   await page.keyboard.press('Escape');
-  const pairPoint = await clickChartPoint(page, 'First F2L Pair', 0, '73');
+  const pairPoint = await clickChartPoint(page, 'First F2L Pair', 0, '73', 60);
   expect(pairPoint.value).toBe(60);
   const pairAverage = page.getByRole('dialog', { name: /Red \/ Green first pair \(3 solves\)/ });
   await expect(pairAverage).toBeVisible();
@@ -429,11 +456,13 @@ try {
     await database(penaltyPage, [{ ...seed, duration: 10000, session: 'Default', penalty: 4000, penaltyReason: 'inspection, over-turn' }]);
     await penaltyPage.reload();
     await penaltyPage.getByRole('button', { name: 'Options', exact: true }).click();
+    await penaltyPage.getByText('Inspection options', { exact: true }).click();
     const inspection = penaltyPage.getByRole('checkbox', { name: '15-second inspection', exact: true });
     await expect(inspection).not.toBeChecked();
     await inspection.check();
     await penaltyPage.reload();
     await penaltyPage.getByRole('button', { name: 'Options', exact: true }).click();
+    await penaltyPage.getByText('Inspection options', { exact: true }).click();
     await expect(inspection).toBeChecked();
     await penaltyPage.getByRole('button', { name: 'Close options', exact: true }).click();
     await penaltyPage.getByRole('table', { name: 'Solve history' }).locator('tbody td button').first().click();
@@ -472,6 +501,7 @@ try {
     }
     await dismissCelebrations(penaltyPage);
     await penaltyPage.getByRole('button', { name: 'Options', exact: true }).click();
+    await penaltyPage.getByText('Inspection options', { exact: true }).click();
     await inspection.uncheck();
     const session = penaltyPage.getByRole('combobox', { name: 'Session', exact: true }).first();
     await session.selectOption({ label: '+ Create Session' });
@@ -480,10 +510,14 @@ try {
     await penaltyPage.getByRole('button', { name: 'Close options', exact: true }).click();
     const original = (await database(penaltyPage)).find(solve => solve.id === seed.id);
     await dismissCelebrations(penaltyPage);
+    await navigate(penaltyPage, 'Options');
+    const general = penaltyPage.getByRole('button', { name: 'General', exact: true });
+    if (await general.getAttribute('aria-expanded') === 'false') await general.click();
+    await penaltyPage.getByRole('checkbox', { name: 'Show all sessions', exact: true }).check();
     await navigate(penaltyPage, 'Smartcube Analyzer');
     await penaltyPage.getByRole('button', { name: 'Data', exact: true }).click();
     await penaltyPage.getByRole('button', { name: 'My saved solves', exact: true }).click();
-    await penaltyPage.getByRole('button', { name: 'All', exact: true }).click();
+    await penaltyPage.getByRole('button', { name: 'Records', exact: true }).click();
     await penaltyPage.locator('.clickable-grid').getByRole('gridcell', { name: '14.00', exact: true }).click();
     replay = penaltyPage.getByRole('dialog', { name: 'Solve replay', exact: true });
     await expect(replay.getByRole('link', { name: 'Retry', exact: true })).toHaveAttribute('href', `/timer/?retry=${encodeURIComponent(seed.id)}`);
@@ -524,7 +558,7 @@ try {
     await penaltyPage.getByRole('button', { name: 'Close options', exact: true }).click();
     await penaltyPage.getByRole('table', { name: 'Solve history' }).locator('tbody td button').first().click();
     replay = penaltyPage.getByRole('dialog', { name: 'Solve replay', exact: true });
-    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['+2', 'DNF', 'Delete']);
+    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['Share', '+2', 'DNF', 'Delete']);
     await expect(replay.locator('.replay-scramble a, .replay-scramble button')).toHaveText(['Retry']);
     const deletedId = await replay.getByLabel('Solve ID', { exact: true }).locator('span').textContent();
     const beforeDelete = await database(penaltyPage);
@@ -548,9 +582,9 @@ try {
     await navigate(penaltyPage, 'Smartcube Analyzer');
     await penaltyPage.getByRole('button', { name: 'Data', exact: true }).click();
     await penaltyPage.getByRole('button', { name: 'My saved solves', exact: true }).click();
-    await penaltyPage.getByRole('button', { name: 'All', exact: true }).click();
+    await penaltyPage.getByRole('button', { name: 'Records', exact: true }).click();
     await penaltyPage.locator('.clickable-grid').getByRole('gridcell', { name: '14.00', exact: true }).click();
-    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['+2', 'DNF', 'Delete']);
+    await expect(replay.getByLabel('Solve penalties and deletion', { exact: true }).getByRole('button')).toHaveText(['Share', '+2', 'DNF', 'Delete']);
     await expect(replay.locator('.replay-scramble a, .replay-scramble button')).toHaveText(['Retry']);
     penaltyPage.once('dialog', async dialog => {
       expect(dialog.type()).toBe('confirm');

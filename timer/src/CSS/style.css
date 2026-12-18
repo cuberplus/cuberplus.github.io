@@ -24,7 +24,8 @@ details[open] > .visuals-summary::after { transform: rotate(225deg); }
 .timer-hero twisty-player { height: 160px !important; }
 .timer-feedback { margin-block-start: .75rem; font-size: .9rem; }
 .timer-feedback > section { margin-block-start: 0 !important; }
-.timer-summary { display: flex; align-items: stretch; gap: 1rem; }
+.timer-summary { display: flex; align-items: stretch; gap: 1.5rem; }
+.timer-records thead th { vertical-align: middle; }
 .timer-records { flex: 1 1 0; min-inline-size: 0; }
 .timer-records .table { margin-bottom: 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .metric-trend { display: inline-block; inline-size: 1em; block-size: 1em; margin-inline-start: .5em; vertical-align: -.125em; fill: currentColor; }
@@ -32,7 +33,7 @@ details[open] > .visuals-summary::after { transform: rotate(225deg); }
 .metric-trend--slower { color: var(--bs-danger-text-emphasis); }
 .metric-trend--equal { color: #808080; }
 .timer-panel.ready { border-color: var(--cp-accent); }
-.timer-details { display: flex; align-items: center; justify-content: center; }
+.timer-details { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: center; }
 .timer-panel > .scramble { position: relative; min-height: 2.5rem; padding-right: 3rem; font-size: calc(1rem * var(--cp-scramble-scale, 1)); }
 .scramble-refresh { position: absolute; top: 0; right: 0; width: 2.5rem; height: 2.5rem; display: inline-flex; align-items: center; justify-content: center; }
 .scramble-solving .scramble-content { visibility: hidden; }
@@ -117,7 +118,7 @@ th[aria-sort="descending"] .history-sort::after { border-top: 6px solid currentC
 @media (max-width: 575px) {
   .timer-summary { display: block; }
   .timer-records, .timer-recent { padding: 0; background: transparent; border: 0; border-radius: 0; }
-  .timer-recent { display: block; margin-block-start: 10px; }
+  .timer-recent { display: block; margin-block-start: 1.5rem; }
   .timer-recent-heading { margin-block-end: .5rem; }
   .recent-times { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: none; gap: 6px; }
   .recent-times .btn { padding: 8px 2px; min-height: 44px; }

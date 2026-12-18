@@ -15,9 +15,12 @@ import { TOOLTIPS } from '../../../shared/tooltips';
 import { StreakReminderOptions } from '../../pwa/StreakReminderOptions';
 import { DeveloperOptions } from '../../developer/DeveloperOptions';
 import { isLocalHost } from '../../developer/local';
+import { FluencyOptions } from './FluencyOptions';
+
+const themeLabel = (value: Theme) => value.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
 
 export default function Options() {
-  const { theme, setTheme, precision, setPrecision, solveLimit, setSolveLimit, allSessions, setAllSessions, error, showMinutes, setShowMinutes, fontSize, setFontSize, disabledMistakes, setDisabledMistakes, highlightAura, setHighlightAura } = useContext(SettingsContext);
+  const { theme, setTheme, precision, setPrecision, solveLimit, setSolveLimit, allSessions, setAllSessions, error, showMinutes, setShowMinutes, fontSize, setFontSize, disabledMistakes, setDisabledMistakes, highlightAura, setHighlightAura, highlightUnsolved, setHighlightUnsolved } = useContext(SettingsContext);
   const themes = Object.keys(themeColors) as Theme[];
   const nextTheme = (offset: number) => setTheme(themes[(themes.indexOf(theme) + offset + themes.length) % themes.length]);
   return <div className="cuberplus-page options-page">
@@ -32,8 +35,9 @@ export default function Options() {
           <button className="btn btn-outline-secondary" aria-label="Previous theme" onClick={() => nextTheme(-1)}>&#10094;</button>
           <div className="theme-preview" data-theme={theme} role="group" aria-roledescription="slide" aria-label={`${themes.indexOf(theme) + 1} of ${themes.length}`}>
             <div className="theme-preview-swatches" aria-hidden="true"><i /><i /><i /></div>
-            <strong aria-live="polite">{theme[0].toUpperCase() + theme.slice(1)}</strong>
-            <div className="theme-dots">{themes.map(value => <button key={value} aria-label={`${value[0].toUpperCase() + value.slice(1)} theme`} aria-pressed={value === theme} onClick={() => setTheme(value)} />)}</div>
+            <strong aria-live="polite">{themeLabel(theme)}</strong>
+            <div className="theme-dots">{themes.map(value => <button key={value} aria-label={`${themeLabel(value)} theme`} aria-pressed={value === theme} onClick={() => setTheme(value)} />)}</div>
+            {theme === 'clown-poker' && <a className="theme-font-credit" href="https://managore.itch.io/m6x11" target="_blank" rel="noopener noreferrer">m6x11plus font by Daniel Linssen</a>}
           </div>
           <button className="btn btn-outline-secondary" aria-label="Next theme" onClick={() => nextTheme(1)}>&#10095;</button>
         </div>
@@ -54,6 +58,9 @@ export default function Options() {
       </fieldset>
       <fieldset className="options-general-group">
       <legend>History</legend>
+      <FluencyOptions />
+      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="highlight-unsolved"><input id="highlight-unsolved" type="checkbox" className="form-check-input" checked={highlightUnsolved} aria-describedby="highlight-unsolved-help" onChange={event => setHighlightUnsolved(event.target.checked)} />Highlight solves that end unsolved</label>
+        <InfoTip id="highlight-unsolved-help">{TOOLTIPS.options.highlightUnsolved}</InfoTip></div>
       <SolveLimit value={solveLimit} change={setSolveLimit} />
       <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="all-sessions"><input id="all-sessions" type="checkbox" className="form-check-input" checked={allSessions} aria-describedby="all-sessions-help" onChange={event => setAllSessions(event.target.checked)} />Show all sessions</label>
         <InfoTip id="all-sessions-help">{TOOLTIPS.options.allSessions}</InfoTip></div>

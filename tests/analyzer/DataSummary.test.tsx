@@ -16,7 +16,7 @@ test('demo status stays compact and visible even after an old warning was dismis
     const view = render(<FilterPanel solves={solves} source="Demo: Dev Solves" />);
     expect(screen.getByText('Demo', { exact: true }).className).toBe('analysis-demo');
     expect(screen.queryByRole('alert')).toBeNull();
-    fireEvent.focus(screen.getByRole('button', { name: /^Demo: Dev Solves\./ }));
+    fireEvent.focus(screen.getByRole('button', { name: /^Demo data is temporary\./ }));
     expect((await screen.findByRole('tooltip')).textContent).toContain('Your saved solves are unchanged.');
     view.rerender(<FilterPanel solves={solves} source="Temporary CSV preview" />);
     expect(screen.queryByText('Demo', { exact: true })).toBeNull();

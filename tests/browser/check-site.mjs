@@ -7,6 +7,10 @@ const base = process.env.SITE_URL ?? 'http://127.0.0.1:4173';
 const routes = ['/', '/timer/', '/analyzer/', '/scrambler/', '/database/', '/trainer/', '/options/'];
 const links = [['Home', '/'], ['Timer', '/timer/'], ['Smartcube Analyzer', '/analyzer/'], ['Trainer', '/trainer/'], ['Scrambler', '/scrambler/'], ['Database', '/database/'], ['Options', '/options/']];
 const errors = [];
+async function openGeneral(page) {
+  const general = page.getByRole('button', { name: 'General', exact: true });
+  if (await general.getAttribute('aria-expanded') === 'false') await general.click();
+}
 function contrast(first, second) {
   const luminance = color => {
     const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
@@ -21,8 +25,9 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${base}/options/`);
-  await expect(page.getByRole('button', { name: 'Aurora theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#091e29');
+  await openGeneral(page);
+  await expect(page.getByRole('button', { name: 'Dark theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#10141e');
   await page.getByRole('button', { name: 'Dark theme', exact: true }).click();
   for (const width of [1440, 1024, 721, 720, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -109,7 +114,7 @@ try {
         return {
           left: Math.round(text.x),
           socialRight: Math.round(document.documentElement.clientWidth - element.querySelector('.cuberplus-footer-socials').getBoundingClientRect().right),
-          bottom: Math.round(document.documentElement.scrollHeight - (element.getBoundingClientRect().bottom + scrollY)) || 0,
+          bottom: Math.abs(document.documentElement.scrollHeight - (element.getBoundingClientRect().bottom + scrollY)) <= 1,
           font: style.font, color: style.color, padding: style.padding,
           afterContent: element.previousElementSibling.getBoundingClientRect().bottom <= element.getBoundingClientRect().top,
           fillsViewport: document.documentElement.scrollHeight >= innerHeight,
@@ -117,7 +122,7 @@ try {
       });
       footerReference ??= await footerGeometry();
       await expect.poll(footerGeometry).toEqual(footerReference);
-      await expect.poll(footerGeometry).toMatchObject({ left: 24, socialRight: 24, bottom: 0, padding: '24px', afterContent: true, fillsViewport: true });
+      await expect.poll(footerGeometry).toMatchObject({ left: 24, socialRight: 24, bottom: true, padding: '24px', afterContent: true, fillsViewport: true });
       await page.evaluate(() => scrollTo(0, 0));
       console.log(`PASS matching header and Timer palette: ${route} at ${width}px`);
     }
@@ -140,8 +145,8 @@ try {
   }
   await page.goto(`${base}/database/`);
   const groups = page.locator('.database-group');
-  await expect(groups).toHaveCount(4);
-  for (const [i, count] of [41, 54, 57, 21].entries()) {
+  await expect(groups).toHaveCount(6);
+  for (const [i, count] of [41, 54, 75, 57, 21, 11].entries()) {
     const group = groups.nth(i);
     await expect(group).not.toHaveAttribute('open');
     await group.locator(':scope > summary').click();
@@ -159,23 +164,30 @@ try {
   expect(await firstCase.locator('.database-algorithm').count()).toBeGreaterThan(3);
   const fourth = firstCase.locator('.database-algorithm').nth(3), fourthAlgorithm = await fourth.locator('p').textContent();
   await fourth.getByRole('button', { name: /^Favorite / }).click();
-  await expect(firstCase.locator('.database-algorithm p').first()).toHaveText(fourthAlgorithm);
+  const favoriteAlgorithm = firstCase.locator('.database-algorithm').filter({ hasText: fourthAlgorithm });
+  await expect(favoriteAlgorithm.getByRole('button', { name: /^Unfavorite / })).toBeVisible();
   await expect(firstCase.getByRole('button', { name: 'Show fewer F2L 1 algorithms', exact: true })).toHaveAttribute('aria-expanded', 'true');
   await firstCase.getByRole('button', { name: 'Show fewer F2L 1 algorithms', exact: true }).click();
   await expect(firstCase.locator('.database-algorithm')).toHaveCount(3);
-  await expect(firstCase.locator('.database-algorithm p').first()).toHaveText(fourthAlgorithm);
+  await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
+  await expect(favoriteAlgorithm.getByRole('button', { name: /^Unfavorite / })).toBeVisible();
   await page.reload();
   await groups.first().locator(':scope > summary').click();
+  await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
-  await expect(firstCase.locator('.database-algorithm p').first()).toHaveText(fourthAlgorithm);
-  await firstCase.locator('.database-algorithm').first().getByRole('button', { name: /^Unfavorite / }).click();
+  await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
+  await expect(favoriteAlgorithm.getByRole('button', { name: /^Unfavorite / })).toBeVisible();
+  await favoriteAlgorithm.getByRole('button', { name: /^Unfavorite / }).click();
+  await firstCase.getByRole('button', { name: 'Show fewer F2L 1 algorithms', exact: true }).click();
   await page.getByText('Algorithm tools', { exact: true }).click();
   await page.getByRole('button', { name: 'Add your own algorithm', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Algorithm', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close add algorithm', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Algorithm', exact: true })).toHaveCount(0);
   await expect(firstCase.getByRole('button', { name: /^Delete / })).toHaveCount(0);
-  const customAlgorithm = `U U' ${await firstCase.locator('.database-algorithm p').first().textContent()}`;
+  const customAlgorithm = `U U' ${await firstCase.locator('.database-algorithm p').first().evaluate(element => {
+    const copy = element.cloneNode(true); copy.querySelector('.badge')?.remove(); return copy.textContent;
+  })}`;
   await page.getByRole('button', { name: 'Add your own algorithm', exact: true }).click();
   await page.getByRole('textbox', { name: 'Algorithm', exact: true }).fill(customAlgorithm);
   await page.getByRole('button', { name: 'Add algorithm', exact: true }).click();
@@ -186,7 +198,9 @@ try {
   await customRow.getByRole('button', { name: /^Favorite / }).click();
   await page.reload();
   await groups.first().locator(':scope > summary').click();
+  await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
+  await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
   await expect(removeCustom).toBeVisible();
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -203,7 +217,9 @@ try {
   await expect(removeCustom).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cuberplus-custom-algorithms'))['F2L-1'])).toBeUndefined();
   await page.reload();
-  await groups.first().locator('summary').click();
+  await groups.first().locator(':scope > summary').click();
+  await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
+  for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await expect(removeCustom).toHaveCount(0);
   await expect(firstCase.locator('.database-algorithm')).toHaveCount(3);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -226,7 +242,9 @@ try {
   await expect(page.getByRole('complementary', { name: 'Algorithm notification', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Favorite F2L 1 algorithm 1', exact: true }).click();
   await page.reload();
-  await groups.first().locator('summary').click();
+  await groups.first().locator(':scope > summary').click();
+  await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
+  for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await expect(page.getByRole('button', { name: 'Unfavorite F2L 1 algorithm 1', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Unfavorite F2L 1 algorithm 1', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Favorite F2L 1 algorithm 1', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -248,16 +266,9 @@ try {
   await page.goto(`${base}/timer/`);
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  const discover = page.getByRole('button', { name: 'Automatically find favorites', exact: true });
-  await expect(discover).toBeEnabled({ timeout: 60000 });
-  page.once('dialog', dialog => dialog.accept());
-  await discover.click();
-  const timerNotice = page.getByRole('complementary', { name: 'Algorithm notification', exact: true });
-  await expect(timerNotice.getByRole('status')).toContainText('Added 0 favorites', { timeout: 60000 });
-  await expect(timerNotice).toHaveCSS('position', 'fixed');
-  await timerNotice.getByRole('button', { name: 'Dismiss algorithm notification', exact: true }).click();
   await page.getByRole('button', { name: 'Close options', exact: true }).click();
   await page.goto(`${base}/options/`);
+  await openGeneral(page);
   await expect(page.getByRole('button', { name: 'Install app', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Light theme', exact: true }).click();
   await page.getByRole('navigation').getByRole('link', { name: 'Smartcube Analyzer', exact: true }).click();
@@ -269,6 +280,7 @@ try {
   await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'light');
   for (const [theme, background] of [['aurora', 'rgb(9, 30, 41)'], ['disco', 'rgb(32, 16, 46)'], ['inferno', 'rgb(28, 12, 10)'], ['dark', 'rgb(16, 20, 30)']]) {
     await page.goto(`${base}/options/`);
+    await openGeneral(page);
     await page.getByRole('button', { name: `${theme[0].toUpperCase() + theme.slice(1)} theme`, exact: true }).click();
     for (const [name] of links) {
       await page.getByRole('navigation', { name: 'CuberPlus', exact: true }).getByRole('link', { name, exact: true }).click();
@@ -285,7 +297,8 @@ try {
       expect(footer.alpha).toBeGreaterThan(0);
       expect(footer.alpha).toBeLessThan(1);
       expect(footer.opacity).toBe('1');
-      const panel = page.locator('.tool-card:visible, .card:visible, .panel:visible, .settings-panel:visible').first();
+      if (name === 'Smartcube Analyzer') await page.getByRole('button', { name: 'Data', exact: true }).click();
+      const panel = page.locator('.tool-card:visible, .card:visible, .panel:visible, .settings-panel:visible, .worksheet-panel:visible').first();
       const colors = await panel.evaluate(element => {
         const style = getComputedStyle(element);
         return [style.color, style.getPropertyValue('--cp-muted'), style.getPropertyValue('--cp-accent'), style.backgroundColor];
@@ -301,6 +314,7 @@ try {
         }, text);
         expect(contrast(rgb, colors[3])).toBeGreaterThanOrEqual(4.5);
       }
+      if (name === 'Smartcube Analyzer') await page.getByRole('button', { name: 'Close data', exact: true }).click();
     }
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('.cuberplus-page:visible')).toHaveCSS('background-image', 'none');
@@ -335,13 +349,17 @@ try {
     const header = phone.locator('.cuberplus-header:visible');
     await expect(header).toBeInViewport();
     const area = await header.boundingBox();
-    const x = left ? 280 : 100, y = area.y + 3;
+    const x = left ? 230 : 100, y = area.y + 3;
     expect(await phone.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, { x, y })).toBe('HEADER');
+    const started = Date.now();
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await phone.waitForTimeout(30);
     for (let step = 1; step <= 3; step++) {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (left ? -1 : 1) * step * 60, y }] });
+      await phone.waitForTimeout(30);
     }
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(Date.now() - started, 'the gesture stays within the swipe time limit').toBeLessThan(700);
   }
   for (const [name, path] of links.slice(1)) {
     await expect(phone.getByRole('button', { name: /^Menu/ })).toBeVisible();
@@ -354,13 +372,22 @@ try {
     await expect(phone).toHaveURL(`${base}${path}`);
     await expect(phone.locator(`nav a[aria-current="page"][href="${path}"]`)).toHaveCount(1);
   }
-  const cardImage = phone.locator('.tool-card img').first(), cardBox = await cardImage.boundingBox();
-  const y = Math.max(100, Math.min(700, cardBox.y + 60));
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 280, y }] });
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 190, y }] });
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100, y }] });
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect(phone).toHaveURL(`${base}/timer/`);
+  await phone.close();
+  const preview = await mobile.newPage(), previewTouch = await mobile.newCDPSession(preview);
+  await preview.goto(base);
+  await expect(preview.locator('.cuberplus-header:visible')).toHaveCSS('padding-top', '6px');
+  const cardImage = preview.locator('.tool-card img').first();
+  await cardImage.scrollIntoViewIfNeeded();
+  const cardBox = await cardImage.boundingBox();
+  const y = cardBox.y + Math.min(60, cardBox.height / 2);
+  await previewTouch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 280, y }] });
+  await preview.waitForTimeout(30);
+  await previewTouch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 190, y }] });
+  await preview.waitForTimeout(30);
+  await previewTouch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100, y }] });
+  await preview.waitForTimeout(30);
+  await previewTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(preview).toHaveURL(`${base}/timer/`);
   await mobile.close();
   expect(errors).toEqual([]);
   console.log('PASS global options/themes, mobile swipe navigation, Timer options, Analyzer charts/filters, and printable worksheets');

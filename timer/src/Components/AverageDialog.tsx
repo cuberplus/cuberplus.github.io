@@ -1,10 +1,12 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { usePageDialog } from '@cuberplus/navigation';
+import { SettingsContext, usePageDialog } from '@cuberplus/navigation';
+import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
 
 const columns = [
   { key: 'number', label: 'Solve' }, { key: 'time', label: 'Time' },
   { key: 'turns', label: 'Turns' }, { key: 'tps', label: 'TPS' },
+  { key: 'fluency', label: 'Fluency' },
   { key: 'date', label: 'Date' },
 ] as const;
 type Column = typeof columns[number]['key'];
@@ -146,6 +148,7 @@ export interface AverageRow<T> {
   time: number | 'DNF'; // Seconds, normalized by each app's adapter.
   turns: number;
   tps: number | null;
+  fluency?: number | null;
   trimmed: 'best' | 'worst' | null;
   penalty?: number;
   date?: number;
@@ -159,12 +162,17 @@ interface AverageDetailsProps<T> {
   title?: string;
   share?: ReactNode;
   showDate?: boolean;
+  metricContext?: T[];
 }
 
-export function AverageDetails<T>({ rows, time, precision, view, title, share, showDate, heading, closeButton }: AverageDetailsProps<T> & {
+export function AverageDetails<T>({ rows, time, precision, view, title, share, showDate, metricContext, heading, closeButton }: AverageDetailsProps<T> & {
   heading: string;
   closeButton?: ReactNode;
 }) {
+  const { showFluency } = useContext(SettingsContext);
+  const visibleColumns = columns.filter(column => (showDate || column.key !== 'date') && (showFluency || column.key !== 'fluency'));
+  const solves = useMemo(() => metricContext ?? rows.map(row => row.solve), [rows, metricContext]);
+  const metrics = useSolveMetrics(solves);
   const [sort, setSort] = useState<{ column: Column; direction: 'ascending' | 'descending' }>({ column: 'number', direction: 'ascending' });
   const date = useMemo(() => {
     let latest = -Infinity;
@@ -172,11 +180,11 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
     return latest === -Infinity ? null : new Date(latest);
   }, [rows]);
   const ordered = useMemo(() => [...rows].sort((a, b) => {
-    const left = a[sort.column], right = b[sort.column];
+    const left = sort.column === 'fluency' ? metrics.get(a.solve)?.fluency : a[sort.column], right = sort.column === 'fluency' ? metrics.get(b.solve)?.fluency : b[sort.column];
     if (left == null || right == null) return left === right ? a.number - b.number : left == null ? 1 : -1;
     const x = left === 'DNF' ? Infinity : left, y = right === 'DNF' ? Infinity : right;
     return (x === y ? 0 : x < y ? -1 : 1) * (sort.direction === 'ascending' ? 1 : -1) || a.number - b.number;
-  }), [rows, sort]);
+  }), [rows, sort, metrics]);
   const windowed = useAverageWindow(ordered.length, ordered, precision);
   const [focused, setFocused] = useState<number | null>(null);
   const focusedIndex = useMemo(() => focused === null ? -1 : ordered.findIndex(row => row.number === focused), [focused, ordered]);
@@ -211,7 +219,7 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
       const timeWidth = width(row.trimmed ? `(${value})` : value);
       if (timeWidth > unbrokenTime.width) unbrokenTime = { width: timeWidth, row };
       const text = [String(row.number), `${row.trimmed ? `(${value})` : value}${row.penalty ? ` +${row.penalty}` : ''}`,
-        String(row.turns), row.tps === null ? '--' : row.tps.toFixed(2), ...(showDate ? [dateText(row.date)] : [])];
+        String(row.turns), row.tps === null ? '--' : row.tps.toFixed(2), metrics.get(row.solve)?.fluency?.toFixed(1) ?? '--', showDate ? dateText(row.date) : ''];
       text.forEach((value, index) => {
         const measured = width(value);
         if (measured > widest[index].width) widest[index] = { width: measured, row };
@@ -221,7 +229,7 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
     const penalty = rows.find(row => row.penalty);
     return [maximum, maximum.map((row, index) => index === 1 ? unbrokenTime.row : row),
       ...(penalty ? [maximum.map((row, index) => index === 1 ? penalty : row)] : [])];
-  }, [rows, precision, font, windowed.virtual, showDate]);
+  }, [rows, precision, font, windowed.virtual, showDate, metrics]);
   const cells = (row: AverageRow<T>, sizingOnly = false) => {
     const value = format(row.time, precision);
     const field = (content: ReactNode, label: string) =>
@@ -234,6 +242,7 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
       </>, `${row.trimmed ? `(${value})` : value}${row.penalty ? ` +${row.penalty}` : ''}${row.trimmed ? `, excluded ${row.trimmed}` : ''}`)}</td>,
       <td key="turns">{field(row.turns, `${row.turns} turns`)}</td>,
       <td key="tps">{field(row.tps === null ? '--' : row.tps.toFixed(2), `${row.tps === null ? '--' : row.tps.toFixed(2)} TPS`)}</td>,
+      ...(showFluency ? [<td key="fluency">{field(metrics.get(row.solve)?.fluency == null ? '--' : `${metrics.get(row.solve)!.fluency!.toFixed(1)}%`, 'Fluency')}</td>] : []),
       ...(showDate ? [<td key="date" className="text-nowrap">{field(row.date === undefined ? '--' : <time dateTime={new Date(row.date).toISOString()}>{streakDate(row.date)}</time>, row.date === undefined ? '--' : streakDate(row.date))}</td>] : []),
     ];
   };
@@ -241,13 +250,13 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
   let cursor = 0;
   const spacer = (end: number) => {
     if (windowed.virtual && end > cursor) tableRows.push(<tr key={`spacer-${cursor}`} className="average-spacer" aria-hidden="true">
-      <td colSpan={showDate ? 5 : 4} style={{ height: windowed.offsets[end] - windowed.offsets[cursor] }} />
+      <td colSpan={4 + Number(!!showDate) + Number(showFluency)} style={{ height: windowed.offsets[end] - windowed.offsets[cursor] }} />
     </tr>);
   };
   for (const index of indices) {
     spacer(index);
     const row = ordered[index];
-    tableRows.push(<tr key={row.number} data-average-index={index} aria-rowindex={windowed.virtual ? index + 2 : undefined} onClick={event => {
+    tableRows.push(<tr key={row.number} className={metrics.get(row.solve)?.unfinished ? 'solve-unfinished' : undefined} data-average-index={index} aria-rowindex={windowed.virtual ? index + 2 : undefined} onClick={event => {
       if ((event.target as HTMLElement).closest('button')) return;
       event.currentTarget.querySelector('button')?.focus();
       view(row.solve);
@@ -289,8 +298,8 @@ export function AverageDetails<T>({ rows, time, precision, view, title, share, s
           nextButtons?.[event.shiftKey ? nextButtons.length - 1 : 0]?.focus();
         }}>
         <thead>
-          {windowed.virtual && sizing.map((sizingRows, group) => <tr key={group} className="average-sizing" aria-hidden="true">{sizingRows.slice(0, showDate ? 5 : 4).map((row, index) => cells(row, true)[index])}</tr>)}
-          <tr aria-rowindex={windowed.virtual ? 1 : undefined}>{columns.filter(column => showDate || column.key !== 'date').map(({ key, label }) => <th key={key} scope="col" aria-sort={sort.column === key ? sort.direction : undefined}>
+          {windowed.virtual && sizing.map((sizingRows, group) => <tr key={group} className="average-sizing" aria-hidden="true">{visibleColumns.map(column => cells(sizingRows[columns.findIndex(item => item.key === column.key)], true).find(cell => cell.key === column.key))}</tr>)}
+          <tr aria-rowindex={windowed.virtual ? 1 : undefined}>{visibleColumns.map(({ key, label }) => <th key={key} scope="col" aria-sort={sort.column === key ? sort.direction : undefined}>
           <button type="button" className="history-sort" onClick={() => setSort({ column: key, direction: sort.column === key && sort.direction === 'ascending' ? 'descending' : 'ascending' })}>{label}</button>
         </th>)}</tr></thead>
         <tbody ref={windowed.body}>

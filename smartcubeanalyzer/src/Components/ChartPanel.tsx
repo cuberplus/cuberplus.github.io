@@ -22,13 +22,14 @@ import { CaseThumbnail } from '../../../src/database/CaseThumbnail';
 import { F2LPracticeCase } from '../../../src/database/F2LPracticeCase';
 import { relativeTime } from '../../../timer/src/Data/relativeTime';
 import { TOOLTIPS } from '../../../shared/tooltips';
+import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
 const TimerReplay = React.lazy(() => import('../../../timer/src/Components/analyzer-replay'));
 
 ChartJS.register(CategoryScale);
 const SECTIONS: Record<string, string[]> = {
     Overview: ['Average Time', 'Current Records', 'mistakes', 'Average Recognition and Execution'],
     Progress: ['Average Time', 'Average Turns Per Second', 'Average Turns', 'Average Standard Deviation', "Percentage of 'Good' and 'Bad' Solves", 'Count of Solves by How Long They Took'],
-    Technique: ['Average Recognition and Execution', 'Solve Efficiency', 'Percentage of Solves by Cross Color', 'First F2L Pair', 'Average solve time by inspection time', 'Average Time by Step', 'Average Inspection Time', 'Time Per Step, Compared to Typical Solver', 'Percentage of the Solve Each Step Took', 'mistakes'],
+    Technique: ['Average Recognition and Execution', 'Fluency', 'Percentage of Solves by Cross Color', 'First F2L Pair', 'Average solve time by inspection time', 'Average Time by Step', 'Average Inspection Time', 'Time Per Step, Compared to Typical Solver', 'Percentage of the Solve Each Step Took', 'mistakes'],
     Cases: ['Average Recognition Time and Execution Time per Case', 'Algorithm Practice', 'OLL Edge Orientation', 'PLL Corner Permutation'],
     Records: ['Current Records', 'History of Records', 'Longest Daily Streaks', 'Daily Fastest Solve', `Top ${Const.FastestSolvesCount} Fastest Solves`],
 };
@@ -88,6 +89,7 @@ export type CellValue = string | number | undefined;
 export function compareCells(a: CellValue, b: CellValue): number {
     const left = String(a ?? '');
     const right = String(b ?? '');
+    if (/^-?\d+(?:\.\d+)?%$/.test(left) && /^-?\d+(?:\.\d+)?%$/.test(right)) return parseFloat(left) - parseFloat(right);
     // Dates are the one case the collator cannot get right, since it would
     // compare the month name alphabetically.
     if (DATE_CELL.test(left) && DATE_CELL.test(right)) return Date.parse(left) - Date.parse(right);
@@ -99,10 +101,11 @@ interface SortableGridProps<R> {
     columns: readonly Column<R>[];
     className?: string;
     onCellClick?: (args: CellClickArgs<R>) => void;
+    rowClass?: (row: R) => string | undefined;
 }
 
 /** Sort a memoised copy: react-data-grid reports sort changes but doesn't reorder rows. */
-export function SortableGrid<R>({ rows, columns, className, onCellClick }: SortableGridProps<R>) {
+export function SortableGrid<R>({ rows, columns, className, onCellClick, rowClass }: SortableGridProps<R>) {
     const [sortColumns, setSortColumns] = React.useState<readonly SortColumn[]>([]);
 
     const sorted = React.useMemo(() => {
@@ -116,7 +119,7 @@ export function SortableGrid<R>({ rows, columns, className, onCellClick }: Sorta
     }, [rows, sortColumns]);
 
     return <div style={chartDataGridWrapStyle} className={className}>
-        <DataGrid style={{ height: '100%' }} rows={sorted} columns={columns} rowHeight={columns[0]?.key === 'case' ? 64 : 35}
+        <DataGrid style={{ height: '100%' }} rows={sorted} columns={columns} rowClass={rowClass} rowHeight={columns[0]?.key === 'case' ? 64 : 35}
             sortColumns={sortColumns} onSortColumnsChange={setSortColumns}
             defaultColumnOptions={{ sortable: true, minWidth: columns[0]?.key === 'case' ? 64 : 96 }} onCellClick={onCellClick}
             onCellKeyDown={(args, event) => { if (onCellClick && args.mode === 'SELECT' && !(event.target instanceof Element && event.target.closest('button,a,input,select,textarea')) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.preventGridDefault(); onCellClick({ ...args, selectCell: () => {} }); } }} />
@@ -128,6 +131,14 @@ export const BEST_SOLVES_COLS: Column<FastestSolve>[] = [
     { key: 'fullstep', name: 'Full Step' },
     { key: 'date', name: 'When', renderCell: ({ row }) => <time dateTime={row.date} title={new Date(row.date).toLocaleString()}>{relativeTime(row.date)}</time> },
 ];
+
+function BestSolvesGrid({ rows, solves, open }: { rows: FastestSolve[]; solves: Solve[]; open: (row: FastestSolve) => void }) {
+    const selected = React.useMemo(() => { const ids = new Set(rows.map(row => row.id)); return solves.filter(solve => ids.has(solve.id)); }, [rows, solves]);
+    const metrics = useSolveMetrics(selected);
+    const byId = React.useMemo(() => new Map(selected.map(solve => [solve.id, metrics.get(solve)])), [selected, metrics]);
+    return <SortableGrid rows={rows} columns={BEST_SOLVES_COLS} className="clickable-grid"
+        rowClass={row => byId.get(row.id)?.unfinished ? 'solve-unfinished' : undefined} onCellClick={({ row }) => open(row)} />;
+}
 
 export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState & { _propsKey?: string }> {
     static contextType = ThemeContext;
@@ -169,7 +180,7 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
 
     private _watched(): WatchedProp[] {
         const p = this.props;
-        return [p.resident ?? p.solves, p.resident ?? p.recordSolves ?? p.solves, p.filterWork?.filters ?? '', p.filterWork?.autoWindowSize ?? false, p.filterWork?.autoBenchmarks ?? false,
+        return [p.resident ? p.sourceSolves ?? p.resident : p.solves, p.resident ?? p.recordSolves ?? p.solves, p.filterWork?.filters ?? '', p.filterWork?.autoWindowSize ?? false, p.filterWork?.autoBenchmarks ?? false,
             p.filterWork?.solveLimit ?? 0, p.filterWork?.sessionFirst ?? false, p.filterWork?.disabled.join(',') ?? '', p.resident ? this.state.section ?? 'Overview' : '',
             p.resident && p.filterWork?.autoWindowSize ? 0 : p.windowSize, p.pointsPerGraph, p.steps.join(','), p.useLogScale,
             p.resident && p.filterWork?.autoBenchmarks ? 0 : p.goodTime, p.resident && p.filterWork?.autoBenchmarks ? 0 : p.badTime,
@@ -351,8 +362,8 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
         plot('runningTps', "Average Turns Per Second", TOOLTIPS.chartPanel.runningTps);
         plot('runningTurns', "Average Turns", TOOLTIPS.chartPanel.runningTurns, ChartType.Line, 'Solve Number', 'Turns');
         charts.push(<MistakeChart key="mistakes" summary={c.mistakes} select={mistake => this.openMistakes(mistake)} />);
-        plot('runningEfficiency', "Solve Efficiency", TOOLTIPS.chartPanel.runningEfficiency, ChartType.Line, 'Solve Number', 'Percentage');
-        charts.push(buildChartHtml(<SortableGrid rows={c.bestSolvesData} columns={BEST_SOLVES_COLS} className="clickable-grid" onCellClick={({ row }) => this.openSolveSource(row)} />, `Top ${Const.FastestSolvesCount} Fastest Solves`, TOOLTIPS.chartPanel.fastestSolves(Const.FastestSolvesCount)));
+        plot('runningEfficiency', "Fluency", TOOLTIPS.chartPanel.runningEfficiency, ChartType.Line, 'Solve Number', 'Percentage');
+        charts.push(buildChartHtml(<BestSolvesGrid rows={c.bestSolvesData} solves={this.props.recordSolves ?? this.props.solves} open={row => this.openSolveSource(row)} />, `Top ${Const.FastestSolvesCount} Fastest Solves`, TOOLTIPS.chartPanel.fastestSolves(Const.FastestSolvesCount)));
         plot('runningStdDev', "Average Standard Deviation", TOOLTIPS.chartPanel.runningStdDev);
         plot('runningColorPercentages', "Percentage of Solves by Cross Color", TOOLTIPS.chartPanel.runningColorPercentages, ChartType.Line, 'Solve Number', 'Percentage');
         plot('runningFirstPairPercentages', "First F2L Pair", TOOLTIPS.chartPanel.runningFirstPairPercentages, ChartType.Line, 'Solve Number', 'Percentage');

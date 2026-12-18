@@ -164,6 +164,6 @@ test('backup semantics tooltip follows the last successful backup, not Disconnec
   const tooltip = label.querySelector('button')!;
   expect(tooltip).not.toBeNull();
   fireEvent.focus(tooltip);
-  expect(screen.getByRole('tooltip').textContent).toContain('local data wins on backup');
+  expect(screen.getByRole('tooltip').textContent).toContain('Backup keeps local versions of matching solves');
   expect(screen.getByRole('button', { name: 'Disconnect' }).parentElement!.contains(tooltip)).toBe(false);
 });

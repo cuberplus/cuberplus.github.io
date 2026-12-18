@@ -8,8 +8,8 @@ import { average, averageDetails, backupJSON, cubeastCSV, dailyStreak, newPerson
 import { defaultPbNotifications } from '../../timer/src/Core/pbNotifications';
 import { readTimerData, readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
 import { APP_VERSION } from '@cuberplus/navigation';
-import { readSolveSummaries, readSolve, readSelectedSolves, readLatestSolve, readSessionNames, feedbackCache, exportStoredSolves, deleteSolve, saveAnalysisSnapshot, readAnalysisSnapshot, cacheSessionStats } from '../../timer/src/Data/storage';
-import { solveAnalysis } from '../../timer/src/Analysis/analysis';
+import { readSolveSummaries, readSolve, readSelectedSolves, readLatestSolve, readSessionNames, feedbackCache, exportStoredSolves, deleteSolve, saveAnalysisSnapshot, readAnalysisSnapshot, cacheSessionStats, saveFluencyScores } from '../../timer/src/Data/storage';
+import { ANALYSIS_VERSION, solveAnalysis } from '../../timer/src/Analysis/analysis';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
 import { runDataTask } from '../../shared/workers/dataTasks';
 import { decodeSummaries, encodeSummaries } from '../../timer/src/Data/summarySnapshot';
@@ -113,6 +113,79 @@ test('summary-backed timeline comparisons preserve the original imported and rec
     expect(result).toEqual({ averages: timelineAverages(await readSolves(), cube) });
   } finally { globalThis.indexedDB = previous; }
 });
+test('Fluency is written once, survives history caches and edits, and round-trips through backups', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const solve = sample();
+    solveAnalysis(solve, cube);
+    await saveSolves([solve]);
+    await Promise.all([saveFluencyScores([{ id: solve.id, fluency: 37.5 }, { id: solve.id, fluency: 75 }]), saveFluencyScores([{ id: solve.id, fluency: 100 }])]);
+    expect((await readSolves())[0].fluency).toBe(37.5);
+    const summaries = await readSolveSummaries();
+    expect(summaries[0].fluency).toBe(37.5);
+    expect((await decodeSummaries(await encodeSummaries(summaries)))[0].fluency).toBe(37.5);
+    const backup = await exportStoredSolves('json', cube, [solve]);
+    expect(validateBackup(await backup.text(), cube)[0].fluency).toBe(37.5);
+    await saveSolves([{ ...solve, reason: 'Edited later' }]);
+    const [stored] = await readSolves();
+    expect(stored.reason).toBe('Edited later');
+    expect(stored.fluency).toBe(37.5);
+    expect(validateBackup(backupJSON([stored]), cube)[0].fluency).toBe(37.5);
+    await deleteSolve(solve.id);
+    expect((await saveFluencyScores([{ id: solve.id, fluency: 100 }])).scores.size).toBe(0);
+    expect(await readSolves()).toEqual([]);
+  } finally { globalThis.indexedDB = previous; }
+});
+test.each([[-25.5, 0], [125, 100]])('Fluency %s is bounded on writes and backup restore', async (fluency, expected) => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample();
+    await saveSolves([seed]);
+    await saveFluencyScores([{ id: seed.id, fluency }]);
+    expect((await readSolve(seed.id))?.fluency).toBe(expected);
+    await saveSolves([{ ...seed, fluency }]);
+    expect((await readSolve(seed.id))?.fluency).toBe(expected);
+    expect(JSON.parse(backupJSON([{ ...seed, fluency }])).solves[0].fluency).toBe(expected);
+    const legacy = JSON.parse(backupJSON([seed]));
+    legacy.solves[0].fluency = fluency;
+    expect(validateBackup(JSON.stringify(legacy), cube)[0].fluency).toBe(expected);
+  } finally { globalThis.indexedDB = previous; }
+});
+test('legacy saved Fluency is bounded in recordings, summaries and analysis without recomputing', async () => {
+  const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), analyzed = solveAnalysis(seed, cube);
+    const records = [-25.5, 125, 37.5].map((fluency, index) => {
+      const imported = { ...analyzed, date: seed.createdAt, fluency };
+      return { ...seed, id: `legacy-fluency-${index}`, moves: [], fluency, imported, analysis: { version: ANALYSIS_VERSION, key: 'legacy', data: imported } };
+    });
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer', 6);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        const solves = db.createObjectStore('solves', { keyPath: 'id' }), summaries = db.createObjectStore('summaries', { keyPath: 'id' });
+        const analysis = db.createObjectStore('analysis', { keyPath: 'id' }), metadata = db.createObjectStore('metadata', { keyPath: 'id' });
+        for (const record of records) {
+          solves.put(record); summaries.put({ ...record, summary: { turns: 0, end: Date.parse(record.createdAt) } });
+          analysis.put({ id: record.id, analysis: record.analysis, imported: record.imported });
+        }
+        metadata.put({ id: 'summaries', complete: true });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    const stored = await readSolves(), summaries = await readSolveSummaries();
+    expect(stored.map(solve => solve.fluency)).toEqual([0, 100, 37.5]);
+    expect(stored.map(solve => solve.imported?.fluency)).toEqual([0, 100, 37.5]);
+    expect(stored.map(solve => solve.analysis?.data.fluency)).toEqual([0, 100, 37.5]);
+    expect(summaries.map(solve => solve.fluency)).toEqual([0, 100, 37.5]);
+    expect(stored.every(solve => solve.moves.length === 0)).toBe(true);
+    expect((await readSolves()).map(solve => solve.fluency)).toEqual([0, 100, 37.5]);
+  } finally { globalThis.indexedDB = previous; }
+});
+test.each([NaN, Infinity])('non-finite Fluency %s is rejected in backups', fluency => {
+  expect(() => validateBackup(backupJSON([{ ...sample(), fluency }]), cube)).toThrow('Invalid solve record');
+});
 test('compact history snapshots retain exact scalar values and avoid repeated indexed reads until an edit', async () => {
   const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
   try {
@@ -132,7 +205,7 @@ test('compact history snapshots retain exact scalar values and avoid repeated in
       const request = indexedDB.open('smart-cube-timer');
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
-        const db = request.result, tx = db.transaction('metadata'), entry = tx.objectStore('metadata').get('summary:6:1:"Other"');
+        const db = request.result, tx = db.transaction('metadata'), entry = tx.objectStore('metadata').get(`summary:${ANALYSIS_VERSION}:1:"Other"`);
         tx.oncomplete = () => { resolve(entry.result.blob); db.close(); };
         tx.onerror = () => { reject(tx.error); db.close(); };
       };

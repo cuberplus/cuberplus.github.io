@@ -9,6 +9,7 @@ export const orientationAttempt = {
 };
 export const userSettings: Settings = {
   theme: '90s',
+  'highlight-unsolved': 'false',
   'timer-time-precision': '3',
   'timer-last-cube-mac': '12:34:56:78:9A:BC',
   'recent-solve-limit': '2500',

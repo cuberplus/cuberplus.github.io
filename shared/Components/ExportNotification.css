@@ -1,0 +1,19 @@
+.export-notification__content { display: flex; align-items: center; gap: .85rem; padding: 1.15rem 3.25rem 1rem 1rem; }
+.export-notification__content > div:last-child { min-inline-size: 0; }
+.export-notification__content strong { display: block; font-size: 1rem; }
+.export-notification__content p { margin: .25rem 0 0; font-size: .875rem; color: var(--cp-muted); }
+.export-notification__badge { display: grid; place-items: center; flex-shrink: 0; inline-size: 3.25rem; block-size: 3.25rem; border-radius: 1rem; background: var(--cp-subtle); color: var(--cp-accent); }
+.export-notification__spinner, .export-notification__result { display: block; inline-size: 2rem; block-size: 2rem; }
+.export-notification__spinner { appearance: none; background: transparent; color: inherit; border: .2rem solid var(--cp-border); border-block-start-color: currentColor; border-radius: 50%; }
+.export-notification__spinner::-webkit-progress-bar { display: none; }
+.export-notification__spinner::-moz-progress-bar { display: none; }
+.export-notification--error { border-color: var(--cp-danger); }
+.export-notification--error .export-notification__badge { color: var(--cp-danger); background: var(--cp-danger-bg); }
+.export-notification__download { inline-size: 100%; text-decoration: none; border-radius: .65rem; }
+.export-notification__download:hover, .export-notification__download:focus-visible { text-decoration: none; }
+@keyframes export-working { to { transform: rotate(360deg); } }
+@keyframes export-ready { from { opacity: 0; transform: scale(.65); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .export-notification__spinner { animation: export-working 1s linear infinite; }
+  .export-notification--done .export-notification__result { animation: export-ready .35s ease-out; }
+}

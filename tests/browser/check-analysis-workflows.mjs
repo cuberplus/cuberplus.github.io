@@ -42,6 +42,7 @@ try {
   await page.getByRole('button', { name: 'Close algorithm case' }).click();
   console.log('F2L case images and modal passed.');
   await page.getByRole('link', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Import solves', exact: true }).click();
   const bytes = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'demo-solves.csv'));
   const input = page.getByLabel('Import solve CSV files');
   const status = page.locator('[aria-labelledby="import-heading"]').getByRole('status');

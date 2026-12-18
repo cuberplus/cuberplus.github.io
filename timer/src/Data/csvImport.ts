@@ -41,7 +41,7 @@ export function previewSolve(data: AnalyzedSolve, cube: Cube): Solve {
     device: data.source, scramble: data.scramble, startFacelets: SOLVED, duration: data.time * 1000,
     inspection: data.inspectionTime === null ? undefined : data.inspectionTime * 1000,
     status: data.dnf ? 'incomplete' : 'complete', dnfReason: data.dnf ? 'manual' : undefined,
-    reason: '', timingBasis: 'host', moves: [],
+    reason: '', timingBasis: 'host', moves: [], ...(data.fluency === undefined ? {} : { fluency: data.fluency, fluencyVersion: data.fluencyVersion }),
     imported: { ...analysis, date: date.toISOString(), endDate: endDate?.toISOString() },
   };
   rebuildRecording(solve, recording, cube, (pattern, moves) => moves.reduce((state, move) => cube.applyMove(state, move), pattern));
@@ -49,7 +49,7 @@ export function previewSolve(data: AnalyzedSolve, cube: Cube): Solve {
 }
 export function importedAnalysis(solve: Solve): AnalyzedSolve {
   const data = solve.imported!;
-  return { ...data, id: solve.id, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined,
+  return { ...data, ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), id: solve.id, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined,
     time: solveTime(solve) / 1000, dnf: solve.status !== 'complete', session: solve.session };
 }
 
@@ -65,6 +65,8 @@ export function validImported(solve: Solve): boolean {
     text(data.scramble) && data.scramble === solve.scramble && text(data.session, / - (Acubemy|Cubeast)$/.test(data.session) ? 110 : 100) && text(data.firstF2LPair ?? '', 100) &&
     (['isCorrupt', 'isFullStep', 'isMistake'] as const).every(key => typeof data[key] === 'boolean') &&
     (data.dnf === undefined || typeof data.dnf === 'boolean') &&
+    (data.fluency === undefined || typeof data.fluency === 'number' && Number.isFinite(data.fluency)) &&
+    (data.fluencyVersion === undefined || Number.isInteger(data.fluencyVersion) && data.fluencyVersion > 0) &&
     [data.time, data.tps, data.turns, data.recognitionTime, data.executionTime, data.preAufTime, data.postAufTime].every(number) &&
     (data.inspectionTime === null || number(data.inspectionTime)) &&
     Array.isArray(data.steps) && data.steps.length <= 9 && data.steps.every(step => !!step &&

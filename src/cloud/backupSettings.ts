@@ -55,9 +55,11 @@ const split: Check = value => splitFields(value) && object(value) && (!value['re
     Math.abs(value['recognitionMilliseconds'] + value['executionMilliseconds'] - (value['milliseconds'] as number)) < .001);
 
 const validators = {
-  theme: oneOf('light', 'dark', 'aurora', 'disco', 'inferno', '90s'),
+  theme: oneOf('light', 'dark', 'aurora', 'disco', 'inferno', 'clown-poker', '90s'),
   'timer-time-precision': oneOf('2', '3'),
   'show-minutes': flag,
+  'show-fluency': flag,
+  'highlight-unsolved': flag,
   'font-size': oneOf('small', 'normal', 'large'),
   'disabled-mistakes': json(array(oneOf(...Object.keys(MISTAKES), 'nonFavorite', 'unlearn'))),
   'replay-highlight': oneOf('none', 'current', 'suggested'),

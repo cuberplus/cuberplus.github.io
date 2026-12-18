@@ -23,7 +23,7 @@ export default function ShareDialog({ load, close }: { load: () => Promise<Snaps
   const url = published ? shareUrl(published) : '';
   return <dialog ref={dialog} className="panel options-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div className="d-flex justify-content-between align-items-center gap-3 mb-3">
-      <h2 id={`${id}-title`}>Share {snapshot?.kind === 'solve' ? 'solve' : 'solves'} <InfoTip>Stores each distinct solve once in a public catalog in your own Google Drive. Links show the selected solves, but anyone with a link can also download the catalog's other published solves, including data retained after revoking links. Later edits create a new version without changing old shares. Names, device details, session names and notes are excluded. Your private backup stays private. Google Drive may identify the file owner in its own UI.</InfoTip></h2>
+      <h2 id={`${id}-title`}>Share {snapshot?.kind === 'solve' ? 'solve' : 'solves'} <InfoTip>Anyone with a link can download all solves in your public Drive catalog, even after links are revoked. Personal solve details are removed; Drive may show your identity. Private backups stay private.</InfoTip></h2>
       <button autoFocus className="btn-close" aria-label="Close sharing" disabled={busy} onClick={dismiss} />
     </div>
     {snapshot && <p>{snapshot.rows.length} {snapshot.rows.length === 1 ? 'solve' : 'solves'} selected</p>}

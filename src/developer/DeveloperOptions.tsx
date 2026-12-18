@@ -5,10 +5,12 @@ import { Notifications } from '../../shared/Components/Notifications';
 import { PbNotification } from '../../timer/src/Components/PbNotification';
 import { CloudNotification } from '../cloud/CloudOptions';
 import { developerChanged, jsonBackupEnabled, jsonBackupKey, simulationEnabled, simulationKey } from './local';
+import { ExportNotification } from '../../shared/Components/ExportNotification';
 
 type CloudPreview = 'error' | 'working' | 'done' | null;
 export function DeveloperOptions() {
   const [simulation, setSimulation] = useState(simulationEnabled);
+  const [csv, setCsv] = useState<'working' | 'done' | null>(null);
   const [jsonBackup, setJsonBackup] = useState(jsonBackupEnabled);
   const [cloud, setCloud] = useState<CloudPreview>(null), [pb, setPb] = useState(false);
   const [startedAt, setStartedAt] = useState(0), [status, setStatus] = useState('');
@@ -36,6 +38,8 @@ export function DeveloperOptions() {
         } catch { setStatus('Could not save the JSON backup setting for this tab.'); }
       }} />Enable JSON backup controls</label><InfoTip>Show Export JSON and Import JSON in Timer session history for this tab only. These controls export real saved solves and settings or restore them from a backup.</InfoTip></div>
       <div className="d-flex flex-column align-items-start gap-2">
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('working')}>Preview CSV export in progress</button><InfoTip>Preview the CSV export notification without exporting your solves.</InfoTip></div>
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('done')}>Preview completed CSV export</button><InfoTip>Preview a finished export. Its download link contains only a sample CSV, not your saved solves.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('error')}>Preview backup failure</button><InfoTip>Show a simulated cloud backup failure in the standard notification stack. Sign in starts a preview only, and Ignore or close dismisses it without changing real backup settings.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('working')}>Preview backup in progress</button><InfoTip>Show the working animation and estimated progress for a simulated 100-solve backup. No solves are uploaded; use Preview completed backup to show its finished state.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('done')}>Preview completed backup</button><InfoTip>Show the completed backup notification with its checkmark animation and 100% progress. This replaces any cloud backup preview without performing a real backup.</InfoTip></div>
@@ -43,6 +47,7 @@ export function DeveloperOptions() {
       </div>
       {status && <p role="status" className="mt-2 mb-0">{status}</p>}
     </SettingsSection>
+    {csv && <ExportNotification working={csv === 'working'} url="data:text/csv;charset=utf-8,time%0A12.34%0A" filename="sample-solves.csv" dismiss={() => setCsv(null)} />}
     {cloud && <CloudNotification state={{
       provider: 'google', every100: true, onPb: false, pending: 100, lastBackup: null, configured: true,
       connected: cloud !== 'error', busy: cloud === 'working', error: cloud === 'error',

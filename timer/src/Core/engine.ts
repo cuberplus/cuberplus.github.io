@@ -15,6 +15,8 @@ export interface Solve {
   version: 1; appVersion?: string; id: string; session: string; createdAt: string; device: string;
   scramble: string; startFacelets: string; duration: number;
   inspection?: number;
+  fluency?: number;
+  fluencyVersion?: number;
   penalty?: number;
   penaltyReason?: string;
   dnfReason?: 'solve interrupted' | 'solve aborted' | 'inspection' | 'manual';
@@ -83,17 +85,26 @@ export class TimerEngine {
     this.pattern = cube.solved();
   }
   private setPhase(phase: Phase, message: string): void { this.inspectionStarted = null; this.phase = phase; this.message = message; this.changed(); }
-  private remember(event: DiagnosticEvent): void {
+  private remember(event: DiagnosticEvent): boolean {
+    const previous = this.recentEvents.at(-1);
+    if (event.type === 'FACELETS' && previous?.type === 'FACELETS' &&
+        event.serial === previous.serial && event.facelets === previous.facelets) return false;
     this.recentEvents.push(event);
     if (this.recentEvents.length > 40) this.recentEvents.shift();
+    return true;
   }
   private diagnose(reason: string, details: { invalidateResult?: boolean; dnfReason?: Solve['dnfReason'] } = {}): void {
     const solve = this.active ?? (this.pendingResult ? this.result : null);
+    const received = this.recentEvents.at(-1), expectedFacelets = this.facelets;
     console.warn('[Timer diagnostics] ' + reason, JSON.stringify({
       at: new Date().toISOString(), appVersion: APP_VERSION, device: this.device, phase: this.phase,
       solveId: solve?.id, solveStatus: solve?.status, recordedMoves: solve?.moves.length ?? 0,
       scramble: this.scramble, progress: this.progress, lastSerial: this.lastSerial,
-      expectedFacelets: this.facelets, recentEvents: this.recentEvents, ...details,
+      expectedFacelets, receivedSerial: received?.serial,
+      serialDistance: received?.serial !== undefined && this.lastSerial !== undefined ? serialDistance(received.serial, this.lastSerial) : undefined,
+      receivedFacelets: received?.type === 'FACELETS' ? received.facelets : undefined,
+      faceletsMatch: received?.type === 'FACELETS' ? received.facelets === expectedFacelets : undefined,
+      recentEvents: this.recentEvents, ...details,
       action: 'Copy this diagnostic and nearby [Timer Bluetooth] messages. If the physical cube is solved, use Read cube state; recalibrate as solved only after physically solving it.',
     }));
   }
@@ -156,18 +167,24 @@ export class TimerEngine {
       this.cube.isSolved(this.pattern) ? 'Cube solved. Preparing a new scramble.' : 'Return the cube to solved. Follow these moves or solve it your own way.');
   }
   snapshot(facelets: string, serial?: number): void {
-    this.remember({ type: 'FACELETS', facelets, serial });
+    const isNewEvent = this.remember({ type: 'FACELETS', facelets, serial });
     this.cube.parse(facelets);
     if (this.phase === 'synchronizing') { this.synchronize(facelets, serial); return; }
+    // GAN firmware can report snapshot counter 0 at move 255 without a turn.
+    const counterQuirk = this.lastSerial === 255 && serial === 0 && facelets === this.facelets;
+    if (counterQuirk && isNewEvent) console.info('[Timer diagnostics] Ignored matching GAN boundary snapshot counter', JSON.stringify({
+      device: this.device, phase: this.phase, lastSerial: this.lastSerial, receivedSerial: serial,
+      faceletsMatch: true, action: 'Kept the recorded move counter; the next turn must still be 0.',
+    }));
     // A stale history snapshot must not roll back newer recorded turns.
-    const distance = serial !== undefined && this.lastSerial !== undefined ? serialDistance(serial, this.lastSerial) : 0;
+    const distance = !counterQuirk && serial !== undefined && this.lastSerial !== undefined ? serialDistance(serial, this.lastSerial) : 0;
     if (distance >= 240) {
       console.info('[Timer diagnostics] Ignored stale cube snapshot', { serial, lastSerial: this.lastSerial, distance });
       return;
     }
     if ((this.phase === 'recovery' && this.result?.status === 'incomplete') ||
         (this.phase === 'recovering' && (distance > 0 || facelets !== this.facelets))) {
-      this.synchronize(facelets, serial);
+      this.synchronize(facelets, counterQuirk ? this.lastSerial : serial);
       return;
     }
     if (distance > 0) {

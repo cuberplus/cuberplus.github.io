@@ -106,7 +106,7 @@ beforeEach(async () => {
   localStorage.removeItem('cuberplus-unlearn-algorithms');
   localStorage.removeItem('timer-sessions');
   localStorage.removeItem('timer-session-scramblers');
-  localStorage.removeItem('timer-all-session-history');
+  localStorage.setItem('timer-all-session-history', 'false');
   localStorage.removeItem('selected-session');
   localStorage.removeItem('recent-solve-limit');
   ['cuberplus-cloud-auto-100', 'cuberplus-cloud-auto-pb', 'cuberplus-cloud-progress', 'cuberplus-cloud-provider'].forEach(key => localStorage.removeItem(key));

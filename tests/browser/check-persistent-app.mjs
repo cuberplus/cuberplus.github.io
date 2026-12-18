@@ -5,10 +5,15 @@ const base = process.env.SITE_URL ?? 'http://127.0.0.1:4173';
 const errors = [];
 async function database(page, records) {
   return page.evaluate(records => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
-      const db = request.result, tx = db.transaction('solves', records ? 'readwrite' : 'readonly'), store = tx.objectStore('solves');
+      const db = request.result, tx = db.transaction(records ? ['solves', 'summaries', 'analysis', 'metadata'] : ['solves'], records ? 'readwrite' : 'readonly'), store = tx.objectStore('solves');
+      if (records) {
+        for (const name of ['summaries', 'analysis', 'metadata']) tx.objectStore(name).clear();
+        tx.objectStore('metadata').put({ id: 'summaries', complete: false });
+        tx.objectStore('metadata').put({ id: 'revision', value: crypto.randomUUID() });
+      }
       records?.forEach(record => store.put(record));
       const read = store.getAll();
       tx.oncomplete = () => { db.close(); resolve(read.result); };
@@ -96,6 +101,10 @@ try {
   await visit(page, 'Timer');
   expect(await page.evaluate(({ before, after }) => before === after, { before: originalEngine, after: await engine(page) })).toBe(true);
   expect(initializations).toBe(1);
+  for (const name of ['Dismiss personal best', 'Dismiss daily streak']) {
+    const buttons = page.getByRole('button', { name, exact: true });
+    while (await buttons.count()) await buttons.last().click();
+  }
   await page.getByRole('button', { name: 'Bluetooth cube setup', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close cube setup', exact: true }).click();
@@ -111,7 +120,7 @@ try {
   await visit(page, 'Smartcube Analyzer');
   await page.getByRole('button', { name: 'Data', exact: true }).click();
   await page.getByRole('button', { name: 'My saved solves', exact: true }).click();
-  await expect(page.locator('.clickable-grid').getByRole('columnheader')).toHaveCount(4);
+  await expect(page.locator('.clickable-grid').getByRole('columnheader')).toHaveCount(3);
   await expect(page.locator('.clickable-grid').getByRole('row')).toHaveCount(samples.length + 2);
   const count = await clickPoint(page, 'Count of Solves by How Long They Took', 12);
   const list = page.getByRole('dialog', { name: `12s to <13s (${count} solves)`, exact: true });

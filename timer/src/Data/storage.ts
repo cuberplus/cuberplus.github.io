@@ -11,16 +11,28 @@ import type { KPattern, KTransformation } from 'cubing/kpuzzle';
 import type { Solve as AnalysisSolve } from '../../../smartcubeanalyzer/src/Models/Types';
 import { decodeAnalysis, encodeAnalysis, visitExportSteps } from './analysisSnapshot';
 import { decodeSummaries, encodeSummaries } from './summarySnapshot';
+import { clampFluency, FLUENCY_VERSION, hasCurrentFluency } from '../../../shared/statistics/fluency';
 
 const summaryCacheKey = (session?: string) => `summary:${ANALYSIS_VERSION}:1:${JSON.stringify(session ?? null)}`;
 const summaryVersions = new WeakMap<Solve[], { revision?: string; scalarRevision?: string }>();
+let fluencyUpgradeChecked = false, fluencyUpgradeActive = false;
 
 export { solveEndDate } from '../Core/solveDate';
 const newRevision = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, '0')).join('');
 const revisionOf = (solve: Solve, revision = solve.revision) => { Object.defineProperty(solve, 'revision', { value: revision, writable: true, configurable: true, enumerable: false }); return solve; };
 
+function normalizeStoredFluency(solve: Pick<Solve, 'fluency' | 'imported' | 'analysis'>): boolean {
+  let changed = false;
+  for (const data of [solve, solve.imported, solve.analysis?.data]) {
+    if (data?.fluency === undefined || !Number.isFinite(data.fluency)) continue;
+    const fluency = clampFluency(data.fluency);
+    if (data.fluency !== fluency) { data.fluency = fluency; changed = true; }
+  }
+  return changed;
+}
+
 const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
-  const request = indexedDB.open('smart-cube-timer', 6);
+  const request = indexedDB.open('smart-cube-timer', 7);
   request.onupgradeneeded = event => {
     if (event.oldVersion === 0) request.result.createObjectStore('solves', { keyPath: 'id' });
     else if (event.oldVersion < 2) {
@@ -45,10 +57,41 @@ const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
     index(store('analysis'), 'session', ['session', 'createdAt', 'id']);
     const metadata = store('metadata');
     if (event.oldVersion < 5) metadata.put({ id: 'summaries', complete: event.oldVersion === 0 });
+    if (event.oldVersion === 0) metadata.put({ id: 'fluency-version', value: FLUENCY_VERSION });
+    if (event.oldVersion === 6) {
+      for (const name of ['solves', 'summaries', 'analysis']) {
+        const scan = store(name).openCursor();
+        scan.onsuccess = () => {
+          const cursor = scan.result;
+          if (!cursor) return;
+          const solve = cursor.value as Solve;
+          if (normalizeStoredFluency(solve)) cursor.update(solve);
+          cursor.continue();
+        };
+      }
+      metadata.put({ id: 'revision', value: newRevision() });
+    }
   };
-  request.onsuccess = () => resolve(request.result);
+  request.onsuccess = () => { checkFluencyUpgrade(request.result); resolve(request.result); };
   request.onerror = () => reject(request.error ?? new Error('Cannot open local storage.'));
 });
+
+function checkFluencyUpgrade(db: IDBDatabase): void {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined' || fluencyUpgradeChecked || fluencyUpgradeActive) return;
+  fluencyUpgradeChecked = true;
+  const request = db.transaction('metadata').objectStore('metadata').get('fluency-version');
+  request.onsuccess = () => {
+    if ((request.result as { value?: number } | undefined)?.value === FLUENCY_VERSION) return;
+    fluencyUpgradeActive = true;
+    void import('../../../shared/workers/dataClient').then(client => client.dataTask({ type: 'upgrade-fluency' }).promise).then(result => {
+      if ('analyzed' in result && result.analyzed) window.dispatchEvent(new CustomEvent('timer-solves-changed', { detail: { reanalyzed: true } }));
+      if ('failed' in result && result.failed) console.error(`Fluency upgrade could not update ${result.failed} solves; it will retry after reloading.`);
+    }).catch(error => console.error('Fluency upgrade failed; it will retry after reloading.', error)).finally(() => { fluencyUpgradeActive = false; });
+  };
+}
+export function completeFluencyUpgrade(): Promise<void> {
+  return withSolves('readwrite', (_store, tx) => { tx.objectStore('metadata').put({ id: 'fluency-version', value: FLUENCY_VERSION }); }, 'Cannot finish Fluency upgrade.');
+}
 
 async function withSolves<T>(mode: 'readonly' | 'readwrite', action: (store: IDBObjectStore, tx: IDBTransaction) => T, failure: string): Promise<T> {
   const db = await database();
@@ -65,17 +108,33 @@ async function withSolves<T>(mode: 'readonly' | 'readwrite', action: (store: IDB
 }
 export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' = false): Promise<void> {
   return withSolves('readwrite', (store, tx) => {
+    if (solves.some(solve => solve.fluency !== undefined && !hasCurrentFluency(solve))) {
+      tx.objectStore('metadata').delete('fluency-version'); fluencyUpgradeChecked = false;
+    }
     if (solves.length && derivedOnly !== true) tx.objectStore('metadata').put({ id: 'revision', value: newRevision() });
     solves.forEach(solve => {
     const summaries = tx.objectStore('summaries'), analysis = tx.objectStore('analysis');
     const put = (value: Solve) => {
       if (value.summary) throw new Error('A recording must be loaded before saving a solve.');
+      normalizeStoredFluency(value);
       if (value.analysis && value.analysis.key !== analysisKey(value)) value.analysis = undefined;
       revisionOf(value, newRevision());
       store.put({ ...value, revision: value.revision }); summaries.put(solveSummary(value));
       if (value.analysis || value.imported) analysis.put(cachedAnalysis(value)); else analysis.delete(value.id);
     };
-    if (!derivedOnly) { put(solve); return; }
+    if (!derivedOnly) {
+      if (solve.summary) throw new Error('A recording must be loaded before saving a solve.');
+      if (hasCurrentFluency(solve)) { put(solve); return; }
+      const previous = store.get(solve.id);
+      previous.onsuccess = () => {
+        const stored = previous.result as Solve | undefined;
+        if (stored?.fluency !== undefined && (solve.fluency === undefined || hasCurrentFluency(stored))) {
+          solve.fluency = stored.fluency; solve.fluencyVersion = stored.fluencyVersion;
+        }
+        put(solve);
+      };
+      return;
+    }
     const request = solve.revision && derivedOnly === true ? summaries.get(solve.id) : store.get(solve.id);
     request.onsuccess = () => {
       const current = request.result as Solve | undefined;
@@ -94,7 +153,7 @@ export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' 
 }
 
 function solveSummary(solve: Solve): Solve {
-  const { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, revision, crossOverride } = solve;
+  const { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, revision, crossOverride, fluency, fluencyVersion } = solve;
   const data = solve.imported ?? (solve.analysis?.version === ANALYSIS_VERSION ? solve.analysis.data : undefined);
   const original = solve.imported, derived = solve.analysis?.data;
   const csvFields = ['source', 'method', 'turns', 'tps', 'recognitionTime', 'executionTime', 'firstF2LPair'] as const;
@@ -102,13 +161,50 @@ function solveSummary(solve: Solve): Solve {
   const csvCompatible = !!original && (!derived || csvFields.every(field => Object.is(original[field], derived[field])) && original.steps.length === derived.steps.length
     && original.steps.every((step, index) => stepFields.every(field => Object.is(step[field], derived.steps[index][field]))));
   const csvCross = solve.cfop?.version === 1 && solve.cfop.key === cfopKey(solve) ? solve.cfop.cross : undefined;
-  return { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, crossOverride, revision: revision ?? newRevision(),
+  return { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, crossOverride, ...(fluency === undefined ? {} : { fluency, fluencyVersion }), revision: revision ?? newRevision(),
     moves: [], summary: { turns: turns(solve), end: solveEndDate(solve).getTime(), imported: !!original, recorded: !!solve.moves.length, csvCompatible,
       exportId: original && (original.rawSourceId || original.id), csvCross, data: data && { source: data.source, rawSource: data.rawSource, rawSourceId: data.rawSourceId,
       method: data.method, crossColor: data.crossColor, isFullStep: data.isFullStep, isCorrupt: data.isCorrupt, inspectionTime: data.inspectionTime, firstF2LPair: data.firstF2LPair } } };
 }
 function cachedAnalysis(solve: Solve) {
   return { id: solve.id, session: solve.session, createdAt: solve.createdAt, revision: solve.revision, analysis: solve.analysis, imported: solve.analysis ? undefined : solve.imported, cfop: solve.cfop };
+}
+type SavedFluencyScores = {
+  scores: Map<string, { fluency: number; revision?: string }>;
+  previousRevision?: string;
+  revision?: string;
+};
+export function saveFluencyScores(scores: { id: string; fluency: number }[]): Promise<SavedFluencyScores> {
+  return withSolves('readwrite', (store, tx) => {
+    const saved: SavedFluencyScores = { scores: new Map() }, pending = new Set<string>();
+    const metadata = tx.objectStore('metadata'), revision = metadata.get('revision');
+    revision.onsuccess = () => { saved.previousRevision = saved.revision = (revision.result as { value?: string } | undefined)?.value; };
+    let changed = false;
+    for (const score of scores) {
+      if (!Number.isFinite(score.fluency) || pending.has(score.id)) continue;
+      pending.add(score.id);
+      const request = store.get(score.id);
+      request.onsuccess = () => {
+        const current = request.result as Solve | undefined;
+        if (!current || current.status === 'active') return;
+        if (hasCurrentFluency(current)) { saved.scores.set(current.id, { fluency: current.fluency!, revision: current.revision }); return; }
+        const analysis = tx.objectStore('analysis'), requestCache = analysis.get(current.id);
+        requestCache.onsuccess = () => {
+          const cache = requestCache.result as ReturnType<typeof cachedAnalysis> | undefined;
+          const fluency = clampFluency(score.fluency), value = { ...current, fluency, fluencyVersion: FLUENCY_VERSION, revision: newRevision() };
+          if (cache && cache.revision === current.revision) {
+            value.analysis = cache.analysis ?? value.analysis; value.cfop = cache.cfop ?? value.cfop;
+          }
+          store.put(value); tx.objectStore('summaries').put(solveSummary(value));
+          if (value.analysis || value.imported) analysis.put(cachedAnalysis(value));
+          else analysis.delete(value.id);
+          saved.scores.set(value.id, { fluency, revision: value.revision });
+          if (!changed) { saved.revision = newRevision(); metadata.put({ id: 'revision', value: saved.revision }); changed = true; }
+        };
+      };
+    }
+    return saved;
+  }, 'Cannot save Fluency scores.');
 }
 async function cacheSummaries(solves: Solve[], revision?: string, scalarRevision?: string, session?: string): Promise<void> {
   if (typeof CompressionStream !== 'function' || typeof Blob.prototype.stream !== 'function') return;
@@ -422,7 +518,7 @@ function unpackSolve(solve: BackupSolve): Solve {
 }
 
 export const validateBackup = (json: string, cube: Cube): Solve[] => validateBackupData(JSON.parse(json) as BackupEnvelope, cube);
-export function validateBackupData(value: BackupEnvelope, cube: Cube): Solve[] {
+export function validateBackupData(value: BackupEnvelope, cube: Cube, options: { allowUnsolvedFinish?: boolean } = {}): Solve[] {
   const backup = value as { format: 'timer-v1'; solves: Solve[] } | { format: 'timer-v2'; solves: BackupSolve[] };
   if (!backup || typeof backup !== 'object' || !['timer-v1', 'timer-v2'].includes(backup.format) || !Array.isArray(backup.solves)) throw new Error('Not a Timer JSON backup.');
   const solves = backup.format === 'timer-v2' ? backup.solves.map(unpackSolve) : backup.solves.map(solve => ({ ...solve }));
@@ -446,6 +542,8 @@ export function validateBackupData(value: BackupEnvelope, cube: Cube): Solve[] {
         (!solve.imported && (!movesOf(solve.scramble).length || movesOf(solve.scramble).some(move => !isMove(move)))) ||
         !finite(solve.duration) || solve.duration < 0 ||
         (solve.inspection !== undefined && (!finite(solve.inspection) || solve.inspection < 0)) ||
+        (solve.fluency !== undefined && !finite(solve.fluency)) ||
+        (solve.fluencyVersion !== undefined && (!Number.isInteger(solve.fluencyVersion) || solve.fluencyVersion <= 0)) ||
         (solve.penalty !== undefined && (!finite(solve.penalty) || solve.penalty <= 0)) ||
         (solve.penaltyReason !== undefined && (!text(solve.penaltyReason, 100) || !solve.penalty)) ||
         (solve.dnfReason !== undefined && (!['solve interrupted', 'solve aborted', 'inspection', 'manual'].includes(solve.dnfReason) ||
@@ -460,10 +558,9 @@ export function validateBackupData(value: BackupEnvelope, cube: Cube): Solve[] {
     ids.add(solve.id);
     // Older backups may contain caches; derive them lazily from the preserved recording/source.
     delete solve.analysis; delete solve.cfop;
-    if (solve.imported) {
-      if (!validImported(solve)) throw new Error('Invalid imported solve record in backup.');
-      if (!solve.moves.length) return { ...solve };
-    }
+    if (solve.imported && !validImported(solve)) throw new Error('Invalid imported solve record in backup.');
+    normalizeStoredFluency(solve);
+    if (solve.imported && !solve.moves.length) return { ...solve };
     const pattern = cube.parse(solve.startFacelets);
     if (!cube.equals(pattern, apply(cube.solved(), solve.scramble))) throw new Error('Solve start does not match its scramble.');
     solve.moves.forEach((move, i) => {
@@ -475,7 +572,8 @@ export function validateBackupData(value: BackupEnvelope, cube: Cube): Solve[] {
           (i === 0 ? !solve.imported && move.elapsed !== 0 : move.elapsed < solve.moves[i - 1].elapsed) ||
           (solve.imported && move.elapsed > solve.duration + 1)) throw new Error('Invalid move timeline.');
     });
-    if ((solve.status === 'complete' || solve.dnfReason === 'manual') && (!solve.moves.length || !cube.isSolved(apply(pattern, solve.moves.map(move => move.move).join(' '))))) throw new Error('Completed solve does not end solved.');
+    const requireSolvedFinish = !options.allowUnsolvedFinish && (solve.status === 'complete' || solve.dnfReason === 'manual');
+    if (requireSolvedFinish && (!solve.moves.length || !cube.isSolved(apply(pattern, solve.moves.map(move => move.move).join(' '))))) throw new Error('Completed solve does not end solved.');
     const restored: Solve = solve.status === 'active' ? { ...solve, status: 'incomplete', reason: 'Interrupted attempt recovered from backup.', dnfReason: solve.dnfReason ?? 'solve interrupted' } : { ...solve };
     Reflect.deleteProperty(restored, 'orientations');
     if (restored.penalty === 2000) restored.penaltyReason ??= 'over-turn';
@@ -486,11 +584,14 @@ export function validateBackupData(value: BackupEnvelope, cube: Cube): Solve[] {
 
 export const backupData = (solves: Solve[]) => ({
   format: 'timer-v2',
-  solves: solves.map(({ version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, moves, imported, crossOverride }): BackupSolve => ({
-    version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, imported, crossOverride,
+  solves: solves.map(({ version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, moves, imported, crossOverride, fluency, fluencyVersion }): BackupSolve => {
+    const solve: BackupSolve = { version, appVersion, id, session, createdAt, device, scramble, startFacelets, duration, inspection, penalty, penaltyReason, dnfReason, status, reason, timingBasis, imported: imported && { ...imported }, crossOverride, ...(fluency === undefined ? {} : { fluency, fluencyVersion }),
     moves: moves.map(({ move, elapsed, hostTime, localTimestamp, cubeTimestamp, serial }): BackupTurn =>
       serial === undefined ? [move, elapsed, hostTime, localTimestamp, cubeTimestamp] : [move, elapsed, hostTime, localTimestamp, cubeTimestamp, serial]),
-  })),
+    };
+    normalizeStoredFluency(solve);
+    return solve;
+  }),
 });
 export const backupJSON = (solves: Solve[], settings?: Record<string, string | null | undefined>): string =>
   JSON.stringify({ ...backupData(solves), ...(settings === undefined ? {} : { settings }) });
@@ -788,6 +889,10 @@ async function cachedCSV(summaries: Solve[], cube: Cube, overlays: Solve[]): Pro
 }
 
 export async function exportStoredSolves(format: 'csv' | 'json', cube: Cube, overlays: Solve[] = [], settings?: Record<string, string | null | undefined>): Promise<Blob> {
+  if (format === 'json' && overlays.some(solve => !hasCurrentFluency(solve))) {
+    const stored = new Map((await readSelectedSummaries(overlays.filter(solve => !hasCurrentFluency(solve)).map(solve => solve.id))).filter(hasCurrentFluency).map(solve => [solve.id, solve]));
+    overlays = overlays.map(solve => !hasCurrentFluency(solve) && stored.has(solve.id) ? { ...solve, fluency: stored.get(solve.id)!.fluency, fluencyVersion: stored.get(solve.id)!.fluencyVersion } : solve);
+  }
   const summaries = format === 'csv' ? await readSolveSummaries() : [], versions = summaryVersions.get(summaries), byId = new Map(summaries.map(solve => [solve.id, solve.revision]));
   if (format === 'csv') { const cached = await cachedCSV(summaries, cube, overlays); if (cached) return cached; }
   const compact: Solve[] = [], crosses = new Map<string, number | null>(), batchSize = 2000;

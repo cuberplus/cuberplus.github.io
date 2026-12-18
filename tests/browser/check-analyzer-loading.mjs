@@ -10,17 +10,14 @@ try {
     localStorage.setItem('theme', 'dark');
     localStorage.setItem('timer-all-session-history', 'true');
     window.analyzerReads = 0;
-    window.historyReads = 0;
-    const WorkerClass = window.Worker, getAll = IDBObjectStore.prototype.getAll;
+    window.feedbackRequests = 0;
+    const WorkerClass = window.Worker;
     window.Worker = class extends WorkerClass {
       postMessage(task, ...args) {
         if (task?.type === 'parse' || task?.type === 'local') window.analyzerReads++;
+        if (task?.type === 'local-mistakes') window.feedbackRequests++;
         return super.postMessage(task, ...args);
       }
-    };
-    IDBObjectStore.prototype.getAll = function (...args) {
-      if (this.name === 'solves') window.historyReads++;
-      return getAll.apply(this, args);
     };
   });
   const page = await context.newPage(), errors = [];
@@ -49,6 +46,7 @@ try {
   await page.waitForTimeout(1000);
   expect(await page.evaluate(() => window.analyzerReads)).toBe(2);
   await page.goto(`${base}/options/`);
+  await page.getByRole('button', { name: 'Import solves', exact: true }).click();
   const [header, ...rows] = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'acubemy.csv'), 'utf8').split(/\r?\n/).slice(0, 33);
   const csv = header + '\n' + Array.from({ length: 600 }, (_, i) => rows[i % rows.length].replace(/^[^,]*/, `browser-${i}`)).join('\n');
   await page.getByLabel('Import solve CSV files').setInputFiles({ name: 'acubemy.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
@@ -59,7 +57,7 @@ try {
   await expect(progress).toBeHidden({ timeout: 120000 });
   await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 600 solves; skipped 0 duplicates.');
   const saved = await page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('smart-cube-timer', 2);
+    const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, read = db.transaction('solves').objectStore('solves').getAll();
@@ -73,14 +71,14 @@ try {
   await page.getByRole('button', { name: 'Records', exact: true }).click();
   const link = page.getByRole('grid').last().getByRole('gridcell').filter({ hasText: /^\d/ }).first();
   await expect(link).toBeVisible({ timeout: 60000 });
-  const reads = await page.evaluate(() => window.historyReads);
+  const reads = await page.evaluate(() => window.feedbackRequests);
   await link.click();
   const replay = page.getByRole('dialog', { name: 'Solve replay', exact: true });
   await expect(replay.locator('.replay-header')).toBeVisible();
-  expect(await page.evaluate(() => window.historyReads)).toBe(reads);
+  expect(await page.evaluate(() => window.feedbackRequests)).toBe(reads);
   await expect(replay.getByLabel('Solve mistakes')).toHaveCount(0);
   await replay.getByText('Mistakes', { exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.historyReads)).toBeGreaterThan(reads);
+  await expect.poll(() => page.evaluate(() => window.feedbackRequests)).toBeGreaterThan(reads);
   await replay.getByRole('button', { name: 'Close replay', exact: true }).click();
   expect(errors).toEqual([]);
   console.log('Analyzer loading, import progress, deferred replay history, and mobile case columns passed.');

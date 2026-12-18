@@ -100,6 +100,8 @@ export interface Step extends StepTotals, Record<'moves' | 'case', string> {
 export interface Solve extends StepTotals, Pick<Step, 'tps'>, Record<'id' | 'scramble' | 'session', string>,
     Record<'isCorrupt' | 'isMistake' | 'isFullStep', boolean>,
     Partial<Record<'ollCase' | 'pllCase' | 'revision' | 'rawSourceId' | 'rawSource' | 'firstF2LPair' | 'mistakeContext', string>> {
+    fluency?: number;
+    fluencyVersion?: number;
     source: 'cubeast' | 'acubemy' | 'timer',
     recording?: { solution: string; timestamps?: string },
     date: Date,
@@ -171,6 +173,7 @@ export interface ChartPanelProps extends ChartSettings, Pick<FilterPanelProps, '
     filterWork?: import('../Analysis/filterData').FilterWork;
     onDerived?: (derived: NonNullable<import('../Workers/chartWorker').WorkerOutput['derived']>) => Promise<void>;
     recordSolves?: Solve[],
+    sourceSolves?: Solve[],
     methodName: MethodName,
     steps: StepName[],
 }

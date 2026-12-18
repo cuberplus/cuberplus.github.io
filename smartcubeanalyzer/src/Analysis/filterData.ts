@@ -4,7 +4,8 @@ import { CalculateBenchmarkTimes, CalculateWindowSize, projectStepTotals } from 
 import { markMistakes } from './MistakeAnalysis';
 import { latestSolves } from '../../../shared/statistics/recent';
 import { TOOLTIPS } from '../../../shared/tooltips';
-import { cachedCases, cachedProjection, cachedLuckiness } from '../../../timer/src/Data/analysisSnapshot';
+import { cachedCases, cachedProjection, visitExportSteps } from '../../../timer/src/Data/analysisSnapshot';
+import { getAufMovesForSolve, isAdjustmentOnly, luckinessChecked } from '../Data/CsvParser';
 
 export interface FilterWork extends Pick<FilterPanelState, 'filters' | 'windowSize' | 'autoWindowSize' | 'autoBenchmarks' | 'goodTime' | 'badTime'> {
     solveLimit: number; sessionFirst: boolean; disabled: string[];
@@ -25,7 +26,14 @@ export function filterExclusion(solve: Solve, f: Filters, disabled: string[] = [
     return f.solveLuckiness.includes(solve.isFullStep ? SolveLuckiness.FullStep : SolveLuckiness.Skip) ? '' : TOOLTIPS.filterPanel.solveLuckiness;
 }
 export function markLuckiness(solves: Solve[]): Solve[] {
-    for (const solve of solves) if (!cachedLuckiness(solve) && solve.steps.some((step, i) => i < (Const.MethodSteps[solve.method]?.length ?? 0) && step.executionTime === 0)) solve.isFullStep = false;
+    for (const solve of solves) {
+        if (!solve.isFullStep || luckinessChecked.has(solve)) continue;
+        const names = Const.MethodSteps[solve.method] ?? [], auf = getAufMovesForSolve(solve);
+        visitExportSteps(solve, (name, moves, _caseName, _time, _turns, _tps, _recognition, execution, index) => {
+            if (index < names.length && names.includes(name) && (execution === 0 || isAdjustmentOnly(moves, auf))) solve.isFullStep = false;
+        });
+        luckinessChecked.add(solve);
+    }
     return solves;
 }
 export function compressSolves(solves: Solve[], steps: StepName[]): Solve[] {

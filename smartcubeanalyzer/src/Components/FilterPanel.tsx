@@ -202,6 +202,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
     private numericSource?: Solve[];
     private derived = async (result: NonNullable<WorkerOutput['derived']>) => {
         const all = this.props.solves, filters = this.state.filters, windowSize = this.state.windowSize;
+        if (result.indices.some(index => index >= all.length) || result.records.some(index => index >= all.length)) return;
         const facts = new Map(result.recent?.map(solve => [solve.id, solve]));
         const at = (index: number) => facts.has(all[index].id) ? { ...all[index], ...facts.get(all[index].id) } : all[index];
         const filtered = Array.from(result.indices, at), records = Array.from(result.records, at);
@@ -433,7 +434,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
                     <Row className="mt-3">
                         <Col>
                             <ChartPanel
-                                resident={this.props.resident} onDerived={this.derived} hasStepTimings={this.props.resident ? this.state.hasStepTimings : undefined}
+                                resident={this.props.resident} sourceSolves={this.props.solves} onDerived={this.derived} hasStepTimings={this.props.resident ? this.state.hasStepTimings : undefined}
                                 filterWork={{ filters: this.state.filters, windowSize: this.state.windowSize, autoWindowSize: this.state.autoWindowSize, autoBenchmarks: this.state.autoBenchmarks,
                                     goodTime: this.state.goodTime, badTime: this.state.badTime, solveLimit: this.props.solveLimit ?? DEFAULT_SOLVE_LIMIT,
                                     sessionFirst: this.props.sessionScope !== undefined, disabled: this.props.mistakePreferences?.split(',').filter(Boolean) ?? [] }}
@@ -490,7 +491,7 @@ export class FilterPanel extends React.Component<FilterPanelProps, FilterPanelSt
                     {loading}
                     {this.state.allSolves.length > 0 && <>
                         <div className="analysis-summary">
-                            <div className="analysis-context"><span className={demo ? 'analysis-demo' : ''}>{demo ? <>Demo<InfoTip icon={'\u26a0'}>{TOOLTIPS.filterPanel.demo}</InfoTip></> : source}</span><strong>{this.state.filteredSolves.length.toLocaleString()} / {this.state.allSolves.length.toLocaleString()} solves</strong><InfoTip>{demo ? TOOLTIPS.filterPanel.scope(source) : TOOLTIPS.filterPanel.scopeAlternative(source)}</InfoTip></div>
+                            <div className="analysis-context"><span className={demo ? 'analysis-demo' : ''}>{demo ? <>Demo<InfoTip icon={'\u26a0'}>{TOOLTIPS.filterPanel.demo}</InfoTip></> : source}</span><strong>{this.state.filteredSolves.length.toLocaleString()} / {this.state.allSolves.length.toLocaleString()} solves</strong><InfoTip>{demo ? TOOLTIPS.filterPanel.scope : TOOLTIPS.filterPanel.scopeAlternative}</InfoTip></div>
                             <button className="btn btn-primary" aria-label={activeFilters ? `Open filters, ${activeFilters} active` : 'Open filters'} onClick={() => this.showFilters()}>Edit filters{activeFilters > 0 && ` (${activeFilters})`}</button>
                         </div>
                         {this.props.presets}
