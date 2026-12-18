@@ -1,0 +1,7 @@
+m6x11plus font by Daniel Linssen (@managore)
+https://managore.itch.io/m6x11
+
+The author's stated terms: "free to use with attribution".
+
+The unmodified m6x11plus.ttf is distributed with CuberPlus for the Clown Poker
+theme. The theme picker also credits Daniel Linssen and links to the font.

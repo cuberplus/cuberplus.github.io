@@ -1,5 +1,5 @@
 (() => {
-  const colors = { light: "#f3f6fa", dark: "#10141e", aurora: "#091e29", disco: "#20102e", inferno: "#1c0c0a" };
+  const colors = { light: "#f3f6fa", dark: "#10141e", aurora: "#091e29", disco: "#20102e", inferno: "#1c0c0a", "clown-poker": "#154b3e" };
   let theme = "dark";
   try {
     theme = localStorage.getItem("theme") ?? theme;
