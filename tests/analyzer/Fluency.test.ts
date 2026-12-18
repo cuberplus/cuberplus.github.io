@@ -1,4 +1,4 @@
-import { FLUENCY_VERSION, fluencyScores } from '../../shared/statistics/fluency';
+import { FLUENCY_VERSION, fluencyBreakdown, fluencyScores, scoreFluency } from '../../shared/statistics/fluency';
 import { buildRunningEfficiencyData } from '../../smartcubeanalyzer/src/Workers/chartWorker';
 import { Const } from '../../smartcubeanalyzer/src/Models/Constants';
 import { MethodName, StepName } from '../../smartcubeanalyzer/src/Models/Types';
@@ -8,6 +8,34 @@ const solve = (id: string, moves: string, time = 2) => makeSolve({ id, time: tim
   makeStep(StepName.OLL, time, { case: '21', moves }),
   makeStep(StepName.PLL, 2, { case: 'T', moves: "R U R'" }),
 ] });
+
+test.each([0.8, 0.01])('Fluency deductions explain the existing score, including its zero floor (%s)', moveEfficiency => {
+  const value = solve('breakdown', "R U R'", 30);
+  const efficiency = { moveEfficiency, hadOllFailure: true, hadPllFailure: true };
+  const breakdown = fluencyBreakdown(value, efficiency);
+  expect(breakdown.score).toBe(scoreFluency(value, efficiency));
+  expect(100 - breakdown.extraMoves - breakdown.lastLayer - breakdown.time - breakdown.turns - breakdown.adjustment).toBeCloseTo(breakdown.score, 10);
+  expect([breakdown.extraMoves, breakdown.lastLayer, breakdown.time, breakdown.turns].every(loss => loss >= 0)).toBe(true);
+});
+
+test.each([MethodName.CFOP, MethodName.CFOP_2OLL])('saved Fluency can explain a last-layer deduction without rescoring history (%s)', method => {
+  const value = { ...solve('saved-breakdown', "R U R'", 20), method };
+  const efficiency = { moveEfficiency: 0.9, hadOllFailure: false, hadPllFailure: true };
+  const saved = scoreFluency(value, efficiency);
+  const breakdown = fluencyBreakdown(value, { ...efficiency, hadPllFailure: false }, saved);
+  expect(breakdown.lastLayer).toBeGreaterThan(0);
+  expect(breakdown.adjustment).toBeCloseTo(0, 10);
+  expect(breakdown.score).toBe(saved);
+});
+
+test('changed analysis preserves the saved total without inventing last-layer retries', () => {
+  const value = solve('changed-analysis', "R U R'");
+  const breakdown = fluencyBreakdown(value, { moveEfficiency: 1, hadOllFailure: false, hadPllFailure: false }, 10);
+  expect(breakdown.score).toBe(10);
+  expect(breakdown.lastLayer).toBe(0);
+  expect(breakdown.adjustment).toBeGreaterThan(0);
+  expect(100 - breakdown.extraMoves - breakdown.lastLayer - breakdown.time - breakdown.turns - breakdown.adjustment).toBeCloseTo(10, 10);
+});
 
 test('Fluency matches the analyzer combined score, including repeated last-layer attempts', () => {
   const solves = [solve('a', "R U R'"), solve('b', "R U R'"), solve('c', "R U R' R U R' R U R'", 20)];

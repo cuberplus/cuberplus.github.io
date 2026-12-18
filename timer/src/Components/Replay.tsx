@@ -22,6 +22,7 @@ import { ShareButton } from '../../../src/sharing/ShareButton';
 import { singleSnapshot } from '../../../src/sharing/snapshot';
 import { ActionIcon } from '../../../shared/Components/ActionIcon';
 import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
+import { FluencyBreakdown } from './FluencyBreakdown';
 
 export function Replay({ cube, solve, history, close, change, remove, retry, retryDisabled = false, readOnly = false, canShare = true, precision = 2, saveError, localHistory = false }: { cube: Cube; solve: Solve; history?: Solve[] | (() => Promise<Solve[]>); close: () => void; change?: (solve: Solve) => void; remove?: (solve: Solve) => Promise<void>; retry?: (solve: Solve) => void; retryDisabled?: boolean; readOnly?: boolean; canShare?: boolean; precision?: 2 | 3; saveError?: string; localHistory?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -41,6 +42,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   const [analysisError, setAnalysisError] = useState('');
   const [mistakesOpen, setMistakesOpen] = useState(false);
   const [tpsOpen, setTpsOpen] = useState(false);
+  const [fluencyOpen, setFluencyOpen] = useState(false);
   const reanalyze = (crossOverride: number | undefined) => {
     try { setAnalysisError(''); change?.(reanalyzeSolve(solve, cube, crossOverride)); }
     catch (failure) { setAnalysisError(failure instanceof Error ? failure.message : 'Unable to analyze solve.'); }
@@ -192,6 +194,9 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
     {!!solve.penalty && <p className="text-warning mt-2" aria-label="Penalty reason">+{solve.penalty / 1000} {solve.penalty === 2000 ? 'reason' : 'reasons'}: {getPenaltyReasons(solve).join(', ')}</p>}
     {solve.reason && solve.reason !== 'Solve aborted by user.' && <p className="text-secondary small mt-2">{solve.reason}</p>}
     <details className="replay-disclosure replay-section" onToggle={event => setMistakesOpen(event.currentTarget.open)}><summary>Mistakes</summary>{mistakesOpen && <SolveMistakes cube={cube} solve={solve} history={history} local={localHistory} />}</details>
+    <div className="replay-disclosure-row replay-section"><details className="replay-disclosure" onToggle={event => setFluencyOpen(event.currentTarget.open)}><summary>Fluency</summary>
+      {fluencyOpen && <FluencyBreakdown cube={cube} solve={solve} score={metrics?.fluency} />}
+    </details><InfoTip>{TOOLTIPS.replay.fluency}</InfoTip></div>
     {change && <div className="replay-disclosure-row replay-section"><details className="replay-disclosure"><summary>Analysis settings</summary>
     <div className="d-flex gap-2 align-items-center flex-wrap mt-3">
       <button className="btn btn-outline-primary" disabled={deleting} onClick={() => reanalyze(solve.crossOverride)}>Re-run analysis</button>

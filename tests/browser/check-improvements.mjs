@@ -74,6 +74,55 @@ try {
   const history = page.getByRole('table', { name: 'Solve history', exact: true });
   await expect(history.locator('tbody tr')).toHaveCount(5);
   await expect(history.getByRole('button', { name: 'Fluency', exact: true })).toHaveCount(0);
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'clown-poker'; });
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const timer = page.locator('.timer-value');
+    expect(await timer.evaluate(element => parseFloat(getComputedStyle(element).letterSpacing))).toBeGreaterThan(0);
+    const recent = page.getByRole('region', { name: 'Recent solves', exact: true });
+    const inset = await recent.evaluate(element => {
+      const box = element.getBoundingClientRect(), buttons = [...element.querySelectorAll('.recent-times button')];
+      return Math.min(...buttons.flatMap(button => {
+        const bounds = button.getBoundingClientRect();
+        return [bounds.left - box.left, box.right - bounds.right, bounds.top - box.top, box.bottom - bounds.bottom];
+      }));
+    });
+    expect(inset, `recent solves have inner breathing room at ${width}px`).toBeGreaterThanOrEqual(14);
+    expect(await timer.evaluate(element => {
+      const original = element.textContent, length = element.style.getPropertyValue('--time-length');
+      try {
+        return ['1:59.99', '12:34:56.78'].every(text => {
+          element.textContent = text; element.style.setProperty('--time-length', String(text.length));
+          const range = document.createRange(); range.selectNodeContents(element);
+          const textBox = range.getBoundingClientRect(), parent = element.parentElement.getBoundingClientRect();
+          return textBox.left >= parent.left - 1 && textBox.right <= parent.right + 1;
+        });
+      } finally { element.textContent = original; element.style.setProperty('--time-length', length); }
+    }), `spaced timer numbers fit at ${width}px`).toBe(true);
+    await recent.getByRole('button').first().click();
+    const replay = page.getByRole('dialog', { name: 'Solve replay', exact: true });
+    await replay.locator('summary').filter({ hasText: /^Solution moves$/ }).click();
+    const moves = replay.getByRole('group', { name: 'Solution steps', exact: true });
+    await expect(moves).toHaveCSS('font-family', /m6x11plus/);
+    await expect(moves.locator('button.move').first()).toHaveCSS('font-family', /m6x11plus/);
+    const breakdown = replay.getByLabel('Fluency breakdown', { exact: true });
+    await expect(breakdown).toHaveCount(0);
+    const fluency = replay.locator('summary').filter({ hasText: /^Fluency$/ });
+    await fluency.focus();
+    await page.keyboard.press('Enter');
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown.locator('dt')).toHaveText(['Starting score', 'Extra moves', 'Last-layer retries', 'Solve time', 'Turn count', 'Fluency']);
+    await expect(breakdown.locator('.fluency-total dd')).toHaveText(`${score.fluency.toFixed(1)}%`);
+    expect(await breakdown.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.keyboard.press('Space');
+    await expect(breakdown).toHaveCount(0);
+    await replay.getByRole('button', { name: 'Close replay', exact: true }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  console.log('PASS Clown Poker recent padding, spacious timer digits, reconstruction font, and keyboard-accessible saved Fluency breakdown at desktop/mobile sizes');
   const headers = await page.getByRole('table', { name: 'All-time statistics' }).locator('thead th').evaluateAll(elements => elements.map(element => {
     const range = document.createRange();
     range.selectNodeContents(element.firstChild);

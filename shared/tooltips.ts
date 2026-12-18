@@ -104,6 +104,7 @@ export const TOOLTIPS = {
     overview: "Only checks cases with favorites. Any favorite is accepted, including rotations and U adjustments.",
   },
   replay: {
+    fluency: "Starts at 100%; rows show points lost. If the original analysis has changed, an earlier-analysis adjustment keeps the saved score unchanged.",
     tps: "Turning TPS estimates your turning pace; Overall TPS includes pauses. Half turns count as two turns. Select a step or chart point to jump there. Hover pauses or X marks for details.",
     moveTime: (value1: TooltipValue) => `${value1}s`,
     timeline: "Select any recorded move to jump to it. Recognized step names and case badges open the matching algorithm case. The timeline shows recognition and execution time for each step.",

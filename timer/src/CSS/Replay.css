@@ -15,6 +15,9 @@
 .replay-disclosure { flex: 1; min-width: 0; }
 .replay-disclosure > summary { padding-block: .75rem; cursor: pointer; font-weight: 600; }
 .replay-disclosure-row { display: flex; align-items: baseline; gap: .25rem; }
+.fluency-breakdown > div { display: flex; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; padding-block: .35rem; }
+.fluency-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fluency-breakdown .fluency-total { border-top: 1px solid var(--cp-border); margin-block-start: .35rem; padding-block-start: .7rem; font-weight: 600; }
 .replay-actions { display: flex; flex-wrap: wrap; gap: .5rem; border-top: 1px solid var(--cp-border); margin-top: 1rem; padding-top: 1rem; }
 .replay-edit-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; }
 .replay-recording { border-top: 1px solid var(--cp-border); margin-top: .75rem; color: var(--cp-muted); font-size: .85rem; }

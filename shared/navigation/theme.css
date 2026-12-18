@@ -111,6 +111,9 @@
 :root[data-theme="clown-poker"] .site-page--scrambler { font-family: var(--cp-font); }
 :root[data-theme="clown-poker"] .site-page--scrambler :is(.algorithm, .row-number, .section-number) { font-family: inherit; }
 :root[data-theme="clown-poker"] .site-page--scrambler h2 { letter-spacing: var(--cp-poker-tracking); }
+:root[data-theme="clown-poker"] :is(.scramble, .move-timeline, .solving-dots) { font-family: var(--cp-font); }
+:root[data-theme="clown-poker"] .timer-value { letter-spacing: var(--cp-poker-tracking); line-height: 1.25; }
+:root[data-theme="clown-poker"] .timer-recent { padding: 1rem; }
 :root[data-theme="clown-poker"] .cuberplus-navigation .cuberplus-brand { color: var(--cp-poker-blue); }
 :root[data-theme="clown-poker"] .cuberplus-brand-plus { color: var(--cp-poker-coral); }
 :root[data-theme="clown-poker"] .cuberplus-links a[aria-current="page"] { color: var(--cp-text); background: var(--cp-primary); box-shadow: 0 3px 0 #102324; }

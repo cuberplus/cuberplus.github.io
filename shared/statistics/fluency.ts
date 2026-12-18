@@ -25,6 +25,26 @@ export function scoreFluency(solve: Solve, score: SolveEfficiency): number {
   return clampFluency(100 * score.moveEfficiency ** 2 * 0.9 ** failures * timeFactor - turnPenalty);
 }
 
+export function fluencyBreakdown(solve: Solve, efficiency: SolveEfficiency, savedScore?: number) {
+  const saved = savedScore !== undefined && Number.isFinite(savedScore) ? clampFluency(savedScore) : undefined;
+  const noFailures = { ...efficiency, hadOllFailure: false, hadPllFailure: false };
+  if (saved !== undefined) {
+    // Older records saved the total, not the failure count. Match the original total without rescoring history.
+    const oll = solve.method === MethodName.CFOP, pll = oll || solve.method === MethodName.CFOP_2OLL;
+    const matches = Array.from({ length: Number(oll) + Number(pll) + 1 }, (_, failures) => ({
+      ...noFailures, hadOllFailure: oll && failures > 0, hadPllFailure: pll && failures > Number(oll)
+    })).filter(candidate => Math.abs(scoreFluency(solve, candidate) - saved) < 1e-7);
+    if (matches.length === 1) efficiency = matches[0];
+  }
+  const moves = scoreFluency({ ...solve, time: 4, turns: 0 }, noFailures);
+  const lastLayer = scoreFluency({ ...solve, time: 4, turns: 0 }, efficiency);
+  const timed = scoreFluency({ ...solve, turns: 0 }, efficiency), calculated = scoreFluency(solve, efficiency);
+  return {
+    extraMoves: 100 - moves, lastLayer: moves - lastLayer, time: lastLayer - timed, turns: timed - calculated,
+    adjustment: calculated - (saved ?? calculated), score: saved ?? calculated
+  };
+}
+
 export function fluencyScores(solves: Solve[]): Map<Solve, number | null> {
   if (solves.every(hasCurrentFluency)) return new Map(solves.map(solve => [solve, clampFluency(solve.fluency!)]));
   const methods = new Map<MethodName, Solve[]>();
