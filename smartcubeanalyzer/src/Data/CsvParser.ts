@@ -4,7 +4,7 @@ import { Solve, CrossColor, MethodName, Step, StepName } from "../Models/Types";
 import { firstF2LPair } from '../../../shared/cube/f2l';
 import { COLORS } from '../../../scrambler/src/cube/cube';
 import { memoize } from '../Helpers/memoize';
-import { AUF_MOVES, ROTATIONS, getAufMovesForSolve, isAdjustmentOnly, parseRecordedMoves, tokenizeMoves, type MoveTiming } from '../../../shared/cube/recordedMoves';
+import { AUF_MOVES, ROTATIONS, getAufMovesForSolve, isAdjustmentOnly, parseRecordedMoves, rawTurnCount, tokenizeMoves, type MoveTiming } from '../../../shared/cube/recordedMoves';
 export { AUF_MOVES, ROTATIONS, aufMovesForFace, getAufMovesForSolve, isAdjustmentOnly, parseRecordedMoves, tokenizeMoves, type MoveTiming } from '../../../shared/cube/recordedMoves';
 
 export const luckinessChecked = new WeakSet<Solve>();
@@ -113,7 +113,7 @@ export const consolidateMoves = memoize((raw: string): string => {
     return result.join(' ');
 });
 
-/** Counts move tokens excluding cube rotations (x, y, z). Use for all turn counts. */
+/** Counts algorithm tokens, not raw quarter turns, excluding cube rotations. */
 export const countMovesExcludingRotations = memoize((movesString: string | undefined | null): number =>
     tokenizeMoves(movesString).reduce((count, token) => count + (ROTATIONS.has(token.toLowerCase()) ? 0 : Number(token.match(/^[RLUDFBrludfbMES]w?([3-9]|[1-9]\d+)'?$/)?.[1] ?? 1)), 0));
 
@@ -121,8 +121,6 @@ function consolidateStep(step: Step): boolean {
     const moves = consolidateMoves(step.moves);
     if (moves === step.moves) return false;
     step.moves = moves;
-    step.turns = countMovesExcludingRotations(moves);
-    step.tps = step.time > 0 ? step.turns / step.time : 0;
     return true;
 }
 
@@ -138,6 +136,8 @@ interface RowScratch {
     penaltyMs: number;
     solution: string;
     recorded: string[];
+    rawTurns: number;
+    rawStepTurns: number[];
 }
 
 type ColumnSetter = (obj: Solve, value: string, scratch: RowScratch) => void;
@@ -171,6 +171,7 @@ function parseCubeastCsv(stringVal: string, splitter: string, keepRecording: boo
         "inspection_time": (obj, value) => { obj.inspectionTime = value.trim() ? Number(value) / 1000 : null; },
         "total_execution_time": (obj, value) => { obj.executionTime = Number(value) / 1000; },
         "slice_turns": (obj, value) => { obj.turns = Number(value); },
+        "quarter_turns": (_obj, value, scratch) => { if (value.trim()) scratch.rawTurns = +value; },
         "session_name": (obj, value) => { obj.session = value; },
     };
 
@@ -191,6 +192,7 @@ function parseCubeastCsv(stringVal: string, splitter: string, keepRecording: boo
         if (!key.startsWith("step_")) return keyMap[key];
         const stepIndex = +key[5];
         const stepKey = key.split("_").slice(2).join("_");
+        if (stepKey === 'quarter_turns') return (_obj, value, scratch) => { if (value.trim()) scratch.rawStepTurns[stepIndex] = +value; };
         if (stepKey === "recorded_moves") {
             return (_obj, value, scratch) => {
                 if (keepRecording) scratch.recorded[stepIndex] = value;
@@ -214,7 +216,7 @@ function parseCubeastCsv(stringVal: string, splitter: string, keepRecording: boo
     const formedArr: Solve[] = [];
     const stepCount = GetEmptySolve().steps.length;
     // Reused across rows; the parser is single threaded, so one set of scratch buffers is enough.
-    const scratch: RowScratch = { moves: new Array<MoveTiming[] | null>(stepCount).fill(null), cumulativeSec: new Array<number>(stepCount).fill(-1), penaltyMs: 0, solution: '', recorded: [] };
+    const scratch: RowScratch = { moves: new Array<MoveTiming[] | null>(stepCount).fill(null), cumulativeSec: new Array<number>(stepCount).fill(-1), penaltyMs: 0, solution: '', recorded: [], rawTurns: -1, rawStepTurns: new Array<number>(stepCount).fill(-1) };
     const times = [0, 0, 0, 0];
     const total = stringVal.length;
 
@@ -229,6 +231,8 @@ function parseCubeastCsv(stringVal: string, splitter: string, keepRecording: boo
         const obj = GetEmptySolve();
         scratch.penaltyMs = 0;
         scratch.solution = '';
+        scratch.rawTurns = -1;
+        scratch.rawStepTurns.fill(-1);
         if (keepRecording) scratch.recorded.length = 0;
         for (let i = 0; i < stepCount; i++) { scratch.moves[i] = null; scratch.cumulativeSec[i] = -1; }
         times[0] = times[1] = times[2] = times[3] = 0;
@@ -303,20 +307,24 @@ function parseCubeastCsv(stringVal: string, splitter: string, keepRecording: boo
                 let moves = moveTimings[0].move;
                 for (let m = 1; m < moveTimings.length; m++) moves += " " + moveTimings[m].move;
                 step.moves = moves;
-                step.turns = moveTimings.length;
-                if (step.time > 0) step.tps = step.turns / step.time;
+                step.turns = scratch.rawStepTurns[i] > 0 ? scratch.rawStepTurns[i] : rawTurnCount(moves);
                 prevEndTsMs = moveTimings[moveTimings.length - 1].timestamp;
             } else {
+                if (step.moves) {
+                    step.turns = scratch.rawStepTurns[i] > 0 ? scratch.rawStepTurns[i] : rawTurnCount(step.moves);
+                } else if (scratch.rawStepTurns[i] >= 0) step.turns = scratch.rawStepTurns[i];
                 step.preAufTime = 0;
                 step.postAufTime = 0;
                 if (prevEndTsMs != null && step.time > 0) {
                     prevEndTsMs += step.time * 1000;
                 }
             }
+            step.tps = step.time > 0 ? step.turns / step.time : 0;
             normalized = consolidateStep(step) || normalized;
         }
-        Object.assign(obj, sumStepTotals(obj.steps), { time: obj.time });
-        if (normalized) obj.tps = obj.time > 0 ? obj.turns / obj.time : 0;
+        const turns = scratch.rawTurns > 0 ? scratch.rawTurns : scratch.solution ? rawTurnCount(scratch.solution) : Math.max(obj.turns, obj.steps.reduce((sum, step) => sum + step.turns, 0));
+        Object.assign(obj, sumStepTotals(obj.steps), { time: obj.time, turns });
+        if (normalized || turns) obj.tps = obj.time > 0 ? turns / obj.time : 0;
 
         obj.rawSource = obj.source;
         if (obj.firstF2LPair === undefined && obj.method.startsWith('CFOP')) obj.firstF2LPair = firstF2LPair(obj.scramble, scratch.solution, COLORS.indexOf(obj.crossColor as typeof COLORS[number]));
@@ -443,7 +451,7 @@ function parseAcubemyCsv(stringVal: string, splitter: string, keepRecording: boo
             // Acubemy uses zero-based OLL IDs, with -1 for a skip.
             solve.steps = Const.MethodSteps[MethodName.CFOP].map((name, index) => ({
                 ...steps[index], name, moves: stripRotationsFromMoveString(get(stepMoveFields[index])),
-                turns: countMovesExcludingRotations(get(stepMoveFields[index])),
+                turns: rawTurnCount(get(stepMoveFields[index])),
                 case: name === StepName.OLL ? ollCaseRaw === '-1' ? 'Solved'
                     : /^\d+$/.test(ollCaseRaw) && +ollCaseRaw < 57 ? String(+ollCaseRaw + 1) : ''
                     : name === StepName.PLL ? pllCaseRaw === 'Unknown' ? 'Solved' : pllCaseRaw : '',
@@ -459,7 +467,7 @@ function parseAcubemyCsv(stringVal: string, splitter: string, keepRecording: boo
             : { solution: solutionMovesRaw, timestamps: moveTimesRaw };
         const timeline = recordedTimeline(solutionMovesRaw, moveTimesRaw);
 
-        solve.turns = timeline.length || countMovesExcludingRotations(solutionMovesRaw);
+        solve.turns = rawTurnCount(get('raw_solution') || solutionMovesRaw);
         solve.tps = solve.time > 0 ? solve.turns / solve.time : 0;
 
         const crossMs = [getNumber("cross_execution_time"), getNumber("cross_time")].find(time => time > 0) ?? 0;
@@ -483,11 +491,7 @@ export function parseCsv(stringVal: string, splitter: string, keepRecording = fa
         for (let index = 0; index < solve.steps.length; index++) {
             const step = solve.steps[index];
             if (acubemy) {
-                const turns = step.turns;
-                if (consolidateStep(step)) {
-                    solve.turns += step.turns - turns;
-                    solve.tps = solve.time > 0 ? solve.turns / solve.time : 0;
-                }
+                consolidateStep(step);
             }
             if (solve.isFullStep && index < names.length && names.includes(step.name) && (step.executionTime === 0 || isAdjustmentOnly(step.moves, auf))) solve.isFullStep = false;
         }

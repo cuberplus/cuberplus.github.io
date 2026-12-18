@@ -46,7 +46,7 @@ async function mobile(tool) {
 try {
   await page.goto(`${base}/options/`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Import solve CSV files').setInputFiles(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'));
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported', { timeout: 120000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText('Imported', { timeout: 120000 });
   await visit('smartcubeanalyzer', 'Smartcube Analyzer');
   await expect(page).toHaveURL(`${base}/analyzer/`);
   await expect(active('smartcubeanalyzer').locator('canvas').first()).toBeVisible({ timeout: 60000 });

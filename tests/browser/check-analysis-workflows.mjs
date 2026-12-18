@@ -45,7 +45,7 @@ try {
   await page.getByRole('button', { name: 'Import solves', exact: true }).click();
   const bytes = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'demo-solves.csv'));
   const input = page.getByLabel('Import solve CSV files');
-  const status = page.locator('[aria-labelledby="import-heading"]').getByRole('status');
+  const status = page.getByRole('status', { name: 'Solve import', exact: true });
   for (const duplicate of [false, true]) {
     const began = performance.now();
     await input.setInputFiles({ name: 'full.csv', mimeType: 'text/csv', buffer: bytes });

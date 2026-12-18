@@ -42,6 +42,23 @@ test('developer help does not toggle the simulated cube setting', async () => {
   fireEvent.keyDown(document, { key: 'Escape' });
   await waitFor(() => expect(help.getAttribute('aria-expanded')).toBe('false'));
 });
+test('import previews share the real working, saving and completion notification without importing data', async () => {
+  render(<NotificationsProvider><DeveloperOptions /></NotificationsProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import in progress' }));
+  const notice = await screen.findByRole('status', { name: 'Solve import' });
+  expect(notice.textContent).toContain('50 / 100 solves');
+  expect(within(notice).getByRole('progressbar', { name: 'Import activity' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import saving' }));
+  expect(notice.textContent).toContain('Saving imported solves: 50 / 95');
+  expect(notice.textContent).toContain('Still working; keep this tab open.');
+  fireEvent.click(screen.getByRole('button', { name: 'Preview completed import' }));
+  expect(notice.classList.contains('export-notification--done')).toBe(true);
+  expect(notice.textContent).toContain('Imported 95 solves; skipped 5 duplicates.');
+  expect(within(notice).queryByRole('progressbar')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss solve import' }));
+  expect(screen.queryByRole('status', { name: 'Solve import' })).toBeNull();
+});
 
 test('local developer previews use the notification stack without changing real cloud settings', async () => {
   const changed = jest.fn();
@@ -57,6 +74,7 @@ test('local developer previews use the notification stack without changing real 
   const stack = await waitFor(() => screen.getByRole('region', { name: 'Notifications' }));
   expect(within(stack).getByRole('alert', { name: 'Cloud backup' })).toBeDefined();
   expect(within(stack).getByRole('status', { name: 'Personal best' })).toBeDefined();
+  expect(within(stack).getByRole('button', { name: 'Share PB' }).hasAttribute('disabled')).toBe(false);
   fireEvent.click(within(stack).getByRole('button', { name: 'Sign in to Google' }));
   expect(within(stack).getByRole('progressbar', { name: 'Cloud backup progress' })).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Preview completed backup', exact: true }));

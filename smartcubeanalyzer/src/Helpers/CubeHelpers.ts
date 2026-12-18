@@ -26,9 +26,9 @@ export function sumStepTotals(steps: Step[]): StepTotals {
 }
 
 export function projectStepTotals(solve: Solve, selected: Step[], full: boolean, hasTimings?: boolean) {
-    const totals = sumStepTotals(selected), turns = totals.turns > 0 ? totals.turns : solve.turns;
+    const totals = sumStepTotals(selected), turns = full ? solve.turns : totals.turns > 0 ? totals.turns : solve.turns;
     return { ...totals, time: full || !(hasTimings ?? solve.steps.some(step => step.time > 0)) ? solve.time : totals.time,
-        turns, tps: totals.time > 0 && turns > 0 ? turns / totals.time : solve.tps };
+        turns, tps: !full && totals.time > 0 && turns > 0 ? turns / totals.time : solve.tps };
 }
 
 export function CalculateMostUsedMethod(solves: Solve[]): MethodName {

@@ -20,6 +20,13 @@ export function tokenizeMoves(raw: string | undefined | null): string[] {
   return normalized ? normalized.split(/\s+/) : [];
 }
 
+export function rawTurnCount(raw: string | undefined | null): number {
+  return tokenizeMoves(raw).reduce((count, token) => {
+    const turn = /^([RLUDFBrludfbMES]w?)(\d+)?'?(?:\[[^\]]*\])?$/.exec(token);
+    return count + (turn ? Number(turn[2] ?? 1) : 0);
+  }, 0);
+}
+
 export function isAdjustmentOnly(moves: string, auf: Set<string>): boolean {
   if (auf === AUF_MOVES && /[RFLDBMESrludfbmesw]/.test(moves)) return false;
   const tokens = tokenizeMoves(moves);

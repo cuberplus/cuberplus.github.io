@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Snapshot } from './snapshot';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 
@@ -7,6 +8,6 @@ export function ShareButton({ load, label = 'Share solve', disabled = false }: {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" className="btn btn-outline-primary" disabled={disabled} onClick={() => setOpen(true)}><ActionIcon action="share" />{label}</button>
-    {open && <Suspense fallback={<span role="status">Loading sharing...</span>}><ShareDialog load={load} close={() => setOpen(false)} /></Suspense>}
+    {open && createPortal(<Suspense fallback={<span role="status">Loading sharing...</span>}><ShareDialog load={load} close={() => setOpen(false)} /></Suspense>, document.body)}
   </>;
 }

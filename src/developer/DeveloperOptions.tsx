@@ -6,11 +6,26 @@ import { PbNotification } from '../../timer/src/Components/PbNotification';
 import { CloudNotification } from '../cloud/CloudOptions';
 import { developerChanged, jsonBackupEnabled, jsonBackupKey, simulationEnabled, simulationKey } from './local';
 import { ExportNotification } from '../../shared/Components/ExportNotification';
+import { ImportNotification } from '../../shared/Components/ImportNotification';
+import { ShareButton } from '../sharing/ShareButton';
+
+async function previewPbSnapshot() {
+  const [{ loadCube }, { singleSnapshot }] = await Promise.all([import('../../timer/src/Core/puzzle'), import('../sharing/snapshot')]);
+  const cube = await loadCube(), scramble = "R U R' U'";
+  return singleSnapshot({
+    version: 1, id: 'preview-pb', session: 'Preview', device: '', reason: '', status: 'complete', timingBasis: 'host',
+    createdAt: new Date().toISOString(), duration: 12340, scramble, startFacelets: cube.facelets(cube.solved().applyAlg(scramble)),
+    moves: ["U", "R", "U'", "R'"].map((move, index) => ({
+      move, elapsed: [0, 4000, 8000, 12340][index], hostTime: [0, 4000, 8000, 12340][index], localTimestamp: null, cubeTimestamp: null,
+    })),
+  });
+}
 
 type CloudPreview = 'error' | 'working' | 'done' | null;
 export function DeveloperOptions() {
   const [simulation, setSimulation] = useState(simulationEnabled);
   const [csv, setCsv] = useState<'working' | 'done' | null>(null);
+  const [importPreview, setImportPreview] = useState<'working' | 'saving' | 'done' | null>(null);
   const [jsonBackup, setJsonBackup] = useState(jsonBackupEnabled);
   const [cloud, setCloud] = useState<CloudPreview>(null), [pb, setPb] = useState(false);
   const [startedAt, setStartedAt] = useState(0), [status, setStatus] = useState('');
@@ -20,7 +35,7 @@ export function DeveloperOptions() {
     setCloud(kind);
   };
   return <>
-    <SettingsSection title="Developer options" help={<InfoTip>Local-only tools. Preview notifications use simulated data and do not sign in, share, or back up solves. Enabled cube and JSON backup tools appear in Timer.</InfoTip>}>
+    <SettingsSection title="Developer options" help={<InfoTip>Local-only tools. Preview notifications use simulated data and do not change saved solves. Sharing a sample requires explicitly publishing it. Enabled cube and JSON backup tools appear in Timer.</InfoTip>}>
       <div className="d-flex align-items-center my-3"><label className="d-flex align-items-center gap-2"><input type="checkbox" className="form-check-input m-0" checked={simulation} onChange={event => {
         try {
           sessionStorage.setItem(simulationKey, String(event.target.checked));
@@ -40,14 +55,21 @@ export function DeveloperOptions() {
       <div className="d-flex flex-column align-items-start gap-2">
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('working')}>Preview CSV export in progress</button><InfoTip>Preview the CSV export notification without exporting your solves.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('done')}>Preview completed CSV export</button><InfoTip>Preview a finished export. Its download link contains only a sample CSV, not your saved solves.</InfoTip></div>
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('working')}>Preview import in progress</button><InfoTip>Preview CSV import progress without importing or changing saved solves.</InfoTip></div>
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('saving')}>Preview import saving</button><InfoTip>Preview the final saving stage with its activity animation and saved-solve count. No solves are written.</InfoTip></div>
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('done')}>Preview completed import</button><InfoTip>Preview the import completion animation without changing saved solves.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('error')}>Preview backup failure</button><InfoTip>Show a simulated cloud backup failure in the standard notification stack. Sign in starts a preview only, and Ignore or close dismisses it without changing real backup settings.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('working')}>Preview backup in progress</button><InfoTip>Show the working animation and estimated progress for a simulated 100-solve backup. No solves are uploaded; use Preview completed backup to show its finished state.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('done')}>Preview completed backup</button><InfoTip>Show the completed backup notification with its checkmark animation and 100% progress. This replaces any cloud backup preview without performing a real backup.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setPb(true)}>Preview PB</button><InfoTip>Show a sample Single personal-best celebration using the standard notification stack. It does not create a solve or record, and sharing is disabled.</InfoTip></div>
+        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setPb(true)}>Preview PB</button><InfoTip>Show a sample Single personal-best celebration without saving a solve or record. Share PB opens the real sharing setup for the sample; nothing is uploaded unless you publish it.</InfoTip></div>
       </div>
       {status && <p role="status" className="mt-2 mb-0">{status}</p>}
     </SettingsSection>
     {csv && <ExportNotification working={csv === 'working'} url="data:text/csv;charset=utf-8,time%0A12.34%0A" filename="sample-solves.csv" dismiss={() => setCsv(null)} />}
+    {importPreview && <ImportNotification working={importPreview !== 'done'} progress={{
+      processed: importPreview === 'working' ? 50 : 100, total: 100, analyzed: 95, skipped: 5, failed: 0,
+      remainingMs: importPreview === 'working' ? 2000 : null, ...(importPreview === 'saving' ? { saved: 50, savingTotal: 95 } : {}),
+    }} message="Imported 95 solves; skipped 5 duplicates." dismiss={() => setImportPreview(null)} />}
     {cloud && <CloudNotification state={{
       provider: 'google', every100: true, onPb: false, pending: 100, lastBackup: null, configured: true,
       connected: cloud !== 'error', busy: cloud === 'working', error: cloud === 'error',
@@ -56,6 +78,6 @@ export function DeveloperOptions() {
       backupProgress: cloud === 'error' ? null : { startedAt, estimatedMs: 120000, solveCount: 100, complete: cloud === 'done' },
     }} dismiss={dismissCloud} ignore={dismissCloud} connect={() => showCloud('working')} />}
     {pb && <Notifications><PbNotification name="Single" time="12.34" dismiss={() => setPb(false)}
-      open={() => setStatus('This personal best is a preview.')} share={<button className="btn btn-outline-primary" disabled>Share PB</button>} /></Notifications>}
+      open={() => setStatus('This personal best is a preview.')} share={<ShareButton label="Share PB" load={previewPbSnapshot} />} /></Notifications>}
   </>;
 }

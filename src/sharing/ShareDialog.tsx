@@ -24,7 +24,7 @@ export default function ShareDialog({ load, close }: { load: () => Promise<Snaps
   return <dialog ref={dialog} className="panel options-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div className="d-flex justify-content-between align-items-center gap-3 mb-3">
       <h2 id={`${id}-title`}>Share {snapshot?.kind === 'solve' ? 'solve' : 'solves'} <InfoTip>Anyone with a link can download all solves in your public Drive catalog, even after links are revoked. Personal solve details are removed; Drive may show your identity. Private backups stay private.</InfoTip></h2>
-      <button autoFocus className="btn-close" aria-label="Close sharing" disabled={busy} onClick={dismiss} />
+      <button ref={button => { if (button) button.autofocus = true; }} className="btn-close" aria-label="Close sharing" disabled={busy} onClick={dismiss} />
     </div>
     {snapshot && <p>{snapshot.rows.length} {snapshot.rows.length === 1 ? 'solve' : 'solves'} selected</p>}
     {!sharingConfigured() && <p role="status">Google Drive sharing is not configured on this site yet.</p>}

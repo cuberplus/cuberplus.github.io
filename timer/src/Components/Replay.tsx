@@ -1,9 +1,9 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getDnfReason, getPenaltyReasons, setPenalty, solveTime, type Solve } from '../Core/engine';
 import { Cube, movesOf } from '../Core/puzzle';
 import { CubeView } from './CubeView';
 import { deleteSolve, formatTime, turns } from '../Data/storage';
-import { analyzeCFOP, cfopFrame, cfopRotation, CFOP_STEPS, elapsedAt, f2lPair } from '../Analysis/cfop';
+import { analyzeCFOP, cfopFrame, cfopKey, cfopRotation, CFOP_STEPS, elapsedAt, f2lPair } from '../Analysis/cfop';
 import { pairEmojis } from '../../../shared/cube/f2l';
 import { SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { SolveMistakes } from './SolveMistakes';
@@ -14,7 +14,7 @@ import { sourceLabel } from '../Data/csvImport';
 import { InfoTip } from '../../../shared/Components/InfoTip';
 import { algorithms, databaseCaseKey, databaseCaseKeys } from '../../../src/database/algorithms';
 import { caseKeyLabel } from '../../../src/database/caseLabels';
-import { persistReplayAnalysis, reanalyzeSolve } from '../Analysis/analysis';
+import { reanalyzeSolve } from '../Analysis/analysis';
 import '../CSS/Replay.css';
 import { solvePairChoices, stepPieces } from '../Analysis/f2lSuggestions';
 import { TOOLTIPS } from '../../../shared/tooltips';
@@ -22,18 +22,23 @@ import { ShareButton } from '../../../src/sharing/ShareButton';
 import { singleSnapshot } from '../../../src/sharing/snapshot';
 import { ActionIcon } from '../../../shared/Components/ActionIcon';
 import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
+import { hasCurrentFluency } from '../../../shared/statistics/fluency';
 import { FluencyBreakdown } from './FluencyBreakdown';
+import { dataTask } from '../../../shared/workers/dataClient';
 
 export function Replay({ cube, solve, history, close, change, remove, retry, retryDisabled = false, readOnly = false, canShare = true, precision = 2, saveError, localHistory = false }: { cube: Cube; solve: Solve; history?: Solve[] | (() => Promise<Solve[]>); close: () => void; change?: (solve: Solve) => void; remove?: (solve: Solve) => Promise<void>; retry?: (solve: Solve) => void; retryDisabled?: boolean; readOnly?: boolean; canShare?: boolean; precision?: 2 | 3; saveError?: string; localHistory?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const metricSolves = useMemo(() => Array.isArray(history) ? [...history.filter(item => item.id !== solve.id), solve] : [solve], [solve, history]);
-  const metrics = useSolveMetrics(metricSolves).get(solve);
   const { showFluency } = useContext(SettingsContext);
+  const metricSolves = useMemo(() => showFluency && !hasCurrentFluency(solve) && Array.isArray(history)
+    ? [...history.filter(item => item.id !== solve.id), solve] : [solve], [solve, history, showFluency]);
+  const metrics = useSolveMetrics(metricSolves).get(solve);
   const [position, setPosition] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [seekVersion, setSeekVersion] = useState(0);
   const playhead = useRef(0);
   const [playing, setPlaying] = useState(false);
+  const [ready, setReady] = useState(false);
+  const replayReady = useCallback(() => setReady(true), []);
   const [speed, setSpeed] = useState(1);
   const { replayHighlight: highlightMode } = useContext(SettingsContext);
   const [deleting, setDeleting] = useState(false);
@@ -50,7 +55,12 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   const moves = useMemo(() => solve.moves.map(turn => turn.move), [solve]);
   const timestamps = useMemo(() => solve.moves.map((_, i) => elapsedAt(solve, i + 1)), [solve]);
   const { cross, ends, cases, pairs } = useMemo(() => analyzeCFOP(solve, cube), [solve, cube]);
-  useEffect(() => { if (!readOnly) void persistReplayAnalysis(solve, cube).catch(() => {}); }, [solve, cube, readOnly]);
+  useEffect(() => {
+    if (readOnly || !solve.moves.length || solve.cfop?.key === cfopKey(solve)) return;
+    const task = dataTask({ type: 'replay-analysis', solve });
+    void task.promise.catch(() => {});
+    return task.cancel;
+  }, [solve, readOnly]);
   const rotation = useMemo(() => cfopRotation(cube, cross, pairs[0]), [cube, cross, pairs]);
   const choices = useMemo(() => highlightMode === 'suggested' ? solvePairChoices(solve, cube) : [], [solve, cube, highlightMode]);
   const step = ends.findIndex(end => end > position);
@@ -120,6 +130,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
   }, []);
   useEffect(() => {
     if (!visible || !playing || !solve.moves.length) { setPlaying(false); return; }
+    if (!ready) return;
     const started = performance.now(), from = playhead.current;
     let frame: number;
     const advance = (now: number) => {
@@ -131,8 +142,12 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
     };
     frame = requestAnimationFrame(advance);
     return () => cancelAnimationFrame(frame);
-  }, [playing, speed, solve, timestamps, visible]);
-  const facelets = useMemo(() => cube.facelets(cube.parse(solve.startFacelets).applyAlg(moves.slice(0, position).join(' '))), [cube, solve.startFacelets, moves, position]);
+  }, [playing, ready, speed, solve, timestamps, visible]);
+  const states = useMemo(() => {
+    let pattern = cube.parse(solve.startFacelets);
+    return [cube.facelets(pattern), ...moves.map(move => { pattern = cube.applyMove(pattern, move); return cube.facelets(pattern); })];
+  }, [cube, solve.startFacelets, moves]);
+  const facelets = states[position];
   return <dialog ref={dialog} className="panel replay-dialog" aria-label="Solve replay" onCancel={event => { event.preventDefault(); if (!deleting) dismiss(); }}>
     <div className="replay-header">
       <div className={`replay-summary${metrics?.unfinished ? ' solve-unfinished' : ''}`}>
@@ -154,7 +169,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
         ? <button className="btn btn-outline-primary" disabled={deleting || retryDisabled} onClick={() => { dismiss(); retry(solve); }}>Retry</button>
         : <a className={`btn btn-outline-primary${deleting ? ' disabled' : ''}`} aria-disabled={deleting || undefined} tabIndex={deleting ? -1 : undefined} href={`/timer/?retry=${encodeURIComponent(solve.id)}`} onClick={event => { if (deleting) event.preventDefault(); else dismiss(); }}>Retry</a>)}
     </div>
-    {hasReplay && <section className="replay-playback" aria-label="Playback"><CubeView cube={cube} facelets={facelets} moves={moves} position={position} speed={speed} playback seekVersion={seekVersion} cross={cross} rotation={rotation} height={220} highlight={highlight} />
+    {hasReplay && <section className="replay-playback" aria-label="Playback"><CubeView cube={cube} facelets={facelets} moves={moves} position={position} speed={speed} playback seekVersion={seekVersion} cross={cross} rotation={rotation} height={220} highlight={highlight} ready={replayReady} />
     <div className="replay-controls">
       <button className="btn btn-primary" disabled={!solve.moves.length} onClick={() => { if (position >= solve.moves.length) seekPosition(0); setPlaying(!playing); }}>{playing ? 'Pause' : 'Play'}</button>
       <button className="btn btn-outline-secondary" disabled={position === 0} onClick={() => seekPosition(position - 1)}>Previous move</button>
@@ -162,11 +177,11 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
       <select className="form-select replay-speed" aria-label="Replay speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
         {[0.25, 0.5, 1, 2, 4].map(value => <option key={value} value={value}>{value}x</option>)}
       </select>
-      <span className="replay-position">{position}/{solve.moves.length} moves - {formatTime(cursor, precision)}s</span>
+      <span className="replay-position">{!ready && solve.moves.length > 0 ? 'Preparing replay... ' : ''}{position}/{solve.moves.length} moves - {formatTime(cursor, precision)}s</span>
     </div></section>}
     <section className="replay-section"><h3>Step timing</h3>
     <SolveTimeline cube={cube} solve={solve} elapsed={solve.duration} precision={precision} position={position} cursor={cursor} seekMove={hasReplay ? seekPosition : undefined}
-      seek={hasReplay && solve.moves.length ? time => seekPosition(time < 0 ? 0 : timestamps.reduce((closest, stamp, i) => Math.abs(stamp - time) <= Math.abs((timestamps[closest - 1] ?? 0) - time) ? i + 1 : closest, 0)) : undefined} />
+      seek={hasReplay && solve.moves.length ? seekTime : undefined} />
     </section>
     <div className="replay-disclosure-row replay-section"><details className="replay-disclosure"><summary>Solution moves</summary>
     <div className="move-timeline" role="group" aria-label="Solution steps">{steps.map((step, index) => <div key={`${index}-${step.name}`} role="group" aria-label={`${step.name} solution`} className="mb-2">

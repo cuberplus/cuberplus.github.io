@@ -23,9 +23,10 @@ import { F2LPracticeCase } from '../../../src/database/F2LPracticeCase';
 import { relativeTime } from '../../../timer/src/Data/relativeTime';
 import { TOOLTIPS } from '../../../shared/tooltips';
 import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
+import { chartFont, refreshChartFonts } from '../Charts/ChartFont';
 const TimerReplay = React.lazy(() => import('../../../timer/src/Components/analyzer-replay'));
 
-ChartJS.register(CategoryScale);
+ChartJS.register(CategoryScale, chartFont);
 const SECTIONS: Record<string, string[]> = {
     Overview: ['Average Time', 'Current Records', 'mistakes', 'Average Recognition and Execution'],
     Progress: ['Average Time', 'Average Turns Per Second', 'Average Turns', 'Average Standard Deviation', "Percentage of 'Good' and 'Bad' Solves", 'Count of Solves by How Long They Took'],
@@ -222,7 +223,14 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
         this._worker = this.props.resident ?? createChartWorker();
         if (this._worker.addEventListener) this._worker.addEventListener('message', this.receive); else this._worker.onmessage = this.receive;
     }
-    componentDidMount() { this.connectWorker(); this._sendWork(); }
+    private fontTheme: string | null = null;
+    private refreshFonts() {
+        const theme = (this.context as React.ContextType<typeof ThemeContext>)?.theme ?? '';
+        if (theme === this.fontTheme) return;
+        this.fontTheme = theme;
+        refreshChartFonts();
+    }
+    componentDidMount() { this.connectWorker(); this._sendWork(); this.refreshFonts(); }
     private receive = async (e: MessageEvent<WorkerOutput>) => {
             if (e.data.error && e.data.requestId === this._pendingRequestId) { this.setState({ isComputing: false }); console.error(e.data.error); return; }
             if (!e.data.chartData) return;
@@ -238,6 +246,7 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
     };
 
     componentDidUpdate(previous: ChartPanelProps) {
+        this.refreshFonts();
         if (previous.resident !== this.props.resident) {
             this._worker?.removeEventListener?.('message', this.receive);
             if (!previous.resident) this._worker?.terminate();

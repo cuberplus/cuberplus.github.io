@@ -32,19 +32,9 @@ function normalizeStoredFluency(solve: Pick<Solve, 'fluency' | 'imported' | 'ana
 }
 
 const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
-  const request = indexedDB.open('smart-cube-timer', 7);
+  const request = indexedDB.open('smart-cube-timer', 8);
   request.onupgradeneeded = event => {
     if (event.oldVersion === 0) request.result.createObjectStore('solves', { keyPath: 'id' });
-    else if (event.oldVersion < 2) {
-      const requestCursor = request.transaction!.objectStore('solves').openCursor();
-      requestCursor.onsuccess = () => {
-        const cursor = requestCursor.result;
-        if (!cursor) return;
-        const solve = cursor.value as Solve;
-        if ('orientations' in solve) { Reflect.deleteProperty(solve, 'orientations'); cursor.update(solve); }
-        cursor.continue();
-      };
-    }
     const store = (name: string) => request.result.objectStoreNames.contains(name) ? request.transaction!.objectStore(name) : request.result.createObjectStore(name, { keyPath: 'id' });
     const index = (store: IDBObjectStore, name: string, key: string | string[]) => { if (!store.indexNames.contains(name)) store.createIndex(name, key); };
     const summaries = store('summaries');
@@ -58,17 +48,54 @@ const database = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
     const metadata = store('metadata');
     if (event.oldVersion < 5) metadata.put({ id: 'summaries', complete: event.oldVersion === 0 });
     if (event.oldVersion === 0) metadata.put({ id: 'fluency-version', value: FLUENCY_VERSION });
-    if (event.oldVersion === 6) {
-      for (const name of ['solves', 'summaries', 'analysis']) {
-        const scan = store(name).openCursor();
+    if (event.oldVersion > 0 && event.oldVersion < 8) {
+      const recordings = store('solves'), analysis = store('analysis');
+      const next = (after?: string) => {
+        const scan = recordings.getAll(after ? IDBKeyRange.lowerBound(after, true) : undefined, 500);
         scan.onsuccess = () => {
-          const cursor = scan.result;
-          if (!cursor) return;
-          const solve = cursor.value as Solve;
-          if (normalizeStoredFluency(solve)) cursor.update(solve);
-          cursor.continue();
+          const batch = scan.result as Solve[];
+          for (const solve of batch) {
+            const count = turns(solve), tps = solve.duration > 0 ? count * 1000 / solve.duration : 0;
+            const update = (value: Pick<Solve, 'fluency' | 'imported' | 'analysis'>) => {
+              const normalized = event.oldVersion === 6 && normalizeStoredFluency(value);
+              if (solve.moves.length) for (const data of [value.imported, value.analysis?.data]) if (data) {
+                data.turns = count; data.tps = tps;
+                let end = 0, position = 0;
+                const last = data.steps.findLastIndex(step => step.moves || step.time || step.turns);
+                data.steps = data.steps.map((step, index) => {
+                  end += step.time * 1000;
+                  let turns = 0;
+                  if (step.moves || step.time || step.turns) while (position < solve.moves.length &&
+                    (index === last || elapsedAt(solve, position + 1) <= end + 1)) {
+                    turns += solve.moves[position++].move.includes('2') ? 2 : 1;
+                  }
+                  return { ...step, turns, tps: step.time > 0 ? turns / step.time : 0 };
+                });
+              }
+              return normalized || solve.moves.length > 0;
+            };
+            const gyro = event.oldVersion < 2 && 'orientations' in solve;
+            if (gyro) Reflect.deleteProperty(solve, 'orientations');
+            if (update(solve) || gyro) recordings.put(solve);
+            if (!solve.moves.length && event.oldVersion !== 6) continue;
+            const summary = summaries.get(solve.id);
+            summary.onsuccess = () => {
+              const value = summary.result as Solve | undefined;
+              if (!value) return;
+              update(value);
+              if (value.summary && solve.moves.length) value.summary.turns = count;
+              summaries.put(value);
+            };
+            const cached = analysis.get(solve.id);
+            cached.onsuccess = () => {
+              const value = cached.result as ReturnType<typeof cachedAnalysis> | undefined;
+              if (value && update(value)) analysis.put(value);
+            };
+          }
+          if (batch.length === 500) next(batch.at(-1)!.id);
         };
-      }
+      };
+      next();
       metadata.put({ id: 'revision', value: newRevision() });
     }
   };
@@ -106,8 +133,9 @@ async function withSolves<T>(mode: 'readonly' | 'readwrite', action: (store: IDB
     });
   } finally { db.close(); }
 }
-export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' = false): Promise<void> {
+export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' = false, progress?: (saved: number, total: number) => void): Promise<void> {
   return withSolves('readwrite', (store, tx) => {
+    let saved = 0;
     if (solves.some(solve => solve.fluency !== undefined && !hasCurrentFluency(solve))) {
       tx.objectStore('metadata').delete('fluency-version'); fluencyUpgradeChecked = false;
     }
@@ -119,7 +147,9 @@ export function saveSolves(solves: Solve[], derivedOnly: boolean | 'reanalysis' 
       normalizeStoredFluency(value);
       if (value.analysis && value.analysis.key !== analysisKey(value)) value.analysis = undefined;
       revisionOf(value, newRevision());
-      store.put({ ...value, revision: value.revision }); summaries.put(solveSummary(value));
+      const request = store.put({ ...value, revision: value.revision });
+      if (progress) request.onsuccess = () => { if (++saved % 100 === 0 || saved === solves.length) progress(saved, solves.length); };
+      summaries.put(solveSummary(value));
       if (value.analysis || value.imported) analysis.put(cachedAnalysis(value)); else analysis.delete(value.id);
     };
     if (!derivedOnly) {
@@ -716,7 +746,7 @@ export function dailyStreakSolves(previous: Solve[], solve: Solve, label: string
   }
   return [...best].sort(([a], [b]) => a - b).map(([, solve]) => solve);
 }
-export const turns = (solve: Solve): number => solve.summary?.turns ?? solve.imported?.turns ?? solve.moves.reduce((n, move) => n + (move.move.includes('2') ? 2 : 1), 0);
+export const turns = (solve: Solve): number => solve.moves.length ? solve.moves.reduce((n, move) => n + (move.move.includes('2') ? 2 : 1), 0) : solve.summary?.turns ?? solve.imported?.turns ?? 0;
 export { formatMilliseconds as formatTime } from '../../../shared/display';
 
 const cubeastColumns = 'id,date,dnf,time,solving_method,device_name,device_model,device_color_scheme,user,one_turn_away_two_second_penalty,inspection_two_second_penalty,inspection_time,timer_time,missing_turn,solution,timer,description,session_name,session_ruleset,scramble,scramble_provider,ruleset,share_views,share_likes,share_comments,analysis_version,solution_rotation,pickup_time,putdown_time,solving_time,slice_turns,face_turns,quarter_turns,turns_per_second,total_recognition_time,total_execution_time,turns_after_solution,steps_skipped'.split(',').concat(
@@ -729,7 +759,7 @@ const csvIndexes = new Map(cubeastColumns.map((field, index) => [field, index]))
 const importedStepFields = ['name', 'moves', 'case', 'time', 'recognition_time', 'execution_time', 'cumulative_time', 'slice_turns', 'face_turns', 'quarter_turns', 'turns_per_second', 'skipped', 'has_turns'];
 const importedStepIndexes = Array.from({ length: 9 }, (_, i) => importedStepFields.map(field => csvIndexes.get(`step_${i}_${field}`)!));
 function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<Solve['imported']> | AnalysisSolve = solve.imported!, exportId = data.rawSourceId || data.id): string {
-  const penalties = getPenaltyReasons(solve), duration = Math.round(solve.duration);
+  const penalties = getPenaltyReasons(solve), duration = Math.round(solve.duration), count = turns(solve);
   const row = new Array<string>(cubeastColumns.length);
   const fields = {
     id: exportId, cuberplus_version: solve.appVersion ?? '', cuberplus_source: data.source,
@@ -742,8 +772,8 @@ function importedCSVRow(solve: Solve, cross: number | null, data: NonNullable<So
     device_name: solve.device, session_name: solve.session, scramble: solve.scramble, scramble_provider: 'random_state',
     solution: solve.moves.map((move, i) => `${move.move}[${Math.round(elapsedAt(solve, i + 1))}]`).join(' '),
     timer: 'cube', solving_method: data.method, solution_rotation: cross === null ? '' : ['DB', 'LU', 'BU', 'UF', 'RU', 'FU'][cross],
-    description: solve.reason, first_f2l_pair: data.firstF2LPair ?? '', slice_turns: data.turns, face_turns: data.turns,
-    quarter_turns: data.turns, turns_per_second: data.tps, total_recognition_time: data.recognitionTime * 1000,
+    description: solve.reason, first_f2l_pair: data.firstF2LPair ?? '', slice_turns: count, face_turns: count,
+    quarter_turns: count, turns_per_second: solve.duration > 0 ? count * 1000 / solve.duration : 0, total_recognition_time: data.recognitionTime * 1000,
     total_execution_time: data.executionTime * 1000,
   };
   for (const field in fields) row[csvIndexes.get(field)!] = csvCell(fields[field as keyof typeof fields] ?? '');

@@ -78,13 +78,16 @@ export function SolveTimeline({ cube, solve, history, elapsed, precision, open, 
   }
   return <div className={`mt-3 mb-3${compact ? ' timer-timeline' : ''}`} role={open ? 'button' : 'group'} aria-label={open ? 'View most recent solve' : 'Solve timeline'} tabIndex={open ? 0 : undefined} onClick={open} onKeyDown={event => { if (open && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } }} style={open ? { cursor: 'pointer' } : undefined}>
     {annotations(major)}
-    <div className="solve-trail" ref={trail} role={seek ? 'slider' : undefined} tabIndex={seek ? 0 : undefined}
-      aria-label={seek ? 'Replay move' : undefined} aria-valuemin={seek ? 0 : undefined} aria-valuemax={seek ? solve.moves.length : undefined} aria-valuenow={seek ? position : undefined}
-      onClick={event => { if (seek) { const rect = event.currentTarget.getBoundingClientRect(); seek(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * scale); } }}
-      onKeyDown={event => { if (!seek) return; const next = event.key === 'ArrowRight' ? (position ?? 0) + 1 : event.key === 'ArrowLeft' ? (position ?? 0) - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? solve.moves.length : null; if (next !== null) { event.preventDefault(); if (seekMove) seekMove(Math.max(0, Math.min(next, solve.moves.length))); else seek(next <= 0 ? -1 : solve.moves[Math.min(next, solve.moves.length) - 1].elapsed); } }}>
+    <div className="solve-trail" ref={trail}>
       {segments.map(({ name, i, phase, start, end }) => <span key={`${i}-${phase}`} className={`trail-segment ${phase}`} data-step={i} data-phase={phase} data-start={start} data-end={end} role="img" aria-label={`${name} ${phase}: ${formatTime(end - start, precision)}s`} title={TOOLTIPS.solveTimeline.phaseTime(name, phase, formatTime(end - start, precision))} style={{ left: `${start / scale * 100}%`, width: `${(end - start) / scale * 100}%`, backgroundColor: colors[i] }} />)}
       {solve.status === 'active' && <span className="trail-tip" aria-hidden="true" style={{ left: `${time / scale * 100}%` }} />}
       {seek && <span className="trail-tip" aria-hidden="true" style={{ left: `${(cursor ?? (position ? solve.moves[position - 1].elapsed : 0)) / scale * 100}%` }} />}
+      {seek && <input className="trail-seek" type="range" min={0} max={scale} step="any"
+        value={cursor ?? (position ? solve.moves[position - 1].elapsed : 0)} aria-label="Replay move"
+        aria-valuemin={0} aria-valuemax={solve.moves.length} aria-valuenow={position ?? 0}
+        aria-valuetext={`${formatTime(cursor ?? 0, precision)} seconds, move ${position ?? 0} of ${solve.moves.length}`}
+        onChange={event => seek(Number(event.target.value))}
+        onKeyDown={event => { const next = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? (position ?? 0) + 1 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? (position ?? 0) - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? solve.moves.length : null; if (next !== null) { event.preventDefault(); if (seekMove) seekMove(Math.max(0, Math.min(next, solve.moves.length))); else seek(next <= 0 ? -1 : solve.moves[Math.min(next, solve.moves.length) - 1].elapsed); } }} />}
     </div>
     {cfop && annotations([1, 2, 3, 4].map(annotation), true)}
     <div className="trail-axis d-flex justify-content-between small text-secondary"><span>0s</span><span>{formatTime(scale, precision)}s</span></div>

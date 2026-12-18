@@ -393,6 +393,21 @@ describe('FilterPanel.applyFiltersToSolves', () => {
 });
 
 describe('FilterPanel.compressSolves', () => {
+    test('whole-solve charts retain raw counts and TPS instead of substituting reduced step totals', () => {
+        const solve = makeSolve({ turns: 80, time: 20, tps: 4, steps: makeCfopSteps() });
+        const [full] = FilterPanel.compressSolves([solve], Const.MethodSteps[MethodName.CFOP]);
+        expect(full.turns).toBe(80);
+        expect(full.tps).toBe(4);
+    });
+
+    test('selected-step calculations use raw quarter turns before notation consolidation', () => {
+        const [solve] = parseCsv("id,date,time,solving_method,step_0_name,step_0_recorded_moves,step_0_time\nraw,2026-01-05,5000,CFOP,Cross,R[0] R[100] R[200] U2[1000],1000", ',');
+        expect(solve.steps[0].moves).toBe("R' U2");
+        const [step] = FilterPanel.compressSolves([solve], [StepName.Cross]);
+        expect(step.turns).toBe(5);
+        expect(step.tps).toBe(5);
+    });
+
     test('preserves full-solve source timing and penalties instead of replacing it with step sums', () => {
         const solve = makeSolve({ time: 28, steps: makeCfopSteps() });
         expect(FilterPanel.compressSolves([solve], Const.MethodSteps[MethodName.CFOP])[0].time).toBe(28);

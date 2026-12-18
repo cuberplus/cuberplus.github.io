@@ -11,6 +11,8 @@ import { ChartPanelProps, CrossColor, MethodName, Solve, StepName } from '../../
 import { Const } from '../../smartcubeanalyzer/src/Models/Constants';
 import { splitIntoChunks } from '../../smartcubeanalyzer/src/Helpers/MathHelpers';
 import { computeAllChartData } from '../../smartcubeanalyzer/src/Workers/chartWorker';
+import { compressSolves } from '../../smartcubeanalyzer/src/Analysis/filterData';
+import { FLUENCY_VERSION } from '../../shared/statistics/fluency';
 import { makeSolves } from './testUtils';
 const render = (ui: ReactElement) => renderView(<SettingsProvider>{ui}</SettingsProvider>);
 
@@ -40,6 +42,20 @@ function point(index: number, datasetIndex = 0): ActiveElement {
 }
 
 describe('Analyzer inline drill-down', () => {
+    test('phase averages preserve projected raw metrics and saved fluency without replacing full-history records', () => {
+        const recordSolves = makeSolves(5).map(solve => ({ ...solve, time: 20, turns: 80, tps: 4,
+            fluency: 91, fluencyVersion: FLUENCY_VERSION,
+            steps: solve.steps.map(step => ({ ...step, time: 1, turns: 5, tps: 5 })),
+        }));
+        const solves = compressSolves(recordSolves, [StepName.Cross]);
+        const instance = panel({ recordSolves, solves, steps: [StepName.Cross] });
+        instance.selectSolves(solves);
+        expect(instance.state.average!.solves).toEqual(solves);
+        expect(instance.state.average!.solves[0]).toMatchObject({ time: 1, turns: 5, tps: 5, fluency: 91, fluencyVersion: FLUENCY_VERSION });
+        instance.openAverage('recordHistory', point(0, 1));
+        expect(instance.state.average!.solves).toEqual(recordSolves);
+        expect(instance.state.average!.solves[0]).toMatchObject({ time: 20, turns: 80, tps: 4, fluency: 91 });
+    });
     test('daily streak dialogs display sortable local completion dates in the requested format', () => {
         const solves = makeSolves(2).map((solve, i) => ({ ...solve, endDate: new Date(i === 0 ? 2026 : 1999, i === 0 ? 0 : 10, i === 0 ? 1 : 30, 12) }));
         render(<AverageModal solves={solves} numbers={[1, 2]} percentage={0} title="Daily best - Sub-10" close={() => undefined} view={() => undefined} />);

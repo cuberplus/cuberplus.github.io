@@ -1,5 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ShareDialog from '../../src/sharing/ShareDialog';
+import { ShareButton } from '../../src/sharing/ShareButton';
+import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
 import SharedPage from '../../src/sharing/SharedPage';
 import { PageLocation } from '@cuberplus/navigation';
 import { connectSharing, publishShare, readShare, deleteShare } from '../../src/sharing/drive';
@@ -31,6 +33,24 @@ beforeEach(() => {
   jest.mocked(readShare).mockResolvedValue(snapshot);
 });
 afterEach(cleanup);
+test('Share PB opens sharing outside the notification stack and closing restores the notification', async () => {
+  const load = jest.fn(async () => snapshot);
+  render(<NotificationsProvider><Notifications><Notification label="Personal best" dismissLabel="Dismiss personal best" dismiss={() => {}}>
+    <ShareButton label="Share PB" load={load} />
+  </Notification></Notifications></NotificationsProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Share PB' }));
+  const dialog = await screen.findByRole('dialog', { name: /^Share solves/ });
+  await screen.findByText('1 solve selected');
+  expect(dialog.closest('.notification-stack')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Close sharing' }).hasAttribute('autofocus')).toBe(true);
+  await waitFor(() => expect(document.querySelector<HTMLElement>('.notification-stack')!.hidden).toBe(true));
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Publish to my Google Drive' }).hasAttribute('disabled')).toBe(false);
+  expect(connectSharing).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Close sharing' }));
+  await screen.findByRole('button', { name: 'Share PB' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
 test('opening sharing prepares a snapshot but requires explicit publishing, exposes copy fallback and revocation', async () => {
   const close = jest.fn();
   render(<ShareDialog load={async () => snapshot} close={close} />);

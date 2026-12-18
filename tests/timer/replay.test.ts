@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import 'fake-indexeddb/auto';
 import { jest } from '@jest/globals';
-import { act, createElement } from 'react';
+import { act, createElement, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { deserialize, serialize } from 'node:v8';
 import { IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb';
@@ -12,24 +12,32 @@ import { analyzeCFOP, cfopFrame, CFOP_STEPS } from '../../timer/src/Analysis/cfo
 import { algorithms } from '../../src/database/algorithms';
 import { favoriteId, FAVORITES_KEY, MISTAKES_KEY, CATEGORIES_KEY, UNLEARN_KEY } from '../../src/database/favorites';
 import { solveAnalysis } from '../../timer/src/Analysis/analysis';
-import { waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import { SettingsProvider } from '@cuberplus/navigation';
 import type { PieceSelection } from '../../timer/src/Analysis/f2lSuggestions';
+import { fluencyScores } from '../../shared/statistics/fluency';
+import { StepName } from '../../smartcubeanalyzer/src/Models/Types';
+import { makeCfopSteps, makeSolve } from '../analyzer/testUtils';
 await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {} }));
 const { cubeConnection } = await import('../../shared/cube/connection');
+let cubeReady = true, finishCube: (() => void) | undefined;
 await jest.unstable_mockModule('../../timer/src/Components/CubeView', () => ({
-  CubeView: ({ facelets, cross, rotation, seekVersion, playback, highlight }: { facelets: string; cross: number | null; rotation: string; seekVersion: number; playback: boolean; highlight?: PieceSelection }) => createElement('div', { 'data-facelets': facelets, 'data-cross': cross, 'data-rotation': rotation, 'data-seek-version': seekVersion, 'data-playback': playback, 'data-highlight': JSON.stringify(highlight), 'aria-label': 'Replay cube' }),
+  CubeView: ({ facelets, cross, rotation, seekVersion, playback, highlight, ready }: { facelets: string; cross: number | null; rotation: string; seekVersion: number; playback: boolean; highlight?: PieceSelection; ready?: () => void }) => {
+    useEffect(() => { finishCube = ready; if (cubeReady) ready?.(); }, [ready]);
+    return createElement('div', { 'data-facelets': facelets, 'data-cross': cross, 'data-rotation': rotation, 'data-seek-version': seekVersion, 'data-playback': playback, 'data-highlight': JSON.stringify(highlight), 'aria-label': 'Replay cube' });
+  },
 }));
 const { Replay } = await import('../../timer/src/Components/Replay');
 const { default: AnalyzerReplay } = await import('../../timer/src/Components/analyzer-replay');
 const { SolveMistakes } = await import('../../timer/src/Components/SolveMistakes');
-const { importSolveCSVs } = await import('../../timer/src/Data/csvImport');
+const { importSolveCSVs, importedAnalysis, previewSolve } = await import('../../timer/src/Data/csvImport');
 const cube = await loadCube();
 const pll = "R U R' U' R' F R2 U' R' U' R U R' F'", oll = "R U R' U R U2 R'";
 const scramble = `${pll} ${oll} R U R' F U F' L U L' B U B' D`;
 let root: Root, container: HTMLDivElement;
 const close = jest.fn();
 beforeEach(() => {
+  cubeReady = true; finishCube = undefined;
   localStorage.clear();
   jest.spyOn(window, 'confirm').mockReturnValue(true);
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
@@ -39,6 +47,21 @@ beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
   close.mockClear();
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+});
+
+test('replay retains historical failure context when calculating an unsaved fluency score', async () => {
+  localStorage.setItem('show-fluency', 'true');
+  const history = Array.from({ length: 10 }, (_, index) => previewSolve(makeSolve({
+    id: `fluency-${index}`, time: 20,
+    steps: makeCfopSteps().map(step => step.name === StepName.OLL
+      ? { ...step, case: '21', moves: index === 9 ? 'R F R F R F R F R F R F' : 'R F R F', time: index === 9 ? 10 : 1 }
+      : step.name === StepName.PLL ? { ...step, case: 'T', moves: pll } : step),
+  }), cube));
+  const solve = history.at(-1)!, analyses = history.map(importedAnalysis), analysis = analyses.at(-1)!;
+  const expected = fluencyScores(analyses).get(analysis)!;
+  expect(fluencyScores([analysis]).get(analysis)).not.toBeCloseTo(expected);
+  await act(async () => root.render(createElement(SettingsProvider, null, createElement(Replay, { cube, solve, history, close, readOnly: true }))));
+  await waitFor(() => expect(container.querySelector('.replay-summary')!.textContent).toContain(`Fluency: ${expected.toFixed(1)}%`));
 });
 
 test('non-favorite feedback contributes to total time gain and reacts to favorites and group settings', async () => {
@@ -521,6 +544,37 @@ test('playhead advances continuously between moves, pauses, and resumes at the s
   expect(cursor()).toBe(100);
   expect(position()).toBe('2');
   expect(container.querySelector('.btn-primary')!.textContent).toBe('Play');
+});
+test('play requested immediately waits for the cube to be ready and starts without skipping time', async () => {
+  cubeReady = false;
+  const solve = recording('R U', "U' R'");
+  solve.moves[1].elapsed = 1000; solve.duration = 1000;
+  await act(async () => root.render(createElement(Replay, { cube, solve, close, readOnly: true })));
+  jest.useFakeTimers();
+  await click('Play');
+  await act(async () => jest.advanceTimersByTimeAsync(3000));
+  expect(position()).toBe('0');
+  expect(container.textContent).toContain('Preparing replay...');
+  await act(async () => finishCube?.());
+  await act(async () => jest.advanceTimersByTimeAsync(160));
+  expect(position()).toBe('1');
+  const elapsed = parseFloat(container.querySelector<HTMLElement>('.trail-tip')!.style.left);
+  expect(elapsed).toBeGreaterThanOrEqual(14.4);
+  expect(elapsed).toBeLessThanOrEqual(16);
+});
+test('continuous timeline input scrubs in both directions and pauses playback', async () => {
+  const solve = recording('R U', "U' R'");
+  solve.moves[1].elapsed = 1000; solve.duration = 1000;
+  await draw(solve);
+  await click('Play');
+  const slider = container.querySelector<HTMLInputElement>('.trail-seek')!;
+  await act(async () => fireEvent.input(slider, { target: { value: '800' } }));
+  expect(position()).toBe('1');
+  expect(container.querySelector('.btn-primary')!.textContent).toBe('Play');
+  expect(container.querySelector<HTMLElement>('.trail-tip')!.style.left).toBe('80%');
+  await act(async () => fireEvent.input(slider, { target: { value: '200' } }));
+  expect(container.querySelector<HTMLElement>('.trail-tip')!.style.left).toBe('20%');
+  expect(slider.getAttribute('aria-valuetext')).toContain('0.200 seconds');
 });
 
 test.each([

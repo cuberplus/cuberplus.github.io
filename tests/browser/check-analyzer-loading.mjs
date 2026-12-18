@@ -50,12 +50,11 @@ try {
   const [header, ...rows] = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'acubemy.csv'), 'utf8').split(/\r?\n/).slice(0, 33);
   const csv = header + '\n' + Array.from({ length: 600 }, (_, i) => rows[i % rows.length].replace(/^[^,]*/, `browser-${i}`)).join('\n');
   await page.getByLabel('Import solve CSV files').setInputFiles({ name: 'acubemy.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
-  const progress = page.getByRole('dialog', { name: 'Importing solves', exact: true });
+  const progress = page.getByRole('status', { name: 'Solve import', exact: true });
   await expect(progress).toBeVisible();
   await expect(progress.getByLabel('Import progress')).toBeVisible();
-  await expect(progress.getByRole('status')).toContainText(/Reading CSV|\/ 600 solves|Saving imported/);
-  await expect(progress).toBeHidden({ timeout: 120000 });
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 600 solves; skipped 0 duplicates.');
+  await expect(page.getByRole('dialog', { name: 'Importing solves', exact: true })).toHaveCount(0);
+  await expect(progress).toContainText('Imported 600 solves; skipped 0 duplicates.', { timeout: 120000 });
   const saved = await page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);

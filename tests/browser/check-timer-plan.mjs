@@ -26,7 +26,7 @@ await page.route('**/timer/src/Core/engine.ts*', async route => {
 try {
   await page.goto(`${base}/options/`);
   await page.getByLabel('Import solve CSV files').setInputFiles(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'));
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 467 solves', { timeout: 120000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText('Imported 467 solves', { timeout: 120000 });
   await page.goto(`${base}/trainer/?case=F2L-1`);
   await expect(page.getByRole('heading', { name: /F2L 1 drill/ })).toBeVisible();
   await expect(page.locator('.trainer-practice')).toHaveAttribute('data-case', 'F2L-1');

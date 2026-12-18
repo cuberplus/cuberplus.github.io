@@ -1,11 +1,12 @@
 import { parseCsv, parseRecordedMoves, tokenizeMoves } from '../../../smartcubeanalyzer/src/Data/CsvParser';
 import { CrossColor, MethodName, StepName, type Solve as AnalyzedSolve } from '../../../smartcubeanalyzer/src/Models/Types';
 import { solveTime, type Solve } from '../Core/engine';
-import { readSolves, saveSolves } from './storage';
+import { readSolves, saveSolves, turns } from './storage';
 import { loadCube, movesOf, isMove, SOLVED, type Cube } from '../Core/puzzle';
 import { algorithmMatcher } from '../Analysis/algorithmMatching';
 import type { KPattern } from 'cubing/kpuzzle';
 import type { DataProgress } from '../../../shared/workers/dataTasks';
+import { FLUENCY_VERSION, fluencyScores, hasCurrentFluency } from '../../../shared/statistics/fluency';
 
 function rebuildRecording(solve: Solve, recording: AnalyzedSolve['recording'], cube: Cube, applyMoves: (pattern: KPattern, moves: string[]) => KPattern): void {
   const scramble = movesOf(solve.scramble);
@@ -49,7 +50,9 @@ export function previewSolve(data: AnalyzedSolve, cube: Cube): Solve {
 }
 export function importedAnalysis(solve: Solve): AnalyzedSolve {
   const data = solve.imported!;
-  return { ...data, ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), id: solve.id, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined,
+  const count = turns(solve);
+  return { ...data, turns: count, tps: solve.duration > 0 ? count * 1000 / solve.duration : 0,
+    ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), id: solve.id, date: new Date(solve.createdAt), endDate: data.endDate ? new Date(data.endDate) : undefined,
     time: solveTime(solve) / 1000, dnf: solve.status !== 'complete', session: solve.session };
 }
 
@@ -124,7 +127,16 @@ export async function importSolveCSVs(files: File[], progress: (value: DataProgr
     added.set(id, solve);
   }
   report(parsed.length);
-  await saveSolves([...added.values(), ...upgraded.values()]);
+  const scores = fluencyScores(parsed), byId = new Map(parsed.map(data => [`${data.source}:${data.rawSourceId || data.id}`, data]));
+  const pending = [...added.values(), ...upgraded.values()];
+  for (const solve of pending) {
+    const data = byId.get(solve.id), fluency = data && scores.get(data);
+    if (!hasCurrentFluency(solve) && fluency != null) { solve.fluency = fluency; solve.fluencyVersion = FLUENCY_VERSION; }
+  }
+  const saving = (saved: number, savingTotal: number) => progress({ processed: parsed.length, total: parsed.length, analyzed: added.size,
+    skipped: duplicates, failed: 0, remainingMs: null, saved, savingTotal });
+  saving(0, pending.length);
+  await saveSolves(pending, false, saving);
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('timer-solves-changed'));
   return { added: added.size, duplicates };
 }

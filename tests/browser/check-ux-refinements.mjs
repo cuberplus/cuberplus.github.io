@@ -38,7 +38,7 @@ async function tooltip(trigger) {
 try {
   await page.goto(`${base}/options/`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Import solve CSV files').setInputFiles(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'));
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 467 solves', { timeout: 120000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText('Imported 467 solves', { timeout: 120000 });
   for (const width of [1440, 1024, 720, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     for (const name of ['Timer', 'Smartcube Analyzer', 'Trainer', 'Scrambler', 'Database', 'Options']) {

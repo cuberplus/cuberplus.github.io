@@ -39,6 +39,7 @@ export function solveAnalysis(solve: Solve, cube: Cube): Analysis {
   const key = analysisKey(solve);
   // CSV interchange rounds milliseconds and dates; local statistics must retain Timer's original precision, including older caches.
   const timing = { time: solveTime(solve) / 1000, date: new Date(solve.createdAt), inspectionTime: solve.inspection === undefined ? null : solve.inspection / 1000,
+    turns: turns(solve), tps: solve.duration > 0 ? turns(solve) * 1000 / solve.duration : 0,
     ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }) };
   if (solve.analysis?.version === ANALYSIS_VERSION && solve.analysis.key === key) return { ...restore(solve.analysis.data), ...timing };
   const data = solve.imported ? importedAnalysis(solve) : { ...parseCsv(cubeastCSV([solve], cube), ',')[0], ...timing, source: 'timer' as const, rawSource: 'timer', isCorrupt: false };
@@ -54,13 +55,14 @@ export function solveAnalysis(solve: Solve, cube: Cube): Analysis {
 
 export function recordAnalysis(solve: Solve): Analysis {
   const cached = solve.imported ? importedAnalysis(solve) : solve.analysis?.data ? restore(solve.analysis.data) : undefined;
-  const count = cached?.turns ?? turns(solve);
+  const count = turns(solve);
   return {
     id: solve.id, source: 'timer', crossColor: CrossColor.Unknown, scramble: solve.scramble,
-    tps: solve.duration > 0 ? count * 1000 / solve.duration : 0, turns: count, inspectionTime: null,
+    inspectionTime: null,
     recognitionTime: 0, executionTime: 0, preAufTime: 0, postAufTime: 0,
     isCorrupt: false, method: MethodName.CFOP, isMistake: false, isFullStep: true,
-    ...solve.summary?.data, ...cached, ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), time: solveTime(solve) / 1000, date: new Date(solve.createdAt), session: solve.session,
+    ...solve.summary?.data, ...cached, turns: count, tps: solve.duration > 0 ? count * 1000 / solve.duration : 0,
+    ...(solve.fluency === undefined ? {} : { fluency: solve.fluency, fluencyVersion: solve.fluencyVersion }), time: solveTime(solve) / 1000, date: new Date(solve.createdAt), session: solve.session,
     endDate: cached?.endDate ?? new Date(solve.summary?.end ?? Date.parse(solve.createdAt) + (solve.moves.at(-1)?.elapsed ?? solve.duration)),
     dnf: solve.status === 'incomplete', steps: cached?.steps.map(step => ({ ...step, moves: '' })) ?? [],
     recording: undefined, mistakes: undefined,

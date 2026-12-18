@@ -58,13 +58,24 @@ describe('CsvParser', () => {
     ])('consolidates split turns on import without removing genuine undos or altering step timings: %#', csv => {
         const [solve] = parseCsv(csv, ',');
         expect(solve.steps[0].moves).toBe("R2 U U' F'");
-        expect(solve.steps[0].turns).toBe(4);
+        expect(solve.steps[0].turns).toBe(5);
         expect(solve.steps[0].time).toBe(1);
         expect(solve.steps[0].executionTime).toBe(1);
-        expect(solve.turns).toBe(4);
+        expect(solve.turns).toBe(5);
         expect(solve.time).toBe(5);
         markMistakes([solve], 5);
         expect(solve.mistakes?.map(item => item.kind)).toEqual(['singleUndo']);
+    });
+    test.each([
+        "quarter_turns,slice_turns,step_0_quarter_turns,step_0_slice_turns\n3,1,3,1",
+        "slice_turns,quarter_turns,step_0_slice_turns,step_0_quarter_turns\n1,3,1,3",
+    ])('prefers raw quarter-turn columns over reduced counts regardless of column order: %#', columns => {
+        const [header, values] = columns.split('\n');
+        const [solve] = parseCsv(`id,date,time,solving_method,step_0_name,step_0_moves,step_0_time,${header}\nraw,2026-01-05,5000,CFOP,Cross,R',1000,${values}`, ',');
+        expect(solve.turns).toBe(3);
+        expect(solve.tps).toBe(.6);
+        expect(solve.steps[0].turns).toBe(3);
+        expect(solve.steps[0].tps).toBe(3);
     });
 
     test('infers first-pair colors from fixed-frame Cubeast recordings and preserves explicit Timer metadata', () => {
@@ -199,11 +210,8 @@ describe('CsvParser', () => {
         expect(solve.rawSource).toBe('acubemy');
         expect(solve.rawSourceId).toBe('139047');
         expect(solve.session).toBe('PAU-2026-01');
-        // Turns/TPS are now recomputed from the solution field, ignoring rotations.
-        // The original CSV reports 79 turns including rotations; after removing
-        // rotations and consolidating adjacent same-face turns leaves 72 effective turns.
-        expect(solve.turns).toBe(72);
-        expect(solve.tps).toBeCloseTo(72 / (27167 / 1000), 3);
+        expect(solve.turns).toBe(80);
+        expect(solve.tps).toBeCloseTo(80 / (27167 / 1000), 3);
         expect(solve.crossColor).toBe('White');
         expect(solve.steps[5].case).toBe('33');
         expect(solve.inspectionTime).toBeNull();
@@ -260,15 +268,14 @@ describe('CsvParser', () => {
         const solve = solves[0];
 
         // solution: x y R U R' x2 y2 z U2 L'
-        // Non-rotation tokens: R, U, R', U2, L'  -> 5 turns
-        expect(solve.turns).toBe(5);
-        expect(solve.tps).toBeCloseTo(5 / 10, 5); // total_time = 10000 ms -> 10 s
+        // U2 contributes two raw quarter turns; rotations contribute none.
+        expect(solve.turns).toBe(6);
+        expect(solve.tps).toBeCloseTo(6 / 10, 5);
 
         // cross_moves: x y R U R' x2 y2  -> 3 non-rotation tokens (R, U, R')
         expect(solve.steps[0].turns).toBe(3);
 
-        // oll_moves: z U2 L' -> 2 non-rotation tokens (U2, L')
-        expect(solve.steps[5].turns).toBe(2);
+        expect(solve.steps[5].turns).toBe(3);
     });
 
     test('Acubemy recomputes step recognition/execution using rotations between steps as recognition for next step', () => {

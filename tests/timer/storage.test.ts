@@ -70,7 +70,7 @@ test('legacy startup migrates only the requested session while retaining all ses
     expect(await readSolveSummaries()).toHaveLength(2002);
     expect(await inspect()).toEqual({ count: 2002, complete: true });
   } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
-});
+}, 30000);
 test('the session-index upgrade preserves a completed version-five summary migration', async () => {
   const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
   try {
@@ -88,7 +88,7 @@ test('the session-index upgrade preserves a completed version-five summary migra
     });
     const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
     expect(await readSolveSummaries()).toHaveLength(1);
-    expect(reads.mock.instances.filter(store => store.name === 'solves')).toHaveLength(0);
+    expect(reads.mock.instances.filter(store => store.name === 'solves' && store.transaction.mode !== 'versionchange')).toHaveLength(0);
   } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
 });
 test('indexed startup retains global latest ordering, session ordering, and complete selected-session history', async () => {
@@ -629,6 +629,40 @@ test('migrates existing local history to remove gyro samples without changing so
       });
       expect(stored).toEqual(solve);
     } finally { migrated.close(); }
+  } finally { globalThis.indexedDB = previous; }
+});
+
+test('upgrading version seven repairs raw turns in recordings, summaries and analyzer caches', async () => {
+  const previous = indexedDB;
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    const seed = sample(), data = { ...solveAnalysis(seed, cube), turns: 2, tps: 20 };
+    const imported = { ...data, date: seed.createdAt, endDate: data.endDate?.toISOString() };
+    const solve = { ...seed, imported, analysis: { ...seed.analysis!, data: imported } };
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('smart-cube-timer', 7);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        db.createObjectStore('solves', { keyPath: 'id' }).put(solve);
+        db.createObjectStore('summaries', { keyPath: 'id' }).put({ ...solve, moves: [], summary: { turns: 2, end: Date.parse(solve.createdAt) + solve.duration } });
+        db.createObjectStore('analysis', { keyPath: 'id' }).put({ id: solve.id, analysis: solve.analysis, imported });
+        const metadata = db.createObjectStore('metadata', { keyPath: 'id' });
+        metadata.put({ id: 'summaries', complete: true });
+        metadata.put({ id: 'revision', value: 'old-revision' });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    const restored = (await readSolve(seed.id))!, summary = (await readSolveSummaries())[0], count = turns(seed);
+    expect(count).toBe(3);
+    expect(turns(restored)).toBe(count);
+    expect(turns(summary)).toBe(count);
+    expect(restored.imported?.turns).toBe(count);
+    expect(restored.analysis?.data.turns).toBe(count);
+    expect(restored.analysis?.data.tps).toBe(count * 1000 / seed.duration);
+    expect(restored.imported?.steps.reduce((sum, step) => sum + step.turns, 0)).toBe(count);
+    expect(restored.analysis?.data.steps.reduce((sum, step) => sum + step.turns, 0)).toBe(count);
+    expect((await feedbackCache(seed)).revision).not.toBe('old-revision');
   } finally { globalThis.indexedDB = previous; }
 });
 

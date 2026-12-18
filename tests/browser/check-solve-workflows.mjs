@@ -45,7 +45,7 @@ try {
     return [box.width, box.height, style.backgroundSize];
   });
   expect(closeSize).toEqual([32, 32, '16px 16px']);
-  await expect(replay.locator('input[type=range]')).toHaveCount(0);
+  await expect(replay.locator('input[type=range]')).toHaveCount(1);
   const penalty = replay.getByRole('button', { name: '+2', exact: true });
   await penalty.click(); await expect(penalty).toHaveAttribute('aria-pressed', 'true');
   await penalty.click(); await expect(penalty).toHaveAttribute('aria-pressed', 'false');
@@ -101,14 +101,14 @@ try {
     { name: 'acubemy.csv', mimeType: 'text/csv', buffer: Buffer.from('solve_id,date,total_time,analysis_type\nsame,2026-01-02T00:00:00Z,14000,CFOP') },
   ];
   await page.getByLabel('Import solve CSV files').setInputFiles(files);
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 2 solves; skipped 0 duplicates.');
+  await expect(page.getByRole('status', { name: 'Solve import' })).toContainText('Imported 2 solves; skipped 0 duplicates.');
   await page.getByLabel('Import solve CSV files').setInputFiles(files);
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 0 solves; skipped 2 duplicates.');
+  await expect(page.getByRole('status', { name: 'Solve import' })).toContainText('Imported 0 solves; skipped 2 duplicates.');
   await page.getByLabel('Import solve CSV files').setInputFiles(['cfop-small.csv', 'acubemy.csv'].map(name => ({
     name, mimeType: 'text/csv',
     buffer: Buffer.from(readFileSync(join('smartcubeanalyzer', 'public', 'demo', name), 'utf8').split(/\r?\n/).slice(0, 33).join('\n')),
   })));
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText(/Imported \d+ solves; skipped \d+ duplicates./, { timeout: 60000 });
+  await expect(page.getByRole('status', { name: 'Solve import' })).toContainText(/Imported \d+ solves; skipped \d+ duplicates./, { timeout: 60000 });
   const recordings = await page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open('smart-cube-timer');
     request.onerror = () => reject(request.error);

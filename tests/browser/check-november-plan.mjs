@@ -39,7 +39,7 @@ try {
     name: 'long-solve.csv', mimeType: 'text/csv',
     buffer: Buffer.from('id,date,dnf,time,solving_method\nminute-format,2026-11-23 12:00:00 UTC,false,65345,CFOP'),
   }]);
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText(/Imported \d+ solves/, { timeout: 60000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText(/Imported \d+ solves/, { timeout: 60000 });
   await general();
   await page.getByRole('checkbox', { name: 'Show all sessions', exact: true }).check();
   await page.goto(`${base}/trainer/`);

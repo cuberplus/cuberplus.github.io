@@ -96,7 +96,7 @@ try {
     name: 'ux-solves.csv', mimeType: 'text/csv',
     buffer: Buffer.from(readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'), 'utf8').split(/\r?\n/).slice(0, 4).join('\n')),
   });
-  await expect(page.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 3 solves', { timeout: 60000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText('Imported 3 solves', { timeout: 60000 });
   await page.goto(`${base}/timer/`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('link', { name: 'Options', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Show all sessions', exact: true }).check();

@@ -65,7 +65,7 @@ try {
     name: 'theme-solves.csv', mimeType: 'text/csv',
     buffer: Buffer.from(readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'), 'utf8').split(/\r?\n/).slice(0, 4).join('\n')),
   });
-  await expect(options.locator('[aria-labelledby="import-heading"]').getByRole('status')).toContainText('Imported 3 solves', { timeout: 120000 });
+  await expect(page.getByRole('status', { name: 'Solve import', exact: true })).toContainText('Imported 3 solves', { timeout: 120000 });
   await checkPage('/', 'home');
   const timer = await checkPage('/timer/', 'timer');
   await expect(timer.locator('.timer-onboarding')).toHaveCSS('background-color', 'rgb(232, 232, 232)');

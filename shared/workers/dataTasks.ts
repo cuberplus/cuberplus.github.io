@@ -9,8 +9,8 @@ import { cachedCases } from '../../timer/src/Data/analysisSnapshot';
 import type { AlgorithmCase } from '../../src/database/algorithms';
 import type { AlgorithmUse } from '../../timer/src/Analysis/favoriteAlgorithms';
 
-export type DataProgress = { processed: number; total: number; analyzed: number; skipped: number; failed: number; remainingMs: number | null };
-export type DataTask = { type: 'algorithms'; solve: TimerSolve; catalog: AlgorithmCase[] } | { type: 'fluency'; solves: (TimerSolve | Solve)[] } | { type: 'timeline'; solves: TimerSolve[] } | { type: 'session-stats'; values: Float64Array } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze'; onlyMissingFluency?: boolean } |
+export type DataProgress = { processed: number; total: number; analyzed: number; skipped: number; failed: number; remainingMs: number | null; saved?: number; savingTotal?: number };
+export type DataTask = { type: 'replay-analysis'; solve: TimerSolve } | { type: 'algorithms'; solve: TimerSolve; catalog: AlgorithmCase[] } | { type: 'fluency'; solves: (TimerSolve | Solve)[] } | { type: 'timeline'; solves: TimerSolve[] } | { type: 'session-stats'; values: Float64Array } | { type: 'preview'; id: string } | { type: 'local-mistakes'; solve: TimerSolve; ids?: string[]; range?: [string, string]; overlays?: TimerSolve[] } | { type: 'export'; format: 'csv' | 'json'; solves: TimerSolve[]; settings?: Record<string, string | null | undefined> } | ({ type: 'parse'; solveLimit?: number; sessions?: string[]; resident?: boolean } & ({ csv: string } | { file: File })) | { type: 'local'; solveLimit?: number; sessions?: string[]; resident?: boolean; reuse?: boolean } | { type: 'import'; files: File[] } | { type: 'reanalyze'; onlyMissingFluency?: boolean } |
   { type: 'upgrade-fluency' } | { type: 'feedback'; solves: TimerSolve[] } | { type: 'mistakes'; ids: string[]; present: string[]; solve: TimerSolve };
 export type DataResult = { algorithms: AlgorithmUse[] } | { scores: [string, number | null][] } | { averages: (number | undefined)[] } | { sessionStats: ReturnType<typeof sessionStatsFromValues> } | { blob: Blob } | { solves: Solve[] } | { unchanged: true } | { added: number; duplicates: number } | DataProgress | { analysis?: Solve };
 const feedback = new Map<string, Solve>();
@@ -23,6 +23,11 @@ export function removeResidentSolves(ids: string[]): void {
 let revision = 0, latest: { key: string; solves: Solve[] } | undefined;
 let replaySnapshot: { revision?: string; solves: Solve[] } | undefined;
 export async function runDataTask(task: DataTask, progress: (value: DataProgress) => void = () => {}): Promise<DataResult> {
+  if (task.type === 'replay-analysis') {
+    const { persistReplayAnalysis } = await import('../../timer/src/Analysis/analysis');
+    await persistReplayAnalysis(task.solve, await (await import('../../timer/src/Core/puzzle')).loadCube());
+    return {};
+  }
   if (task.type === 'algorithms') {
     if (!task.solve.moves.length) return { algorithms: [] };
     const { usedAlgorithms } = await import('../../timer/src/Analysis/favoriteAlgorithms');
@@ -31,10 +36,11 @@ export async function runDataTask(task: DataTask, progress: (value: DataProgress
   if (task.type === 'fluency') {
     const { solveAnalysis, persistAnalysis } = await import('../../timer/src/Analysis/analysis');
     const { readSelectedSolves } = await import('../../timer/src/Data/storage');
-    const { fluencyScores } = await import('../statistics/fluency');
-    const ids = task.solves.flatMap(solve => 'summary' in solve && solve.summary ? [solve.id] : []);
+    const { fluencyScores, hasCurrentFluency, hasFluencyData } = await import('../statistics/fluency');
+    const ids = task.solves.flatMap(solve => !hasCurrentFluency(solve) &&
+      ('startFacelets' in solve ? !!solve.summary : !hasFluencyData(solve)) ? [solve.id] : []);
     const stored = ids.length ? await readSelectedSolves(ids) : new Map<string, TimerSolve>();
-    const cube = task.solves.some(solve => 'startFacelets' in solve) ? await (await import('../../timer/src/Core/puzzle')).loadCube() : undefined;
+    const cube = stored.size || task.solves.some(solve => 'startFacelets' in solve) ? await (await import('../../timer/src/Core/puzzle')).loadCube() : undefined;
     const recordings: TimerSolve[] = [], analyses = task.solves.flatMap(original => {
       const solve = stored.get(original.id) ?? original;
       if ('summary' in solve && solve.summary || 'status' in solve && solve.status === 'active') return [];
@@ -168,6 +174,10 @@ export async function runDataTask(task: DataTask, progress: (value: DataProgress
   if (task.type === 'import') return (await import('../../timer/src/Data/csvImport')).importSolveCSVs(task.files, progress);
   const solves = task.type === 'parse' ? parseCsv('csv' in task ? task.csv : await task.file.text(), ',', true) : await (await import('../../timer/src/Analysis/analyzer-data')).readLocalAnalysis(task.solveLimit, task.sessions, task.resident);
   if (task.type === 'local' && task.resident && task.reuse && solves === residentSolves) return { unchanged: true };
+  if (task.type === 'parse') {
+    const { FLUENCY_VERSION, fluencyScores } = await import('../statistics/fluency');
+    for (const [solve, fluency] of fluencyScores(solves)) if (fluency != null) { solve.fluency = fluency; solve.fluencyVersion = FLUENCY_VERSION; }
+  }
   solves.sort((a, b) => a.date.getTime() - b.date.getTime());
   const recent = task.resident && task.type === 'local' ? [] : latestSolves(solves.filter(solve => !task.sessions?.length || task.sessions.includes(solve.session || 'Default')), task.solveLimit ?? 0, solve => solve.date.getTime()), selected = new Set(task.resident ? [] : recent);
   if (task.type === 'parse' && !task.resident) markMistakes(recent, CalculateWindowSize(recent.length));
