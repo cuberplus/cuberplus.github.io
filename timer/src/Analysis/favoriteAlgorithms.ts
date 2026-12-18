@@ -18,11 +18,11 @@ export function algorithmTimeCost(use: AlgorithmUse, step: Step | undefined, cub
   return Math.min(step.executionTime, saved * step.executionTime / step.turns);
 }
 const observations = new WeakMap<Cube, WeakMap<Solve, { catalog: AlgorithmCase[]; uses: AlgorithmUse[] }>>();
-export function usedAlgorithms(solve: Solve, cube: Cube): AlgorithmUse[] {
+export function usedAlgorithms(solve: Solve, cube: Cube, algorithms = getAlgorithms()): AlgorithmUse[] {
   if (solve.status !== 'complete' || !solve.moves.length) return [];
   let cache = observations.get(cube);
   if (!cache) observations.set(cube, cache = new WeakMap());
-  const algorithms = getAlgorithms(), cached = cache.get(solve);
+  const cached = cache.get(solve);
   if (cached?.catalog === algorithms) return cached.uses;
   const { cross, ends, cases } = analyzeCFOP(solve, cube), matcher = algorithmMatcher(cube);
   if (cross === null) return [];
@@ -42,7 +42,7 @@ export function usedAlgorithms(solve: Solve, cube: Cube): AlgorithmUse[] {
     const from = cursor, to = ends[step];
     if (to > from) {
       if (step < 5) {
-        const candidates = advancedCases(cube, stateAt(from));
+        const candidates = advancedCases(cube, stateAt(from), algorithms);
         const possible = candidates.flatMap(({ entry, yaw }) => {
           const uses = [];
           const start = stateAt(from, yaw);
@@ -105,8 +105,7 @@ const pairKey = (pattern: KPattern, pair: number) => {
 };
 const solvedSlots = (pattern: KPattern) => [4, 5, 6, 7].reduce((mask, pair) => mask | (pairSolved(pattern, pair) ? 1 << (pair - 4) : 0), 0);
 let advancedIndex = new Map<string, { entry: AlgorithmCase; required: number }[]>();
-function advancedCases(cube: Cube, before: KPattern) {
-  const catalog = getAlgorithms();
+function advancedCases(cube: Cube, before: KPattern, catalog: AlgorithmCase[]) {
   if (catalog !== indexedCatalog) {
     advancedIndex = new Map();
     for (const entry of catalog.filter(entry => entry.pair !== undefined)) {
@@ -132,10 +131,10 @@ function advancedCases(cube: Cube, before: KPattern) {
   return candidates;
 }
 export function nonFavoriteAlgorithms(solve: Solve, cube: Cube, favorites: Set<string>,
-  categories: FavoriteCategories = { F2L: true, OLL: true, PLL: true }): AlgorithmUse[] {
+  categories: FavoriteCategories = { F2L: true, OLL: true, PLL: true }, uses?: AlgorithmUse[]): AlgorithmUse[] {
   if (!favorites.size || !Object.values(categories).some(Boolean)) return [];
   const matcher = algorithmMatcher(cube);
-  return usedAlgorithms(solve, cube).filter(use => {
+  return (uses ?? usedAlgorithms(solve, cube)).filter(use => {
     if (!categories[use.step < 5 ? 'F2L' : use.caseKey.split('-')[0] as keyof FavoriteCategories]) return false;
     const selected = [...favorites].filter(id => use.caseKeys.some(key => id.startsWith(`${key}:`)));
     return selected.length > 0 && !selected.some(id => matcher.signature(id.slice(id.indexOf(':') + 1)) === use.signature);
@@ -152,10 +151,10 @@ export async function discoverFavorites(history: Solve[], cube: Cube, favorites:
   return found;
 }
 
-export function unlearnAlgorithms(solve: Solve, cube: Cube, unlearn: Set<string>): AlgorithmUse[] {
+export function unlearnAlgorithms(solve: Solve, cube: Cube, unlearn: Set<string>, uses?: AlgorithmUse[]): AlgorithmUse[] {
   if (!unlearn.size) return [];
   const matcher = algorithmMatcher(cube);
-  return usedAlgorithms(solve, cube).filter(use => [...unlearn].some(id =>
+  return (uses ?? usedAlgorithms(solve, cube)).filter(use => [...unlearn].some(id =>
     use.caseKeys.some(key => id.startsWith(`${key}:`)) && matcher.signature(id.slice(id.indexOf(':') + 1)) === use.signature));
 }
 

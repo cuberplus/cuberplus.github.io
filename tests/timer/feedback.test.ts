@@ -10,6 +10,9 @@ import type { Solve } from '../../timer/src/Core/engine';
 import { GetEmptySolve, GetEmptyStep } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
 import { StepName } from '../../smartcubeanalyzer/src/Models/Types';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
+import { runDataTask } from '../../shared/workers/dataTasks';
+import { algorithms } from '../../src/database/algorithms';
+import { inverse, loadCube } from '../../timer/src/Core/puzzle';
 
 beforeEach(() => {
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
@@ -58,4 +61,14 @@ test('opening another replay keeps one deterministic baseline for equal solve ti
   }));
   const first = await solveFeedback(history[0], history), last = await solveFeedback(history[2], history);
   expect('analysis' in first && first.analysis!.mistakeContext).toBe('analysis' in last && last.analysis!.mistakeContext);
+});
+test('algorithm workers honor the supplied custom catalog without browser storage', async () => {
+  const cube = await loadCube(), entry = algorithms.find(entry => entry.category === 'PLL' && entry.id === 'T')!;
+  const algorithm = `U U' ${entry.algorithm}`, moves = algorithm.split(' ');
+  const solve: Solve = { ...fixture(700), imported: undefined,
+    startFacelets: cube.facelets(cube.solved().applyAlg(moves.toReversed().map(inverse).join(' '))),
+    moves: moves.map((move, index) => ({ move, elapsed: index * 100, hostTime: index * 100, localTimestamp: null, cubeTimestamp: null })) };
+  const catalog = algorithms.map(item => item === entry ? { ...item, options: [algorithm] } : item);
+  const result = await runDataTask({ type: 'algorithms', solve, catalog });
+  expect('algorithms' in result && result.algorithms.find(use => use.caseKey === 'PLL-T')?.matches).toContain(`PLL-T:${algorithm}`);
 });

@@ -6,11 +6,12 @@ import { StepName, type Solve as AnalyzedSolve } from '../../../smartcubeanalyze
 import { type Solve } from '../Core/engine';
 import type { Cube } from '../Core/puzzle';
 import { useAlgorithmPreferences } from '../../../src/database/favorites';
-import { algorithmTimeCost, nonFavoriteAlgorithms, unlearnAlgorithms, usedAlgorithms, type AlgorithmUse } from '../Analysis/favoriteAlgorithms';
+import { algorithmTimeCost, nonFavoriteAlgorithms, unlearnAlgorithms, type AlgorithmUse } from '../Analysis/favoriteAlgorithms';
 import { getAlgorithms } from '../../../src/database/customAlgorithms';
 import { InfoTip } from '../../../shared/Components/InfoTip';
 import { CFOP_STEPS } from '../Analysis/cfop';
-import { solveFeedback } from '../../../shared/workers/dataClient';
+import { dataTask, solveFeedback } from '../../../shared/workers/dataClient';
+import { createDataWorker } from '../../../shared/workers/createDataWorker';
 import { mistakeTrainingKey, potentialGain } from '../Analysis/mistakeSummary';
 import { PracticeDialog } from '../../../src/trainer/PracticeDialog';
 import { caseKeyLabel } from '../../../src/database/caseLabels';
@@ -19,6 +20,7 @@ import { TOOLTIPS } from '../../../shared/tooltips';
 const emptyHistory: Solve[] = [];
 export function SolveMistakes({ solve, cube, history = emptyHistory, brief = false, local = false }: { solve: Solve; cube: Cube; history?: Solve[] | (() => Promise<Solve[]>); brief?: boolean; local?: boolean }) {
   const feedback = useRef<HTMLElement>(null);
+  const recognitionWorker = useRef<Worker>();
   const visible = useContext(PageVisible);
   const { disabledMistakes } = useContext(SettingsContext);
   const { favorites, unlearn, enabled, categories } = useAlgorithmPreferences();
@@ -31,20 +33,29 @@ export function SolveMistakes({ solve, cube, history = emptyHistory, brief = fal
   const analysis = result?.solve === solve ? result.analysis : null;
   const nonFavorites = result?.solve === solve && !disabledMistakes.includes('nonFavorite') ? result.nonFavorites : [], unlearned = result?.solve === solve && !disabledMistakes.includes('unlearn') ? result.unlearned : [];
   const favoriteLabel = (use: typeof nonFavorites[number]) => `${CFOP_STEPS[use.step]}: Non-favorite algorithm (${caseKeyLabel(use.caseKey)})`;
+  useEffect(() => () => { recognitionWorker.current?.terminate(); recognitionWorker.current = undefined; }, []);
   useEffect(() => {
     if (!visible || solve.status !== 'complete') return;
     let active = true;
+    const recognition = dataTask({ type: 'algorithms', solve, catalog: getAlgorithms() }, undefined, recognitionWorker.current ??= createDataWorker());
     setFailure(null); setResult(null);
     async function analyze() {
-      const result = await solveFeedback(solve, local && !brief ? emptyHistory : typeof history === 'function' ? await history() : history, () => active, local, brief);
+      const feedback = async () => solveFeedback(solve, local && !brief ? emptyHistory : typeof history === 'function' ? await history() : history, () => active, local, brief);
+      const [result, recognized] = await Promise.all([
+        feedback(),
+        recognition.promise,
+      ]);
       if (!active || !('analysis' in result) || !result.analysis) return;
-      const nonFavorites = enabled && !solve.imported ? nonFavoriteAlgorithms(solve, cube, favorites, categories) : [];
-      const unlearned = solve.imported ? [] : unlearnAlgorithms(solve, cube, unlearn);
-      const observed = usedAlgorithms(solve, cube).map(use => ({ step: CFOP_STEPS[use.step], caseKey: use.caseKey }));
+      const uses = 'algorithms' in recognized ? recognized.algorithms : [];
+      const nonFavorites = enabled && !solve.imported ? nonFavoriteAlgorithms(solve, cube, favorites, categories, uses) : [];
+      const unlearned = solve.imported ? [] : unlearnAlgorithms(solve, cube, unlearn, uses);
+      const observed = uses.map(use => ({ step: CFOP_STEPS[use.step], caseKey: use.caseKey }));
       setResult({ solve, analysis: result.analysis, nonFavorites, unlearned, observed });
     }
-    void analyze().catch(() => { if (active) setFailure(solve); });
-    return () => { active = false; };
+    void analyze().catch(() => {
+      if (active) { recognitionWorker.current?.terminate(); recognitionWorker.current = undefined; setFailure(solve); }
+    });
+    return () => { active = false; recognition.cancel(); };
   }, [solve, solve.status, solve.penalty, cube, history, favorites, enabled, categories, unlearn, visible, local]);
   const mistakes = analysis ? rankedMistakes(analysis).filter(mistake => !disabledMistakes.includes(mistake.kind)) : [];
   const trainingKey = (mistake: typeof mistakes[number]) => analysis ? mistakeTrainingKey(analysis, mistake, result?.observed) : null;

@@ -1,8 +1,11 @@
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { SettingsProvider } from '@cuberplus/navigation';
 import { useSolveMetrics } from '../../shared/statistics/useSolveMetrics';
 import { loadCube } from '../../timer/src/Core/puzzle';
 import { solveAnalysis } from '../../timer/src/Analysis/analysis';
-import { readSelectedSolves, readSolves } from '../../timer/src/Data/storage';
+import { readSelectedSolves, readSelectedSummaries, readSolves, saveFluencyScores } from '../../timer/src/Data/storage';
+import { dataTask } from '../../shared/workers/dataClient';
+import type { DataResult } from '../../shared/workers/dataTasks';
 import type { Solve } from '../../timer/src/Core/engine';
 import { makeSolve } from '../analyzer/testUtils';
 
@@ -14,8 +17,10 @@ jest.mock('../../timer/src/Core/puzzle', () => ({
 jest.mock('../../timer/src/Analysis/analysis', () => ({ solveAnalysis: jest.fn() }));
 jest.mock('../../timer/src/Data/storage', () => ({
   readSelectedSolves: jest.fn(async () => new Map()), readSolves: jest.fn(),
+  readSelectedSummaries: jest.fn(async () => []), saveFluencyScores: jest.fn(async () => ({ scores: new Map() })),
 }));
-beforeEach(() => jest.clearAllMocks());
+jest.mock('../../shared/workers/dataClient', () => ({ dataTask: jest.fn() }));
+beforeEach(() => { jest.clearAllMocks(); localStorage.clear(); });
 afterEach(cleanup);
 
 test('default highlighting does not initialize cube analysis for empty or analysis-only rows', async () => {
@@ -62,4 +67,29 @@ test('a Fluency-only caller does no recording or cube work when Fluency is disab
   expect(readSelectedSolves).not.toHaveBeenCalled();
   expect(loadCube).not.toHaveBeenCalled();
   expect(solveAnalysis).not.toHaveBeenCalled();
+});
+
+test('missing Fluency is computed asynchronously while saved scores remain visible', async () => {
+  localStorage.setItem('show-fluency', 'true');
+  let finish!: (result: DataResult) => void;
+  const promise = new Promise<DataResult>(resolve => { finish = resolve; }), cancel = jest.fn();
+  jest.mocked(dataTask).mockReturnValue({ promise, cancel, worker: {} as Worker });
+  const saved = makeSolve({ id: 'saved', fluency: 42, fluencyVersion: 3 }), missing = makeSolve({ id: 'missing' });
+  const solves = [saved, missing];
+  const { result, rerender } = renderHook(({ solves }) => useSolveMetrics(solves, { highlight: false }),
+    { initialProps: { solves }, wrapper: SettingsProvider });
+  await waitFor(() => expect(dataTask).toHaveBeenCalledWith({ type: 'fluency', solves }));
+  expect(result.current.get(saved)?.fluency).toBe(42);
+  expect(result.current.get(missing)?.fluency).toBeNull();
+  expect(readSelectedSummaries).toHaveBeenCalledWith(['missing']);
+  expect(readSelectedSolves).not.toHaveBeenCalled();
+  expect(solveAnalysis).not.toHaveBeenCalled();
+  expect(loadCube).not.toHaveBeenCalled();
+  await act(async () => finish({ scores: [['saved', 99], ['missing', 80]] }));
+  expect(result.current.get(saved)?.fluency).toBe(42);
+  expect(result.current.get(missing)?.fluency).toBe(80);
+  await waitFor(() => expect(saveFluencyScores).toHaveBeenCalledWith([{ id: 'missing', fluency: 80 }]));
+  rerender({ solves: [saved] });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(dataTask).toHaveBeenCalledTimes(1);
 });

@@ -3,7 +3,8 @@ import { SettingsContext } from '../navigation';
 import type { Cube } from '../../timer/src/Core/puzzle';
 import type { Solve as TimerSolve } from '../../timer/src/Core/engine';
 import type { Solve as AnalyzerSolve } from '../../smartcubeanalyzer/src/Models/Types';
-import { clampFluency, fluencyScores, hasCurrentFluency } from './fluency';
+import { clampFluency, hasCurrentFluency } from './fluency';
+import { dataTask } from '../workers/dataClient';
 
 export type MetricSolve = TimerSolve | AnalyzerSolve;
 export function endsUnsolved(solve: MetricSolve, cube: Cube): boolean {
@@ -19,8 +20,8 @@ export function useSolveMetrics<T>(solves: T[], options: { fluency?: boolean; hi
   const settings = useContext(SettingsContext);
   const showFluency = settings.showFluency && options.fluency !== false, highlight = settings.highlightUnsolved && options.highlight !== false;
   const [cube, setCube] = useState<Cube>();
-  const [analyze, setAnalyze] = useState<typeof import('../../timer/src/Analysis/analysis').solveAnalysis>();
   const [recordings, setRecordings] = useState(new Map<string, TimerSolve>());
+  const [computed, setComputed] = useState<{ solves: T[]; scores: Map<string, number | null> }>();
   const [savedScores, setSavedScores] = useState(new Map<string, number>());
   const [checkedScores, setCheckedScores] = useState(new Set<string>());
   const needsFluency = showFluency && solves.some(value => {
@@ -29,12 +30,11 @@ export function useSolveMetrics<T>(solves: T[], options: { fluency?: boolean; hi
     if ('status' in solve && solve.status === 'active') return false;
     return !hasCurrentFluency(solve) && !savedScores.has(solve.id) && !hasCurrentFluency(recordings.get(solve.id) ?? {});
   });
-  const needsCube = (needsFluency || highlight) && solves.some(value => {
+  const needsCube = highlight && solves.some(value => {
     if (!value || typeof value !== 'object' || !('scramble' in value)) return false;
     const original = value as T & MetricSolve, solve = recordings.get(original.id) ?? original;
     return 'startFacelets' in solve ? !solve.summary && (solve.moves.length > 0 || !solve.imported) : !!solve.recording?.solution;
   });
-  const needsAnalysis = needsFluency && solves.some(value => value && typeof value === 'object' && 'startFacelets' in value);
   const scoresLoaded = !needsFluency || solves.every(value => {
     if (!value || typeof value !== 'object' || !('scramble' in value)) return true;
     const solve = value as T & MetricSolve;
@@ -64,18 +64,20 @@ export function useSolveMetrics<T>(solves: T[], options: { fluency?: boolean; hi
     return () => { active = false; };
   }, [needsCube, cube]);
   useEffect(() => {
-    if (!needsAnalysis || analyze) return;
+    if (!needsFluency || !scoresLoaded) return;
     let active = true;
-    void import('../../timer/src/Analysis/analysis').then(module => { if (active) setAnalyze(() => module.solveAnalysis); })
-      .catch(error => console.error('Fluency analysis could not be loaded.', error));
-    return () => { active = false; };
-  }, [needsAnalysis, analyze]);
+    const task = dataTask({ type: 'fluency', solves: solves.flatMap(value =>
+      value && typeof value === 'object' && 'scramble' in value ? [value as T & MetricSolve] : []) });
+    void task.promise.then(result => { if (active && 'scores' in result) setComputed({ solves, scores: new Map(result.scores) }); })
+      .catch(error => { if (active) console.error('Fluency analysis could not be loaded.', error); });
+    return () => { active = false; task.cancel(); };
+  }, [solves, needsFluency, scoresLoaded]);
   useEffect(() => {
-    if (!needsFluency && !highlight) return;
+    if (!highlight) return;
     const ids = solves.flatMap(value => {
       if (!value || typeof value !== 'object' || !('scramble' in value)) return [];
       const solve = value as T & MetricSolve;
-      return ('startFacelets' in solve ? !!solve.summary : highlight && !solve.recording?.solution) ? [solve.id] : [];
+      return ('startFacelets' in solve ? !!solve.summary : !solve.recording?.solution) ? [solve.id] : [];
     });
     if (!ids.length) return;
     let active = true;
@@ -83,29 +85,21 @@ export function useSolveMetrics<T>(solves: T[], options: { fluency?: boolean; hi
       if (active) setRecordings(values);
     }).catch(() => { /* Keep unavailable recordings unscored. */ });
     return () => { active = false; };
-  }, [solves, needsFluency, highlight]);
+  }, [solves, highlight]);
   const metrics = useMemo(() => {
     const result = new Map<T, { fluency: number | null; unfinished: boolean }>();
     if (!showFluency && !highlight) return result;
-    const analyses = new Map<T, AnalyzerSolve>();
     for (const value of solves) {
       if (!value || typeof value !== 'object' || !('scramble' in value)) continue;
       const original = value as T & MetricSolve;
       const solve = 'summary' in original && original.summary ? recordings.get(original.id) ?? original : original;
       const fluency = hasCurrentFluency(original) ? original.fluency : savedScores.get(original.id) ?? (hasCurrentFluency(solve) ? solve.fluency : undefined);
-      result.set(value, { fluency: showFluency && fluency !== undefined ? clampFluency(fluency) : null, unfinished: !!(highlight && cube && endsUnsolved(recordings.get(solve.id) ?? solve, cube)) });
-      if (needsFluency && scoresLoaded && !('summary' in solve && solve.summary) && !('status' in solve && solve.status === 'active')) {
-        try {
-          if (!('startFacelets' in solve)) analyses.set(value, solve);
-          else if (cube && analyze) analyses.set(value, analyze(solve, cube));
-        }
-        catch { /* Missing recordings have no score. */ }
-      }
+      const score = fluency ?? (computed?.solves === solves ? computed.scores.get(solve.id) : undefined);
+      result.set(value, { fluency: showFluency && score != null ? clampFluency(score) : null,
+        unfinished: !!(highlight && cube && endsUnsolved(recordings.get(solve.id) ?? solve, cube)) });
     }
-    const scores = fluencyScores([...analyses.values()]);
-    for (const [solve, analysis] of analyses) result.get(solve)!.fluency ??= scores.get(analysis) ?? null;
     return result;
-  }, [solves, cube, analyze, recordings, highlight, showFluency, needsFluency, scoresLoaded, savedScores]);
+  }, [solves, cube, recordings, highlight, showFluency, savedScores, computed]);
   useEffect(() => {
     if (!showFluency) return;
     const scores: { id: string; fluency: number }[] = [];
