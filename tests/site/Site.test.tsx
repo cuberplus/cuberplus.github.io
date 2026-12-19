@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import Navigation, { PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import Site, { toolAt } from '../../src/Site';
 import { formatSeconds } from '../../shared/display';
@@ -29,11 +29,11 @@ beforeEach(() => {
 afterEach(cleanup);
 const nav = () => within(screen.getByRole('navigation', { name: 'CuberPlus' }));
 async function openGeneral() {
-  const toggle = await screen.findByRole('button', { name: 'General', exact: true });
+  const toggle = await screen.findByRole('button', { name: 'General' });
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
 }
 async function visit(name: string) {
-  fireEvent.click(nav().getByRole('link', { name, exact: true }));
+  fireEvent.click(nav().getByRole('link', { name }));
   await screen.findByRole('link', { name, current: 'page' }, { timeout: 10000 });
   if (name === 'Options') await openGeneral();
 }
@@ -60,7 +60,7 @@ test('General groups related options in their visual and keyboard order', async 
   render(<Site />);
   await screen.findByRole('heading', { name: 'Home' });
   await visit('Options');
-  const general = screen.getByRole('region', { name: 'General', exact: true });
+  const general = screen.getByRole('region', { name: 'General' });
   const groups = within(general).getAllByRole('group').filter(group => group.tagName === 'FIELDSET');
   expect(groups.map(group => group.querySelector('legend')?.textContent)).toEqual(['Appearance', 'Time display', 'History', 'App & reminders']);
   const [appearance, time, history, app] = groups.map(group => within(group));
@@ -68,10 +68,10 @@ test('General groups related options in their visual and keyboard order', async 
   expect(Array.from(general.querySelectorAll('select, input[type="checkbox"]'))).toEqual([
     appearance.getByRole('combobox', { name: 'Font size' }), appearance.getByRole('combobox', { name: 'Highlight aura' }),
     time.getByRole('combobox', { name: 'Time precision' }), time.getByRole('checkbox', { name: 'Show minutes' }),
-    history.getByRole('checkbox', { name: 'Show Fluency' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }), history.getByRole('combobox', { name: 'Recent solves', exact: true }), history.getByRole('checkbox', { name: 'Show all sessions' }),
+    history.getByRole('checkbox', { name: 'Show Fluency' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }), history.getByRole('combobox', { name: 'Recent solves' }), history.getByRole('checkbox', { name: 'Show all sessions' }),
     app.getByRole('checkbox', { name: 'Daily streak reminders' }),
   ]);
-  expect(app.getByRole('button', { name: 'Install app', exact: true }).compareDocumentPosition(app.getByRole('checkbox', { name: 'Daily streak reminders' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(app.getByRole('button', { name: 'Install app' }).compareDocumentPosition(app.getByRole('checkbox', { name: 'Daily streak reminders' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
 });
 
 test('the site-wide recent-solve setting updates retained tools and survives a reload', async () => {
@@ -80,7 +80,7 @@ test('the site-wide recent-solve setting updates retained tools and survives a r
   await visit('Timer');
   expect(screen.getByText('Recent scope: 10000')).toBeDefined();
   await visit('Options');
-  const select = screen.getByRole('combobox', { name: 'Recent solves', exact: true });
+  const select = screen.getByRole('combobox', { name: 'Recent solves' });
   fireEvent.change(select, { target: { value: '25000' } });
   expect(localStorage.getItem('recent-solve-limit')).toBe('25000');
   await visit('Timer');
@@ -89,7 +89,7 @@ test('the site-wide recent-solve setting updates retained tools and survives a r
   render(<Site />);
   expect(await screen.findByText('Recent scope: 25000')).toBeDefined();
   await visit('Options');
-  fireEvent.change(screen.getByRole('combobox', { name: 'Recent solves', exact: true }), { target: { value: '0' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Recent solves' }), { target: { value: '0' } });
   await visit('Timer');
   expect(screen.getByText('Recent scope: 0')).toBeDefined();
 });
@@ -126,7 +126,7 @@ test('unsolved highlighting is on by default in General and preserves an opt-out
   history.replaceState(null, '', '/options/');
   const view = render(<Site />);
   await openGeneral();
-  const general = within(screen.getByRole('region', { name: 'General', exact: true }));
+  const general = within(screen.getByRole('region', { name: 'General' }));
   const option = general.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }) as HTMLInputElement;
   expect(option.checked).toBe(true);
   fireEvent.click(option);
@@ -170,29 +170,32 @@ test('time, font and individual mistake preferences persist while Normal leaves 
   const view = render(<Site />);
   await screen.findByRole('heading', { name: 'Home' });
   await visit('Options');
-  expect((screen.getByRole('checkbox', { name: 'Show minutes' }) as HTMLInputElement).checked).toBe(true);
+  const minutes = screen.getByRole('checkbox', { name: 'Show minutes' }) as HTMLInputElement;
+  expect(minutes.checked).toBe(true);
   expect(formatSeconds(65.25)).toBe('1:05.25');
   expect(document.body.style.zoom).toBe('');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show minutes' }));
+  fireEvent.click(minutes);
   expect(formatSeconds(65.25)).toBe('65.25');
   fireEvent.change(screen.getByRole('combobox', { name: 'Font size' }), { target: { value: 'large' } });
   expect(document.body.style.zoom).toBe('1.2');
-  const mistakes = screen.getByRole('button', { name: 'Mistakes', exact: true });
+  const mistakes = screen.getByRole('button', { name: 'Mistakes' });
   fireEvent.click(mistakes);
-  expect((screen.getByRole('checkbox', { name: 'F2L: Non-suggested pair', exact: true }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'F2L: Non-suggested pair', exact: true }));
+  const choice = screen.getByRole('checkbox', { name: 'F2L: Non-suggested pair' }) as HTMLInputElement;
+  expect(choice.checked).toBe(false);
+  fireEvent.click(choice);
   expect(JSON.parse(localStorage.getItem('disabled-mistakes')!)).toEqual([]);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'F2L: Non-suggested pair', exact: true }));
+  fireEvent.click(choice);
   expect(JSON.parse(localStorage.getItem('disabled-mistakes')!)).toEqual(['f2lChoice']);
   expect(screen.getByText('Mark non-favorite algs as mistakes')).toBeDefined();
   view.unmount();
   render(<Site />);
   await openGeneral();
   expect((screen.getByRole('checkbox', { name: 'Show minutes' }) as HTMLInputElement).checked).toBe(false);
-  expect((screen.getByRole('combobox', { name: 'Font size' }) as HTMLSelectElement).value).toBe('large');
-  fireEvent.change(screen.getByRole('combobox', { name: 'Font size' }), { target: { value: 'small' } });
+  const restoredSize = screen.getByRole('combobox', { name: 'Font size' }) as HTMLSelectElement;
+  expect(restoredSize.value).toBe('large');
+  fireEvent.change(restoredSize, { target: { value: 'small' } });
   expect(document.body.style.zoom).toBe('0.8');
-  fireEvent.change(screen.getByRole('combobox', { name: 'Font size' }), { target: { value: 'normal' } });
+  fireEvent.change(restoredSize, { target: { value: 'normal' } });
   expect(document.body.style.zoom).toBe('');
 });
 
@@ -206,7 +209,9 @@ test('navigation disclosure closes on Escape, navigation, and leaving a retained
   expect(menu.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(menu);
   fireEvent.click(menu);
-  fireEvent.click(nav().getByRole('link', { name: 'Timer', exact: true }));
+  const timer = nav().getByRole('link', { name: 'Timer' });
+  timer.addEventListener('click', event => event.preventDefault(), { once: true });
+  fireEvent.click(timer);
   expect(menu.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(menu);
   view.rerender(<PageVisible.Provider value={false}><Navigation current="home" /></PageVisible.Provider>);
@@ -218,9 +223,9 @@ test('mistake group checkboxes toggle their children, show mixed state and prese
   await visit('Options');
   fireEvent.change(screen.getByRole('combobox', { name: 'Highlight aura' }), { target: { value: 'color' } });
   expect(localStorage.getItem('highlight-aura')).toBe('color');
-  fireEvent.click(screen.getByRole('button', { name: 'Mistakes', exact: true }));
-  const group = screen.getByRole('checkbox', { name: 'Long recognition', exact: true }) as HTMLInputElement;
-  const individual = screen.getByRole('checkbox', { name: 'OLL: Long recognition', exact: true }) as HTMLInputElement;
+  fireEvent.click(screen.getByRole('button', { name: 'Mistakes' }));
+  const group = screen.getByRole('checkbox', { name: 'Long recognition' }) as HTMLInputElement;
+  const individual = screen.getByRole('checkbox', { name: 'OLL: Long recognition' }) as HTMLInputElement;
   fireEvent.click(individual);
   expect(group.indeterminate).toBe(true);
   expect(group.checked).toBe(false);
@@ -228,8 +233,8 @@ test('mistake group checkboxes toggle their children, show mixed state and prese
   expect(group.checked).toBe(true); expect(individual.checked).toBe(true);
   fireEvent.click(group);
   expect(JSON.parse(localStorage.getItem('disabled-mistakes')!)).toEqual(['f2lChoice', 'f2lPause', 'ollRecognition', 'pllRecognition']);
-  expect((screen.getByRole('checkbox', { name: 'F2L: Extra Look', exact: true }) as HTMLInputElement).checked).toBe(true);
-  expect((screen.getByRole('checkbox', { name: 'Cross: Inefficient solution', exact: true }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'F2L: Extra Look' }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'Cross: Inefficient solution' }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(individual);
   expect(group.indeterminate).toBe(true);
 });
@@ -238,20 +243,20 @@ test('Extra Look has independent step options and a separate mixed-state group',
   render(<Site />);
   await screen.findByRole('heading', { name: 'Home' });
   await visit('Options');
-  fireEvent.click(screen.getByRole('button', { name: 'Mistakes', exact: true }));
-  const group = screen.getByRole('checkbox', { name: 'Extra Look', exact: true }) as HTMLInputElement;
-  const pair = screen.getByRole('checkbox', { name: 'F2L: Extra Look', exact: true }) as HTMLInputElement;
+  fireEvent.click(screen.getByRole('button', { name: 'Mistakes' }));
+  const group = screen.getByRole('checkbox', { name: 'Extra Look' }) as HTMLInputElement;
+  const pair = screen.getByRole('checkbox', { name: 'F2L: Extra Look' }) as HTMLInputElement;
   fireEvent.click(pair);
   expect(group.indeterminate).toBe(true);
   expect(JSON.parse(localStorage.getItem('disabled-mistakes')!)).toEqual(['f2lChoice', 'extraLookF2l']);
-  expect((screen.getByRole('checkbox', { name: 'Cross: Extra Look', exact: true }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'Cross: Extra Look' }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(group);
   expect(group.checked).toBe(true); expect(pair.checked).toBe(true);
   fireEvent.click(group);
-  expect(screen.queryByRole('checkbox', { name: 'Other steps: Extra Look', exact: true })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Other steps: Extra Look' })).toBeNull();
   expect(['Cross', 'F2L', 'OLL', 'PLL'].every(step =>
-    !(screen.getByRole('checkbox', { name: `${step}: Extra Look`, exact: true }) as HTMLInputElement).checked)).toBe(true);
-  expect((screen.getByRole('checkbox', { name: 'Long recognition', exact: true }) as HTMLInputElement).checked).toBe(true);
+    !(screen.getByRole('checkbox', { name: `${step}: Extra Look` }) as HTMLInputElement).checked)).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'Long recognition' }) as HTMLInputElement).checked).toBe(true);
 });
 
 test('non-favorite group clears legacy disabled state, supports mixed selection and preserves other mistakes', async () => {
@@ -260,13 +265,13 @@ test('non-favorite group clears legacy disabled state, supports mixed selection 
   render(<Site />);
   await screen.findByRole('heading', { name: 'Home' });
   await visit('Options');
-  fireEvent.click(screen.getByRole('button', { name: 'Mistakes', exact: true }));
-  const group = screen.getByRole('checkbox', { name: 'Mark non-favorite algs as mistakes', exact: true }) as HTMLInputElement;
+  fireEvent.click(screen.getByRole('button', { name: 'Mistakes' }));
+  const group = screen.getByRole('checkbox', { name: 'Mark non-favorite algs as mistakes' }) as HTMLInputElement;
   expect(group.checked).toBe(false);
-  expect(screen.queryByRole('checkbox', { name: 'Non-favorite algorithms', exact: true })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Non-favorite algorithms' })).toBeNull();
   fireEvent.click(group);
   expect(JSON.parse(localStorage.getItem('disabled-mistakes')!)).toEqual(['f2lChoice']);
-  const oll = within(group.closest('fieldset')!).getByRole('checkbox', { name: 'OLL', exact: true }) as HTMLInputElement;
+  const oll = within(group.closest('fieldset')!).getByRole('checkbox', { name: 'OLL' }) as HTMLInputElement;
   expect(oll.checked).toBe(true);
   fireEvent.click(oll);
   expect(group.indeterminate).toBe(true);
@@ -360,7 +365,7 @@ test('modified links and external links retain native browser behavior', async (
   const cancelNative = (event: Event) => { handled.push(event.defaultPrevented); event.preventDefault(); };
   document.addEventListener('click', cancelNative);
   try {
-    fireEvent.click(nav().getByRole('link', { name: 'Timer', exact: true }), { ctrlKey: true });
+    fireEvent.click(nav().getByRole('link', { name: 'Timer' }), { ctrlKey: true });
     fireEvent.click(screen.getByRole('link', { name: 'External' }));
     expect(handled).toEqual([false, false]);
     expect(push).not.toHaveBeenCalled();
@@ -371,11 +376,11 @@ test('saved light theme applies on every page, including navigation back to Anal
   render(<Site />);
   await screen.findByRole('navigation');
   await visit('Smartcube Analyzer');
-  expect(document.documentElement.dataset.bsTheme).toBe('light');
+  expect(document.documentElement.dataset["bsTheme"]).toBe('light');
   await visit('Home');
-  expect(document.documentElement.dataset.bsTheme).toBe('light');
+  expect(document.documentElement.dataset["bsTheme"]).toBe('light');
   await visit('Smartcube Analyzer');
-  expect(document.documentElement.dataset.bsTheme).toBe('light');
+  expect(document.documentElement.dataset["bsTheme"]).toBe('light');
 });
 
 test.each(['missing', 'invalid', 'blocked'])('Dark is the default when the saved theme is %s', async saved => {
@@ -387,10 +392,10 @@ test.each(['missing', 'invalid', 'blocked'])('Dark is the default when the saved
     await openGeneral();
     const theme = await screen.findByRole('button', { name: 'Dark theme' }, { timeout: 10000 });
     expect(theme.getAttribute('aria-pressed')).toBe('true');
-    expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(document.documentElement.dataset.bsTheme).toBe('dark');
+    expect(document.documentElement.dataset["theme"]).toBe('dark');
+    expect(document.documentElement.dataset["bsTheme"]).toBe('dark');
     await visit('Scrambler');
-    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(document.documentElement.dataset["theme"]).toBe('dark');
   } finally { read?.mockRestore(); }
 }, 15000);
 
@@ -399,15 +404,15 @@ test.each(['light', 'dark', 'aurora', 'disco', 'inferno', 'clown-poker', '90s'])
   const view = render(<Site />);
   await openGeneral();
   fireEvent.click(await screen.findByRole('button', { name: theme === 'clown-poker' ? 'Clown Poker theme' : `${theme[0].toUpperCase() + theme.slice(1)} theme` }));
-  expect(document.documentElement.dataset.theme).toBe(theme);
-  expect(document.documentElement.dataset.bsTheme).toBe(theme === 'light' || theme === '90s' ? 'light' : 'dark');
+  expect(document.documentElement.dataset["theme"]).toBe(theme);
+  expect(document.documentElement.dataset["bsTheme"]).toBe(theme === 'light' || theme === '90s' ? 'light' : 'dark');
   expect(localStorage.getItem('theme')).toBe(theme);
   await visit('Scrambler');
-  expect(document.documentElement.dataset.theme).toBe(theme);
+  expect(document.documentElement.dataset["theme"]).toBe(theme);
   view.unmount();
   render(<Site />);
   await screen.findByRole('navigation');
-  expect(document.documentElement.dataset.theme).toBe(theme);
+  expect(document.documentElement.dataset["theme"]).toBe(theme);
 });
 
 test('global precision updates a retained timer and survives reloads', async () => {
@@ -434,7 +439,7 @@ test('blocked storage does not prevent options taking effect', async () => {
   const save = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
   try {
     fireEvent.click(choice);
-    expect(document.documentElement.dataset.theme).toBe('disco');
+    expect(document.documentElement.dataset["theme"]).toBe('disco');
     expect(screen.getByRole('alert').textContent).toContain('could not save');
     fireEvent.change(screen.getByRole('combobox', { name: 'Time precision' }), { target: { value: '3' } });
     await visit('Timer');
@@ -477,6 +482,20 @@ test('horizontal swipes follow tab order without wrapping or remounting pages', 
   await visit('Options');
   swipe(screen.getByRole('heading', { name: 'Options' }), -100);
   expect(location.pathname).toBe('/options/');
+});
+test.each([true, false])('swipe completion cancels the native event only when cancelable is %s', async cancelable => {
+  render(<Site />);
+  const target = await screen.findByRole('navigation');
+  fireEvent.touchStart(target, { touches: [{ clientX: 160, clientY: 300 }] });
+  const event = createEvent.touchEnd(target, {
+    cancelable, touches: [], changedTouches: [{ clientX: 50, clientY: 300 }],
+  });
+  const preventDefault = jest.spyOn(event, 'preventDefault');
+  fireEvent(target, event);
+  await screen.findByRole('button', { name: 'Record 0' });
+  expect(location.pathname).toBe('/timer/');
+  expect(preventDefault).toHaveBeenCalledTimes(cancelable ? 1 : 0);
+  expect(event.defaultPrevented).toBe(cancelable);
 });
 test('scrolling, controls, edge gestures, multitouch and cancelled touches do not navigate', async () => {
   render(<Site />);

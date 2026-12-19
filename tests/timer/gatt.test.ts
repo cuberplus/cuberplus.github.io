@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 const { connectSmartCube } = jest.requireActual<typeof import('smartcube-web-bluetooth')>('smartcube-web-bluetooth');
 
 const connect = jest.fn<() => Promise<BluetoothRemoteGATTServer>>();
@@ -18,7 +19,6 @@ beforeEach(() => {
   discover.mockReset().mockResolvedValue([{ uuid: '0783b03e-7735-b5a0-1760-a305d2795cb0' } as BluetoothRemoteGATTService]);
   disconnect.mockReset();
   status.mockReset();
-  for (const method of ['info', 'warn', 'error'] as const) jest.spyOn(console, method).mockImplementation(() => {});
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { bluetooth: {
     requestDevice: jest.fn<() => Promise<BluetoothDevice>>().mockResolvedValue(device),
   } } });
@@ -35,9 +35,14 @@ test.each(['connect', 'discover'])('a stalled GATT %s operation times out, disco
   if (operation === 'connect') connect.mockReturnValue(new Promise(() => {}));
   else discover.mockReturnValue(new Promise(() => {}));
   const stage = operation === 'connect' ? 'Opening Bluetooth GATT connection' : 'Discovering Bluetooth services';
-  const pending = expect(connectSmartCube({ onStatus: status })).rejects.toThrow(`${stage} timed out after 15 seconds`);
-  await jest.advanceTimersByTimeAsync(15000);
-  await pending;
+  await expectDiagnostics({ error: [[
+    '[Timer Bluetooth] Native GATT operation failed', { stage, elapsedMs: 15000 },
+    expect.objectContaining({ message: expect.stringContaining(`${stage} timed out after 15 seconds`) }),
+  ]] }, async () => {
+    const pending = expect(connectSmartCube({ onStatus: status })).rejects.toThrow(`${stage} timed out after 15 seconds`);
+    await jest.advanceTimersByTimeAsync(15000);
+    await pending;
+  });
   expect(status).toHaveBeenLastCalledWith(stage);
   expect(connect).toHaveBeenCalledTimes(1);
   expect(disconnect).toHaveBeenCalled();
@@ -58,7 +63,9 @@ test('successful GATT setup reports both steps, reaches the MoYu MAC provider, a
 test('native discovery failures preserve the original exception and clean up the connection', async () => {
   const failure = new DOMException('Bluetooth service discovery failed.', 'NetworkError');
   discover.mockRejectedValue(failure);
-  await expect(connectSmartCube({ onStatus: status })).rejects.toBe(failure);
+  await expectDiagnostics({ error: [[
+    '[Timer Bluetooth] Native GATT operation failed', { stage: 'Discovering Bluetooth services', elapsedMs: 0 }, failure,
+  ]] }, async () => { await expect(connectSmartCube({ onStatus: status })).rejects.toBe(failure); });
   expect(connect).toHaveBeenCalledTimes(1);
   expect(disconnect).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);

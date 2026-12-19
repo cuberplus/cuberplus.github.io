@@ -1,3 +1,4 @@
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { jest } from '@jest/globals';
 import { KPattern } from 'cubing/kpuzzle';
 import { TimerEngine, finalizeTiming, setPenalty, solveTime, type RecordedTurn, type Solve } from '../../timer/src/Core/engine';
@@ -14,10 +15,10 @@ test('solved-state fast path preserves rotations, center orientation and partial
     }
   }
   const data = structuredClone(cube.solved().patternData);
-  data.CENTERS.orientation.fill(1);
+  data["CENTERS"].orientation.fill(1);
   expect(cube.isSolved(new KPattern(cube.puzzle, data))).toBe(true);
-  data.EDGES.orientation.fill(1);
-  data.EDGES.orientationMod = data.EDGES.orientation.map(() => 1);
+  data["EDGES"].orientation.fill(1);
+  data["EDGES"].orientationMod = data["EDGES"].orientation.map(() => 1);
   const partial = new KPattern(cube.puzzle, data);
   expect(cube.isSolved(partial)).toBe(partial.experimentalIsSolved({ ignoreCenterOrientation: true, ignorePuzzleOrientation: true }));
 });
@@ -129,16 +130,22 @@ test('inspection, over-turn and manual +2 penalties stack once each and manual r
 });
 
 test('inspection DNF survives interruption and clearing the last manual +2 removes its reason', () => {
-  const { engine, turn } = create();
-  engine.inspectionPenaltyEnabled = true;
-  turn('R'); turn('U2');
-  engine.turn({ move: 'U', hostTime: 17300, localTimestamp: null, cubeTimestamp: null });
-  engine.disconnect();
-  expect(engine.result).toMatchObject({ status: 'incomplete', dnfReason: 'inspection' });
-  const solve = setPenalty({ ...engine.result! }, 'manual');
-  setPenalty(solve, 'manual', false);
-  expect(solve.penalty).toBeUndefined();
-  expect(solve.penaltyReason).toBeUndefined();
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve marked incomplete: Cube disconnected during the solve.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    engine.inspectionPenaltyEnabled = true;
+    turn('R'); turn('U2');
+    engine.turn({ move: 'U', hostTime: 17300, localTimestamp: null, cubeTimestamp: null });
+    engine.disconnect();
+    expect(engine.result).toMatchObject({ status: 'incomplete', dnfReason: 'inspection' });
+    const solve = setPenalty({ ...engine.result! }, 'manual');
+    setPenalty(solve, 'manual', false);
+    expect(solve.penalty).toBeUndefined();
+    expect(solve.penaltyReason).toBeUndefined();
+  });
 });
 
 test('facelet conversion matches a known physical F R state', () => {
@@ -332,16 +339,22 @@ test('setup and scramble are normalized separately and commuting guidance cannot
 });
 
 test('visualization keeps every accepted setup, correction and solve turn and resets on synchronization', () => {
-  const { engine, turn } = create('R');
-  const moves = engine.visualizationMoves;
-  turn('L', 1); turn("L'", 2); turn('R', 3); turn("R'", 4);
-  expect(moves).toEqual(['L', "L'", 'R', "R'"]);
-  turn("R'", 4); // Duplicate serial.
-  turn('U', 6); // Counter gap.
-  expect(moves).toEqual(['L', "L'", 'R', "R'"]);
-  engine.synchronize(engine.facelets);
-  expect(engine.visualizationMoves).toEqual([]);
-  expect(engine.visualizationMoves).not.toBe(moves);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create('R');
+    const moves = engine.visualizationMoves;
+    turn('L', 1); turn("L'", 2); turn('R', 3); turn("R'", 4);
+    expect(moves).toEqual(['L', "L'", 'R', "R'"]);
+    turn("R'", 4); // Duplicate serial.
+    turn('U', 6); // Counter gap.
+    expect(moves).toEqual(['L', "L'", 'R', "R'"]);
+    engine.synchronize(engine.facelets);
+    expect(engine.visualizationMoves).toEqual([]);
+    expect(engine.visualizationMoves).not.toBe(moves);
+  });
 });
 
 test('the first solve turn starts timing; the final solving turn is included', () => {
@@ -379,16 +392,22 @@ test('inspection starts at scramble completion, is separate from solve time, and
 });
 
 test('inspection is discarded on recovery and starts fresh after resynchronization', () => {
-  const { engine } = create('R');
-  const turn = (move: string, hostTime: number, serial: number) => engine.turn({ move, hostTime, serial, localTimestamp: hostTime, cubeTimestamp: null });
-  turn('R', 100, 1);
-  turn('U', 500, 3);
-  expect(engine.phase).toBe('recovery');
-  expect(engine.inspectionElapsed(1000)).toBe(0);
-  engine.synchronize(SOLVED);
-  engine.prepare('R');
-  turn('R', 1200, 4); turn("R'", 1400, 5);
-  expect(engine.result!.inspection).toBe(200);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "ready", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine } = create('R');
+    const turn = (move: string, hostTime: number, serial: number) => engine.turn({ move, hostTime, serial, localTimestamp: hostTime, cubeTimestamp: null });
+    turn('R', 100, 1);
+    turn('U', 500, 3);
+    expect(engine.phase).toBe('recovery');
+    expect(engine.inspectionElapsed(1000)).toBe(0);
+    engine.synchronize(SOLVED);
+    engine.prepare('R');
+    turn('R', 1200, 4); turn("R'", 1400, 5);
+    expect(engine.result!.inspection).toBe(200);
+  });
 });
 
 test('mistakes guide back to the last checkpoint without starting timing', () => {
@@ -513,27 +532,36 @@ test('same serial is ignored but repeated legitimate moves are recorded', () => 
 });
 
 test('counter gaps and disconnects retain incomplete attempts', () => {
-  const first = create();
-  first.turn('R', 1); first.turn('U2', 2); first.turn('U', 3); first.turn('U', 5);
-  expect(first.engine.phase).toBe('recovery');
-  expect(first.engine.result?.status).toBe('incomplete');
-  expect(first.records[first.records.length - 1].reason).toContain('counter');
-  const second = create();
-  second.turn('R'); second.turn('U2'); second.turn('U'); second.engine.disconnect();
-  expect(second.engine.phase).toBe('disconnected');
-  expect(second.engine.result?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted" },
+      { reason: "Solve marked incomplete: Cube disconnected during the solve.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, () => {
+    const first = create();
+    first.turn('R', 1); first.turn('U2', 2); first.turn('U', 3); first.turn('U', 5);
+    expect(first.engine.phase).toBe('recovery');
+    expect(first.engine.result?.status).toBe('incomplete');
+    expect(first.records[first.records.length - 1].reason).toContain('counter');
+    const second = create();
+    second.turn('R'); second.turn('U2'); second.turn('U'); second.engine.disconnect();
+    expect(second.engine.phase).toBe('disconnected');
+    expect(second.engine.result?.status).toBe('incomplete');
+  });
 });
 
-test('desync diagnostics freeze the solve context, counter gap, and bounded recent turn history', () => {
-  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  try {
+test('desync diagnostics freeze the solve context, counter gap, and bounded recent turn history', async () => {
     const { engine, turn } = create();
     turn('R', 1); turn('U2', 2); turn('U', 3);
     for (let serial = 4; serial <= 63; serial++) turn('R', serial);
     const id = engine.active!.id, expectedFacelets = engine.facelets;
     for (let i = 0; i < 45; i++) engine.snapshot(expectedFacelets, 63);
-    turn('U', 65);
-    const [message, serialized] = warning.mock.calls.find(([message]) => String(message).includes('counter gap'))!;
+    const captured = await expectDiagnostics({ warn: [
+      { reason: 'Move counter gap or reset detected. Resynchronize the cube.', phase: 'solving', dnfReason: 'solve interrupted', invalidateResult: true },
+      { reason: 'Solve marked incomplete: Move counter gap or reset detected. Resynchronize the cube.', phase: 'solving', dnfReason: 'solve interrupted' },
+    ] }, () => { turn('U', 65); });
+    const [message, serialized] = captured.warn[0];
     expect(message).toContain('Move counter gap or reset');
     const report = JSON.parse(String(serialized));
     expect(report).toMatchObject({ device: 'Test cube', phase: 'solving', solveId: id, recordedMoves: 61, lastSerial: 63, receivedSerial: 65, serialDistance: 2, expectedFacelets });
@@ -543,26 +571,28 @@ test('desync diagnostics freeze the solve context, counter gap, and bounded rece
     expect(report.action).toContain('Read cube state');
     engine.synchronize(SOLVED);
     expect(JSON.parse(String(serialized)).expectedFacelets).toBe(expectedFacelets);
-  } finally { warning.mockRestore(); }
 });
 
-test('snapshot mismatch and disconnect diagnostics explain otherwise silent incomplete solves', () => {
-  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  try {
+test('snapshot mismatch and disconnect diagnostics explain otherwise silent incomplete solves', async () => {
     const { engine, turn } = create();
     turn('R', 1); turn('U2', 2); turn('U', 3);
     const expectedFacelets = engine.facelets;
-    engine.snapshot(SOLVED, 3);
-    const [, serialized] = warning.mock.calls.find(([message]) => String(message).includes('state differs'))!;
+    const captured = await expectDiagnostics({ warn: [
+      { reason: 'Cube state differs from recorded moves. Resynchronize before continuing.', phase: 'solving', dnfReason: 'solve interrupted', invalidateResult: true },
+      { reason: 'Solve marked incomplete: Cube state differs from recorded moves. Resynchronize before continuing.', phase: 'solving', dnfReason: 'solve interrupted' },
+    ] }, () => { engine.snapshot(SOLVED, 3); });
+    const [, serialized] = captured.warn[0];
     expect(JSON.parse(String(serialized))).toMatchObject({
       phase: 'solving', expectedFacelets, receivedFacelets: SOLVED, faceletsMatch: false,
       lastSerial: 3, receivedSerial: 3, serialDistance: 0,
       recentEvents: expect.arrayContaining([{ type: 'FACELETS', facelets: SOLVED, serial: 3 }]),
     });
     const second = create();
-    second.turn('R'); second.turn('U2'); second.turn('U'); second.engine.disconnect();
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('Cube disconnected during the solve'), expect.stringContaining(second.engine.result!.id));
-  } finally { warning.mockRestore(); }
+    second.turn('R'); second.turn('U2'); second.turn('U');
+    const disconnected = await expectDiagnostics({ warn: [
+      { reason: 'Solve marked incomplete: Cube disconnected during the solve.', phase: 'solving', dnfReason: 'solve interrupted' },
+    ] }, () => { second.engine.disconnect(); });
+    expect(disconnected.warn[0][1]).toEqual(expect.stringContaining(second.engine.result!.id));
 });
 
 test('counter wrap and stale snapshots across the wrap preserve the move stream', () => {
@@ -609,37 +639,63 @@ test.each(['ready', 'finished'] as const)('matching GAN boundary snapshots prese
 test.each([
   [255, 0, true], [254, 255, false], [255, 1, false],
 ])('snapshot counter %s to %s still rejects missing turns (different state: %s)', (last, received, different) => {
-  const { engine, turn } = create();
-  turn('R', last - 2); turn('U2', last - 1); turn('U', last);
-  const facelets = different ? cube.facelets(engine.pattern.applyMove('F')) : engine.facelets;
-  engine.snapshot(facelets, received);
-  expect(engine.phase).toBe('recovery');
-  expect(engine.result?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube snapshot contains unrecorded turns. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Cube snapshot contains unrecorded turns. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', last - 2); turn('U2', last - 1); turn('U', last);
+    const facelets = different ? cube.facelets(engine.pattern.applyMove('F')) : engine.facelets;
+    engine.snapshot(facelets, received);
+    expect(engine.phase).toBe('recovery');
+    expect(engine.result?.status).toBe('incomplete');
+  });
 });
 
 test('a matching GAN boundary snapshot does not hide a subsequent missing move', () => {
-  const { engine, turn } = create();
-  turn('R', 253); turn('U2', 254); turn('U', 255);
-  engine.snapshot(engine.facelets, 0);
-  turn('F', 1);
-  expect(engine.phase).toBe('recovery');
-  expect(engine.result?.reason).toContain('counter gap');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', 253); turn('U2', 254); turn('U', 255);
+    engine.snapshot(engine.facelets, 0);
+    turn('F', 1);
+    expect(engine.phase).toBe('recovery');
+    expect(engine.result?.reason).toContain('counter gap');
+  });
 });
 
 test('stale snapshots do not roll back newer turns; mismatches invalidate recording', () => {
-  const { engine, turn } = create();
-  turn('R', 8);
-  engine.snapshot(SOLVED, 7);
-  expect(engine.phase).toBe('scrambling');
-  engine.snapshot(SOLVED, 8);
-  expect(engine.phase).toBe('recovery');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "scrambling", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', 8);
+    engine.snapshot(SOLVED, 7);
+    expect(engine.phase).toBe('scrambling');
+    engine.snapshot(SOLVED, 8);
+    expect(engine.phase).toBe('recovery');
+  });
 });
 
 test('a post-solve authoritative mismatch invalidates a premature completion', () => {
-  const { engine, turn } = create();
-  turn('R'); turn('U2'); turn('U2'); turn("R'");
-  engine.snapshot(cube.facelets(cube.solved().applyMove('R')));
-  expect(engine.result?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R'); turn('U2'); turn('U2'); turn("R'");
+    engine.snapshot(cube.facelets(cube.solved().applyMove('R')));
+    expect(engine.result?.status).toBe('incomplete');
+  });
 });
 
 test.each([0, 100, 499, 500, 501])('a first extra turn %s ms after completion applies +2 only within half a second', delay => {
@@ -683,12 +739,18 @@ test('the penalty window survives next-scramble preparation and never penalizes 
 });
 
 test('a post-solve counter gap invalidates the solve instead of assigning a penalty', () => {
-  const { engine, turn } = create();
-  turn('R', 1); turn('U2', 2); turn('U2', 3); turn("R'", 4);
-  turn('F', 6);
-  expect(engine.result?.status).toBe('incomplete');
-  expect(engine.result?.penalty).toBeUndefined();
-  expect(engine.result?.dnfReason).toBe('solve interrupted');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', 1); turn('U2', 2); turn('U2', 3); turn("R'", 4);
+    turn('F', 6);
+    expect(engine.result?.status).toBe('incomplete');
+    expect(engine.result?.penalty).toBeUndefined();
+    expect(engine.result?.dnfReason).toBe('solve interrupted');
+  });
 });
 
 test('disabling extra-turn penalties consumes the window without retroactively penalizing when re-enabled', () => {
@@ -705,73 +767,108 @@ test('disabling extra-turn penalties consumes the window without retroactively p
 });
 
 test.each(['solve interrupted', 'solve aborted'] as const)('stores the DNF classification %s separately from diagnostic details', dnfReason => {
-  const { engine, records, turn } = create();
-  turn('R'); turn('U2'); turn('U');
-  engine.fail('Diagnostic details.', true, dnfReason);
-  expect(records.at(-1)).toMatchObject({ status: 'incomplete', reason: 'Diagnostic details.', dnfReason });
+  return expectDiagnostics({
+    warn: [
+      { reason: 'Diagnostic details.', phase: 'solving', dnfReason, invalidateResult: true },
+      { reason: 'Solve marked incomplete: Diagnostic details.', phase: 'solving', dnfReason },
+    ],
+  }, () => {
+    const { engine, records, turn } = create();
+    turn('R'); turn('U2'); turn('U');
+    engine.fail('Diagnostic details.', true, dnfReason);
+    expect(records.at(-1)).toMatchObject({ status: 'incomplete', reason: 'Diagnostic details.', dnfReason });
+  });
 });
 
 test.each([
   ['guided', ['U', "R'"]],
   ['alternative', ['U2', "U'", "R'"]],
 ] as const)('%s DNF recovery recognizes solved state without recording recovery turns', (_name, moves) => {
-  const { engine, records, turn } = create();
-  turn('R'); turn('U2'); turn('U');
-  engine.fail('Solve aborted by user.', true, 'solve aborted');
-  const dnf = structuredClone(engine.result!), writes = records.length;
-  engine.prepareRecovery(['U', "R'"]);
-  expect(engine.phase).toBe('recovering');
-  expect(engine.scramble).toBe('');
-  for (const move of moves) turn(move);
-  expect(engine.phase).toBe('finished');
-  expect(cube.isSolved(engine.pattern)).toBe(true);
-  expect(engine.inspectionElapsed(10000)).toBe(0);
-  expect(engine.active).toBeNull();
-  expect(engine.result).toEqual(dnf);
-  expect(records).toHaveLength(writes);
-  engine.prepare('F L2');
-  turn('F'); turn('L2'); turn('L2'); turn("F'");
-  expect(engine.result?.status).toBe('complete');
-  expect(engine.result?.id).not.toBe(dnf.id);
-  expect(engine.result?.moves.map(move => move.move)).toEqual(['L2', "F'"]);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, () => {
+    const { engine, records, turn } = create();
+    turn('R'); turn('U2'); turn('U');
+    engine.fail('Solve aborted by user.', true, 'solve aborted');
+    const dnf = structuredClone(engine.result!), writes = records.length;
+    engine.prepareRecovery(['U', "R'"]);
+    expect(engine.phase).toBe('recovering');
+    expect(engine.scramble).toBe('');
+    for (const move of moves) turn(move);
+    expect(engine.phase).toBe('finished');
+    expect(cube.isSolved(engine.pattern)).toBe(true);
+    expect(engine.inspectionElapsed(10000)).toBe(0);
+    expect(engine.active).toBeNull();
+    expect(engine.result).toEqual(dnf);
+    expect(records).toHaveLength(writes);
+    engine.prepare('F L2');
+    turn('F'); turn('L2'); turn('L2'); turn("F'");
+    expect(engine.result?.status).toBe('complete');
+    expect(engine.result?.id).not.toBe(dnf.id);
+    expect(engine.result?.moves.map(move => move.move)).toEqual(['L2', "F'"]);
+  });
 });
 
 test('recovery retains partial-double highlighting, duplicate protection and correction guidance', () => {
-  const { engine, turn } = create();
-  turn('R', 1); turn('U2', 2); turn('F', 3);
-  engine.fail('Aborted.', true, 'solve aborted');
-  engine.prepareRecovery(["F'", 'U2', "R'"]);
-  turn("F'", 4); turn('U', 5); turn('U', 5);
-  expect(engine.isPartialMove(1)).toBe(true);
-  expect(engine.progress).toBe(1);
-  turn('L', 6);
-  expect(engine.recovery.length).toBeGreaterThan(0);
-  turn("L'", 7); turn('U', 8); turn("R'", 9);
-  expect(engine.phase).toBe('finished');
-  expect(engine.result?.moves.map(move => move.move)).toEqual(['F']);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Aborted.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Aborted.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', 1); turn('U2', 2); turn('F', 3);
+    engine.fail('Aborted.', true, 'solve aborted');
+    engine.prepareRecovery(["F'", 'U2', "R'"]);
+    turn("F'", 4); turn('U', 5); turn('U', 5);
+    expect(engine.isPartialMove(1)).toBe(true);
+    expect(engine.progress).toBe(1);
+    turn('L', 6);
+    expect(engine.recovery.length).toBeGreaterThan(0);
+    turn("L'", 7); turn('U', 8); turn("R'", 9);
+    expect(engine.phase).toBe('finished');
+    expect(engine.result?.moves.map(move => move.move)).toEqual(['F']);
+  });
 });
 
 test('fresh recovery snapshots replace stale state, while stale snapshots are ignored', () => {
-  const { engine, turn } = create();
-  turn('R', 1); turn('U2', 2); turn('U', 3);
-  engine.fail('Aborted.', true, 'solve aborted');
-  engine.prepareRecovery(['U', "R'"]);
-  engine.snapshot(SOLVED, 2);
-  expect(engine.phase).toBe('recovering');
-  engine.snapshot(SOLVED, 4);
-  expect(engine.phase).toBe('synchronizing');
-  engine.prepareRecovery([]);
-  expect(engine.phase).toBe('finished');
-  expect(engine.result?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Aborted.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Aborted.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R', 1); turn('U2', 2); turn('U', 3);
+    engine.fail('Aborted.', true, 'solve aborted');
+    engine.prepareRecovery(['U', "R'"]);
+    engine.snapshot(SOLVED, 2);
+    expect(engine.phase).toBe('recovering');
+    engine.snapshot(SOLVED, 4);
+    expect(engine.phase).toBe('synchronizing');
+    engine.prepareRecovery([]);
+    expect(engine.phase).toBe('finished');
+    expect(engine.result?.status).toBe('incomplete');
+  });
 });
 
 test('invalid recovery algorithms are rejected before changing guidance', () => {
-  const { engine, turn } = create();
-  expect(() => engine.prepareRecovery([])).toThrow('Cannot prepare recovery');
-  turn('R'); turn('U2'); turn('U'); engine.fail('Aborted.');
-  expect(() => engine.prepareRecovery(['Rw'])).toThrow('Invalid recovery');
-  expect(() => engine.prepareRecovery([])).toThrow('do not solve');
-  expect(engine.phase).toBe('recovery');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Aborted.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Aborted.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    expect(() => engine.prepareRecovery([])).toThrow('Cannot prepare recovery');
+    turn('R'); turn('U2'); turn('U'); engine.fail('Aborted.');
+    expect(() => engine.prepareRecovery(['Rw'])).toThrow('Invalid recovery');
+    expect(() => engine.prepareRecovery([])).toThrow('do not solve');
+    expect(engine.phase).toBe('recovery');
+  });
 });
 
 test('preparing the next scramble preserves the result and timing until the next solve starts', () => {
@@ -795,31 +892,49 @@ test('preparing the next scramble preserves the result and timing until the next
 });
 
 test('automatic next preparation does not bypass post-solve snapshot validation', () => {
-  const { engine, records, turn } = create();
-  turn('R'); turn('U2'); turn('U2'); turn("R'");
-  engine.prepare('F');
-  engine.snapshot(cube.facelets(cube.solved().applyMove('R')));
-  expect(engine.phase).toBe('recovery');
-  expect(engine.result?.status).toBe('incomplete');
-  expect(records.at(-1)?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "scrambling", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, records, turn } = create();
+    turn('R'); turn('U2'); turn('U2'); turn("R'");
+    engine.prepare('F');
+    engine.snapshot(cube.facelets(cube.solved().applyMove('R')));
+    expect(engine.phase).toBe('recovery');
+    expect(engine.result?.status).toBe('incomplete');
+    expect(records.at(-1)?.status).toBe('incomplete');
+  });
 });
 
 test('a mismatch after a new scramble turn does not invalidate the previous completed solve', () => {
-  const { engine, turn } = create();
-  turn('R'); turn('U2'); turn('U2'); turn("R'");
-  engine.prepare('F L2');
-  turn('F');
-  engine.snapshot(SOLVED);
-  expect(engine.phase).toBe('recovery');
-  expect(engine.result?.status).toBe('complete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "scrambling", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R'); turn('U2'); turn('U2'); turn("R'");
+    engine.prepare('F L2');
+    turn('F');
+    engine.snapshot(SOLVED);
+    expect(engine.phase).toBe('recovery');
+    expect(engine.result?.status).toBe('complete');
+  });
 });
 
 test('preparation failure does not invalidate an already completed solve', () => {
-  const { engine, turn } = create();
-  turn('R'); turn('U2'); turn('U2'); turn("R'");
-  engine.fail('Scramble generation failed.', false);
-  expect(engine.phase).toBe('recovery');
-  expect(engine.result?.status).toBe('complete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Scramble generation failed.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: false },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    turn('R'); turn('U2'); turn('U2'); turn("R'");
+    engine.fail('Scramble generation failed.', false);
+    expect(engine.phase).toBe('recovery');
+    expect(engine.result?.status).toBe('complete');
+  });
 });
 
 test('arbitrary synchronized cube state requires a valid solving setup', () => {
@@ -831,10 +946,16 @@ test('arbitrary synchronized cube state requires a valid solving setup', () => {
 });
 
 test('turns during synchronization require a new snapshot', () => {
-  const { engine, turn } = create();
-  engine.connect('Other cube');
-  turn('R');
-  expect(engine.phase).toBe('recovery');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Cube turned before synchronization finished. Read its state again.", phase: "synchronizing", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, () => {
+    const { engine, turn } = create();
+    engine.connect('Other cube');
+    turn('R');
+    expect(engine.phase).toBe('recovery');
+  });
 });
 
 test('device clock fitting is used only for complete, consistent clock pairs', () => {

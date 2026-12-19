@@ -35,16 +35,16 @@ describe('buildChartHtml', () => {
 describe('createOptions - line charts', () => {
     test.each([false, true])('solve-number axes preserve numerical gaps and integer ticks in dark mode %s', isDark => {
         const options = createOptions(ChartType.Line, 'Solve Number', 'Seconds', false, true, false, isDark);
-        expect(options.scales!.x.type).toBe('linear');
-        expect(options.scales!.x.bounds).toBe('data');
-        expect(options.scales!.x.ticks!.precision).toBe(0);
+        expect(options.scales!["x"].type).toBe('linear');
+        expect(options.scales!["x"].bounds).toBe('data');
+        expect(options.scales!["x"].ticks!.precision).toBe(0);
     });
 
     test('labels both axes with the supplied names', () => {
         const options = createOptions(ChartType.Line, 'Solve #', 'Seconds', false);
-        expect(options.scales!.x.title!.text).toBe('Solve #');
-        expect(options.scales!.y.title!.text).toBe('Seconds');
-        expect(options.scales!.x.title!.display).toBe(true);
+        expect(options.scales!["x"].title!.text).toBe('Solve #');
+        expect(options.scales!["y"].title!.text).toBe('Seconds');
+        expect(options.scales!["x"].title!.display).toBe(true);
     });
 
     test('spans gaps and does not maintain aspect ratio', () => {
@@ -55,59 +55,59 @@ describe('createOptions - line charts', () => {
 
     test('uses a linear y axis by default', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', false);
-        expect(options.scales!.y.type).toBeUndefined();
+        expect(options.scales!["y"].type).toBeUndefined();
     });
 
     test('switches the y axis to logarithmic when requested', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', true);
-        expect(options.scales!.y.type).toBe('logarithmic');
+        expect(options.scales!["y"].type).toBe('logarithmic');
     });
 
     test('uses a timeseries x axis for date charts', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', false, true, true);
-        expect(options.scales!.x.type).toBe('timeseries');
-        expect(options.scales!.x.timeseries!.displayFormats.quarter).toBe('MMM yyyy');
+        expect(options.scales!["x"].type).toBe('timeseries');
+        expect(options.scales!["x"].timeseries!.displayFormats["quarter"]).toBe('MMM yyyy');
     });
 
     test('does not use a timeseries x axis for non-date charts', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', false, true, false);
-        expect(options.scales!.x.type).toBeUndefined();
+        expect(options.scales!["x"].type).toBeUndefined();
     });
 });
 
 describe('createOptions - bar charts', () => {
     test.each([false, true])('histogram axes display integer seconds and counts (logarithmic: %s)', useLogScale => {
         const options = createOptions(ChartType.Bar, 'Time (s)', 'Count', useLogScale, true, false, true);
-        const x = options.scales!.x.ticks!.callback!;
-        const y = options.scales!.y.ticks!.callback!;
+        const x = options.scales!["x"].ticks!.callback!;
+        const y = options.scales!["y"].ticks!.callback!;
         const labelScale = { getLabelForValue: () => '12' };
-        expect(x.call(labelScale, 0, 0, [])).toBe('12');
-        expect(y.call(labelScale, 3, 0, [])).toBe('3');
-        expect(y.call(labelScale, 0.5, 0, [])).toBe('');
-        expect(options.scales!.y.ticks!.precision).toBe(0);
+        expect(x.call(labelScale, 0)).toBe('12');
+        expect(y.call(labelScale, 3)).toBe('3');
+        expect(y.call(labelScale, 0.5)).toBe('');
+        expect(options.scales!["y"].ticks!.precision).toBe(0);
     });
 
     test('stacks both axes by default', () => {
         const options = createOptions(ChartType.Bar, 'Case', 'Seconds', false);
-        expect(options.scales!.x.stacked).toBe(true);
-        expect(options.scales!.y.stacked).toBe(true);
+        expect(options.scales!["x"].stacked).toBe(true);
+        expect(options.scales!["y"].stacked).toBe(true);
     });
 
     test('honors an explicit unstacked request', () => {
         const options = createOptions(ChartType.Bar, 'Case', 'Seconds', false, false);
-        expect(options.scales!.x.stacked).toBe(false);
-        expect(options.scales!.y.stacked).toBe(false);
+        expect(options.scales!["x"].stacked).toBe(false);
+        expect(options.scales!["y"].stacked).toBe(false);
     });
 
     test('rotates crowded x tick labels rather than dropping the axis', () => {
         const options = createOptions(ChartType.Bar, 'Case', 'Seconds', false);
-        expect(options.scales!.x.ticks!.autoSkip).toBe(true);
-        expect(options.scales!.x.ticks!.maxRotation).toBe(45);
+        expect(options.scales!["x"].ticks!.autoSkip).toBe(true);
+        expect(options.scales!["x"].ticks!.maxRotation).toBe(45);
     });
 
     test('switches the y axis to logarithmic when requested', () => {
         const options = createOptions(ChartType.Bar, 'x', 'y', true);
-        expect(options.scales!.y.type).toBe('logarithmic');
+        expect(options.scales!["y"].type).toBe('logarithmic');
     });
 });
 
@@ -144,21 +144,21 @@ describe('createOptions - dark theme', () => {
 
     test('preserves existing axis settings while recoloring', () => {
         const options = createOptions(ChartType.Line, 'Solve #', 'Seconds', true, true, false, true);
-        expect(options.scales!.x.title!.text).toBe('Solve #');
-        expect(options.scales!.y.type).toBe('logarithmic');
-        expect(options.scales!.y.title!.color).toBe(DARK_AXIS_COLORS.label);
+        expect(options.scales!["x"].title!.text).toBe('Solve #');
+        expect(options.scales!["y"].type).toBe('logarithmic');
+        expect(options.scales!["y"].title!.color).toBe(DARK_AXIS_COLORS.label);
     });
 
     test('preserves existing bar tick settings while recoloring', () => {
         const options = createOptions(ChartType.Bar, 'x', 'y', false, true, false, true);
-        expect(options.scales!.x.ticks!.maxRotation).toBe(45);
-        expect(options.scales!.x.ticks!.color).toBe(DARK_AXIS_COLORS.label);
-        expect(options.scales!.x.stacked).toBe(true);
+        expect(options.scales!["x"].ticks!.maxRotation).toBe(45);
+        expect(options.scales!["x"].ticks!.color).toBe(DARK_AXIS_COLORS.label);
+        expect(options.scales!["x"].stacked).toBe(true);
     });
 
     test('leaves axes untouched in light mode', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', false, true, false, false);
-        expect(options.scales!.x.grid).toBeUndefined();
-        expect(options.scales!.x.ticks).toBeUndefined();
+        expect(options.scales!["x"].grid).toBeUndefined();
+        expect(options.scales!["x"].ticks).toBeUndefined();
     });
 });

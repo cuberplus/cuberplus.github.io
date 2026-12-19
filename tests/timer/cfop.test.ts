@@ -19,7 +19,7 @@ test('cubie normalization agrees with sticker relabeling in every cube orientati
   for (const tilt of ['', 'x', 'x2', "x'", 'z', "z'"]) for (const spin of ['', 'y', 'y2', "y'"]) {
     for (const setup of [scramble, "r U M' F2 x R", "S U2 L D' z'"]) {
       const pattern = cube.solved().applyAlg(setup), rotation = `${tilt} ${spin}`;
-      const turned = pattern.applyAlg(rotation), centers = turned.patternData.CENTERS.pieces;
+      const turned = pattern.applyAlg(rotation), centers = turned.patternData["CENTERS"].pieces;
       const expected = cube.parse([...cube.facelets(turned)].map((face, i) => i % 9 === 4 ? 'URFDLB'[Math.floor(i / 9)] :
         'ULFRBD'[centers.indexOf('ULFRBD'.indexOf(face))]).join(''));
       expect(normalized(cube, pattern, rotation).patternData).toEqual(expected.patternData);
@@ -66,7 +66,7 @@ const pairs = (facelets: string) => slots.map(indices => indices.every(i => face
 const state = (solve: Solve) => cube.parse(solve.startFacelets).applyAlg(solve.moves.map(move => move.move).join(' '));
 
 test.each(['', 'x2', 'z', "z'", 'x', "x'"])('detects all seven milestones on the first cross face in rotated frame "%s"', rotation => {
-  const centers = cube.solved().applyAlg(rotation).patternData.CENTERS.pieces;
+  const centers = cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces;
   const remap = (alg: string) => alg.split(/\s+/).map(move => 'ULFRBD'[centers.indexOf('ULFRBD'.indexOf(move[0]))] + move.slice(1)).join(' ');
   const solve = recording(remap(scramble)), face = 'URFDLB'.indexOf(remap('D'));
   expect(analyzeCFOP(solve, cube)).toEqual({ cross: null, ends: [], cases: [], pairs: [] });
@@ -115,8 +115,8 @@ test.each(['', 'x2', 'z', "z'", 'x', "x'"])('pair identity, normalized notation 
     expect(order.every(corner => corner !== null)).toBe(true);
     expect(new Set(order).size).toBe(4);
     const rotation = cfopRotation(cube, cross, order[0]), oriented = cube.solved().applyAlg(rotation);
-    expect(oriented.patternData.CENTERS.pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross!]));
-    expect(oriented.patternData.CORNERS.pieces[7]).toBe(order[0]);
+    expect(oriented.patternData["CENTERS"].pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross!]));
+    expect(oriented.patternData["CORNERS"].pieces[7]).toBe(order[0]);
     const moves = solve.moves.map(move => move.move), displayed = moves.map(cfopFrame(cube, rotation));
     for (let end = 0; end <= moves.length; end++) {
       expect(cube.parse(solve.startFacelets).applyAlg(rotation).applyAlg(displayed.slice(0, end).join(' ')).patternData)
@@ -204,7 +204,7 @@ test.each(caseStates)('recognizes %s %s with AUFs and all 24 calibrated frames',
     for (const tilt of ['', 'x2', 'z', "z'", 'x', "x'"]) for (const spin of ['', 'y', 'y2', "y'"]) {
       const frame = cube.puzzle.algToTransformation(`${tilt} ${spin}`);
       const rotated = frame.invert().applyTransformation(state).applyTransformation(frame).toKPattern();
-      const cross = 'URFDLB'.indexOf('ULFRBD'[frame.transformationData.CENTERS.permutation.indexOf(5)]);
+      const cross = 'URFDLB'.indexOf('ULFRBD'[frame.transformationData["CENTERS"].permutation.indexOf(5)]);
       expect(recognizeCase(step, cube, cross, rotated, cube.solved())).toBe(id);
     }
   }
@@ -242,8 +242,8 @@ test('trapped pairs use the catalog and simultaneous completions expose all matc
   expect(simultaneous).toContain(' + ');
   for (const key of databaseCaseKeys('F2L', simultaneous)) expect(algorithms.some(entry => `${entry.category}-${entry.id}` === key)).toBe(true);
   const data = structuredClone(cube.solved().patternData);
-  [data.CORNERS.pieces[4], data.CORNERS.pieces[5]] = [5, 4];
-  [data.EDGES.pieces[8], data.EDGES.pieces[9]] = [9, 8];
+  [data["CORNERS"].pieces[4], data["CORNERS"].pieces[5]] = [5, 4];
+  [data["EDGES"].pieces[8], data["EDGES"].pieces[9]] = [9, 8];
   const before = new KPattern(cube.puzzle, data);
   const extraction = EXTRACT.find(alg => !pairs(cube.facelets(cube.solved().applyAlg(alg)))[1])!;
   const trapped = recognizeCase(4, cube, 3, before, cube.solved().applyAlg(extraction));

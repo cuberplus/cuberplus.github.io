@@ -4,14 +4,21 @@ import { loadCube } from '../../timer/src/Core/puzzle';
 import { normalized, recognizeCase } from '../../timer/src/Analysis/cases';
 import { algorithmMatcher, cubeRotations } from '../../timer/src/Analysis/algorithmMatching';
 import { validateUserAlgorithm } from '../../timer/src/Analysis/favoriteAlgorithms';
-import type { KPattern } from 'cubing/kpuzzle';
+import type { KPattern, KTransformation } from 'cubing/kpuzzle';
 import generated from '../../src/database/otherF2l.json';
 import solutions from '../../src/database/f2lSolutions.json';
 import { CORNER_MOVES, EDGE_MOVES, applyMoves, inverseMoves, parseAlgorithm, solvedCube } from '../../scrambler/src/cube/cube';
 
-const cube = await loadCube(), matcher = algorithmMatcher(cube);
-const frames = cubeRotations.map(rotation => cube.puzzle.algToTransformation(rotation));
-const rotations = frames.map(frame => frame.toKPattern().patternData.CENTERS.pieces);
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let matcher: ReturnType<typeof algorithmMatcher>;
+let frames: KTransformation[];
+let rotations: number[][];
+beforeAll(async () => {
+  cube = await loadCube();
+  matcher = algorithmMatcher(cube);
+  frames = cubeRotations.map(rotation => cube.puzzle.algToTransformation(rotation));
+  rotations = frames.map(frame => frame.toKPattern().patternData["CENTERS"].pieces);
+});
 const pairEdges = [8, 9, 11, 10], others = algorithms.filter(entry => entry.category === 'OF2L');
 const featuredCases = algorithms.filter(entry => entry.featured);
 const before = (entry: AlgorithmCase) => cube.parse(images[`${entry.category}-${entry.id}` as keyof typeof images].facelets);
@@ -20,7 +27,7 @@ const solved = (pattern: KPattern, orbit: string, index: number) =>
 const pairSolved = (pattern: KPattern, pair: number) => solved(pattern, 'CORNERS', pair) && solved(pattern, 'EDGES', pairEdges[pair - 4]);
 function targetState(entry: AlgorithmCase): string {
   const pair = entry.pair ?? 4;
-  const yaw = ['', 'y', 'y2', "y'"].find(yaw => cube.solved().applyAlg(yaw).patternData.CORNERS.pieces[4] === pair)!;
+  const yaw = ['', 'y', 'y2', "y'"].find(yaw => cube.solved().applyAlg(yaw).patternData["CORNERS"].pieces[4] === pair)!;
   const pattern = normalized(cube, before(entry), yaw);
   return ['', 'U', 'U2', "U'"].map(auf => {
     const { CORNERS: c, EDGES: e } = pattern.applyAlg(auf).patternData, corner = c.pieces.indexOf(4), edge = e.pieces.indexOf(8);
@@ -110,7 +117,7 @@ test.each(featuredCases)('$category $id is recognized from its target state, inc
   })).toBe(true);
   for (const frame of frames) {
     const rotate = (pattern: KPattern) => frame.invert().applyTransformation(pattern.experimentalToTransformation()!).applyTransformation(frame).toKPattern();
-    const cross = 'URFDLB'.indexOf('ULFRBD'[frame.transformationData.CENTERS.permutation.indexOf(5)]);
+    const cross = 'URFDLB'.indexOf('ULFRBD'[frame.transformationData["CENTERS"].permutation.indexOf(5)]);
     expect(new Set(databaseCaseKeys('F2L', recognizeCase(1, cube, cross, rotate(start), rotate(end))))).toEqual(new Set(keys));
   }
 });

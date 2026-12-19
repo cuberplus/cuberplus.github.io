@@ -4,7 +4,10 @@ import { analyzeTPS } from '../../timer/src/Analysis/tps';
 import { analyzeCFOP } from '../../timer/src/Analysis/cfop';
 import { CrossColor, MethodName, StepName } from '../../smartcubeanalyzer/src/Models/Types';
 
-const cube = await loadCube();
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 function recording(moves: string[], times: number[], duration = times.at(-1) ?? 0): Solve {
   return {
     version: 1, id: 'tps', session: 'Test', createdAt: '2026-11-26T12:00:00Z', device: 'Test',

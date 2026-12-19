@@ -14,15 +14,19 @@ import { join } from 'node:path';
 import type { DataProgress } from '../../shared/workers/dataTasks';
 import { FLUENCY_VERSION, hasCurrentFluency } from '../../shared/statistics/fluency';
 
-const cube = await loadCube();
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 const cubeast = 'id,date,dnf,time,solving_method,session_name,step_0_name,step_0_time,step_0_recognition_time,step_0_execution_time,step_0_slice_turns,step_0_moves\r\nsame,2026-01-01 12:00:00 UTC,false,12000,CFOP,Practice,Cross,1000,200,800,4,"R U R\' U\'"\r\n';
 const acubemy = 'solve_id,date,total_time,analysis_type\nsame,2026-01-02T12:00:00Z,14000,CFOP\n';
 const file = (name: string, text: string) => ({ name, text: async () => text }) as File;
-const native: Solve = {
+let native: Solve;
+beforeAll(() => { native = {
   version: 1, id: 'native', createdAt: '2026-01-03T12:00:00.000Z', session: 'Default', device: 'Test',
   scramble: 'R', startFacelets: cube.facelets(cube.solved().applyAlg('R')), duration: 1000, status: 'complete',
   timingBasis: 'host', reason: '', moves: [{ move: "R'", elapsed: 1000, hostTime: 1000, localTimestamp: 1000, cubeTimestamp: null }],
-};
+}; });
 beforeEach(() => {
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
   Object.defineProperty(globalThis, 'structuredClone', { configurable: true, value: <T>(value: T): T => deserialize(serialize(value)) as T });

@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, expect, test } from '@jest/globals';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ChartCard, buildChartHtml } from '../../smartcubeanalyzer/src/Charts/ChartHelpers';

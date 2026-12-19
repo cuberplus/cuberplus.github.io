@@ -73,7 +73,7 @@ test('all twenty-four color frames preserve center-relative answers and mapped t
     expect(names[centers[0] as keyof typeof names]).toBe(topColor);
     expect(names[centers[2] as keyof typeof names]).toBe(frontColor);
     const canonical = cube.parse(card.facelets);
-    const rendered = frame.applyTransformation(canonical.experimentalToTransformation());
+    const rendered = frame.applyTransformation((canonical.experimentalToTransformation())!);
     expect(card.oriented).toBe(canonical.patternData['EDGES'].orientation[card.position] === 0);
     expect(rendered.patternData['EDGES'].pieces[card.position]).toBe(frame.patternData['EDGES'].pieces[card.edge]);
     for (const orbit of ['EDGES', 'CORNERS']) for (let slot = 4; slot < rendered.patternData[orbit].pieces.length; slot++)

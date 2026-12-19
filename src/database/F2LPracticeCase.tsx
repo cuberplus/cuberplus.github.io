@@ -23,9 +23,9 @@ export function F2LPracticeCase({ caseName, solve, openCase }: { caseName: strin
     }).catch(() => { if (active) setImages([]); });
     return () => { active = false; };
   }, [solve, caseName]);
-  return <div className="algo-f2l-images">{solve ? images?.map((image, index) => {
+  return <div className="algo-f2l-images">{solve ? images?.map(({ key, ...image }, index) => {
     const diagram = <CaseDiagram category="F2L" id={caseName} pair={4} algorithm="" {...image} />;
-    return image.key ? <button key={index} type="button" className="algo-case-link btn btn-link" aria-label={image.key} onClick={() => openCase(image.key!)}>{diagram}</button>
+    return key ? <button key={index} type="button" className="algo-case-link btn btn-link" aria-label={key} onClick={() => openCase(key)}>{diagram}</button>
       : <span key={index} className="algo-case-link">{diagram}</span>;
   }) : databaseCaseKeys('F2L', caseName).map(key => {
     const entry = algorithms.find(entry => `${entry.category}-${entry.id}` === key);

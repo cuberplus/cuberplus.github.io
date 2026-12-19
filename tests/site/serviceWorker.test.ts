@@ -79,6 +79,13 @@ test('activation retains previous chunks for other open tabs and never deletes u
   expect(single.caches.delete).toHaveBeenCalledWith('cuberplus-old');
   expect(single.scope.clients.claim).toHaveBeenCalled();
 });
+test.each(['/assets/aurora.webp', '/assets/pixel-font.ttf'])('precache entry %s works offline regardless of its extension', async path => {
+  const app = worker(1, ['/index.html', path]);
+  app.entries.set(path, new Response('cached asset'));
+  app.fetch.mockRejectedValue(new Error('Offline'));
+  expect(await (await app.fire('fetch', { request: app.request(path, 'cors') }))!.text()).toBe('cached asset');
+  expect(app.fetch).not.toHaveBeenCalled();
+});
 test('preloaded static modules work offline when the server varies its response by Origin', async () => {
   const app = worker();
   app.cache.match.mockImplementation(async (request, options) => {

@@ -1,3 +1,40 @@
+# Commit messages
+
+Every commit subject must use the format `Release 1.X.YY: <changes>`.
+Replace `1.X.YY` with the actual application version and `<changes>` with a short,
+accurate summary of the changes actually made in that commit.
+
+# Strong typing
+
+All new code files must be strongly typed wherever possible. Prefer TypeScript
+(`.ts`/`.tsx`) for application code, tests, scripts, and configuration whenever
+the runtime and tooling support it. Model known structures with precise types
+rather than `any` or loosely typed dictionaries. When tooling requires
+JavaScript, use precise JSDoc types and enable type checking wherever supported.
+
+Explicit `any` is forbidden, including in tests and mocks. Keep tests and mocks
+included in TypeScript checking.
+
+# Warnings
+
+Never suppress warnings. Investigate and resolve every warning encountered at
+its source, including pre-existing and dependency warnings. Do not consider a
+task complete while unexpected warnings remain. Rerun the affected checks to
+verify that the underlying causes are fixed.
+
+Warnings must fail lint, builds, scripts, tests, and browser runtime checks.
+Do not hide output, downgrade warnings, skip or delete tests, raise warning or
+timing limits, or relax configuration merely to obtain a passing result.
+Never add diagnostic suppressions: no lint/type-check disable comments, Node
+warning-disable flags or environment variables, muted build loggers, console
+warning/error mocks, or runtime error filters.
+
+Tests that deliberately exercise a diagnostic must assert it explicitly.
+Use `expectDiagnostics` for intentional test diagnostics; it preserves output
+and asserts exact counts and messages. Never use it to excuse warnings from
+normal successful behavior. Keep the immutable warning handlers and their
+bypass-regression tests enabled in CI.
+
 # Screenshots
 
 ## Explanatory text
@@ -33,9 +70,9 @@ finishing. Refresh only the tools requested; preserve other approved previews.
   area, not the upload controls or fastest-solves table. Load a full dataset
   such as Dev Solves and verify at least 2,500 contributing solves after
   filtering. Set the sliding window to at least 2,500 too, so windowed charts
-  meet the same requirement. Dismiss warnings, close menus, and wait for chart
+  meet the same requirement. Resolve warnings, close menus, and wait for chart
   computation and animations to finish.
 
 Do not generate these two previews from the small fixtures in
-`tests/browser/check-solve-workflows.mjs`. Its screenshot mode is only suitable for
+`tests/browser/check-solve-workflows.mts`. Its screenshot mode is only suitable for
 Scrambler and Database.

@@ -46,7 +46,7 @@ test('custom trainings mix categories, renaming keeps identity, and a new same-n
   fireEvent.change(screen.getByLabelText('Training name'), { target: { value: 'Mixed practice' } });
   for (const category of ['F2L', 'OLL', 'PLL']) {
     fireEvent.click(screen.getByText(`${category} cases (0 selected)`));
-    fireEvent.click(screen.getByRole('checkbox', { name: `${category} ${category === 'PLL' ? 'T' : '1'}`, exact: true }));
+    fireEvent.click(screen.getByRole('checkbox', { name: `${category} ${category === 'PLL' ? 'T' : '1'}` }));
   }
   fireEvent.click(screen.getByRole('button', { name: 'Save training' }));
   const key = 'cuberplus-trainer-custom-v1', [first] = JSON.parse(localStorage.getItem(key)!);
@@ -58,14 +58,14 @@ test('custom trainings mix categories, renaming keeps identity, and a new same-n
   fireEvent.click(screen.getByRole('button', { name: 'Create training' }));
   fireEvent.change(screen.getByLabelText('Training name'), { target: { value: 'Renamed' } });
   fireEvent.click(screen.getByText('PLL cases (0 selected)'));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'PLL T', exact: true }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'PLL T' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save training' }));
   expect(JSON.parse(localStorage.getItem(key)!)).toHaveLength(2);
 });
 test('mistake deep links open single-case mode and update an already mounted trainer', async () => {
   const view = render(<PageLocation.Provider value="/trainer/?case=OLL-27"><Trainer /></PageLocation.Provider>);
   expect(await screen.findByRole('heading', { name: /OLL 27 drill/ })).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Practice OLL 27', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Practice OLL 27' })).toBeNull();
   view.rerender(<PageLocation.Provider value="/trainer/?case=PLL-T"><Trainer /></PageLocation.Provider>);
   expect(await screen.findByRole('heading', { name: /PLL T drill/ })).toBeDefined();
   expect(screen.getByRole('option', { name: 'Use my own solution' })).toBeDefined();
@@ -77,7 +77,7 @@ test('single-case entry has no selection and collapsed groups; choosing a case i
   expect(view.container.querySelectorAll('.trainer-picker details[open]')).toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Start practice' })).toBeNull();
   fireEvent.click(screen.getByText('PLL cases (0 selected)'));
-  const choice = screen.getByRole('button', { name: 'Practice PLL T', exact: true });
+  const choice = screen.getByRole('button', { name: 'Practice PLL T' });
   choice.focus();
   expect(screen.queryByRole('heading', { name: /PLL T drill/ })).toBeNull();
   fireEvent.click(choice);
@@ -92,7 +92,7 @@ test('returning to the same mistake link restores its case after manually select
   await screen.findByRole('heading', { name: /OLL 27 drill/ });
   fireEvent.click(screen.getByRole('button', { name: 'Back to cases' }));
   fireEvent.click(screen.getByText('PLL cases (0 selected)'));
-  fireEvent.click(screen.getByRole('button', { name: 'Practice PLL T', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Practice PLL T' }));
   view.rerender(trainer(false, '/timer/'));
   view.rerender(trainer(true, '/trainer/?case=OLL-27'));
   expect(screen.getByRole('heading', { name: /OLL 27 drill/ })).toBeDefined();
@@ -103,7 +103,7 @@ test('Trainer shows Options only within a drill and keeps it last beside the tit
   const view = render(<Trainer />);
   await screen.findByRole('button', { name: 'PLL Blitz' });
   const actions = view.container.querySelector('.page-heading > .page-actions')!;
-  expect(screen.queryByRole('button', { name: 'Options', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Options' })).toBeNull();
   expect(actions.querySelector('[aria-label="Bluetooth cube setup"]')?.textContent).toContain('Cube');
   const setup = view.container.querySelector<HTMLDialogElement>('.cube-setup-dialog')!;
   expect(setup.open).toBe(false);
@@ -114,24 +114,24 @@ test('Trainer shows Options only within a drill and keeps it last beside the tit
   setup.open = false;
   fireEvent.click(screen.getByRole('button', { name: 'PLL Blitz' }));
   expect(actions.lastElementChild?.getAttribute('aria-label')).toBe('Options');
-  fireEvent.click(screen.getByRole('button', { name: 'Options', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Options' }));
   expect(view.container.querySelector<HTMLDialogElement>('.trainer-settings')!.open).toBe(true);
 });
 test('Options are scoped to flashcards, OLL/PLL Blitz and the chosen single case', async () => {
   render(<Trainer />);
-  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Options', exact: true }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Orientation Flashcards', exact: true }));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Orientation Flashcards' }));
   open();
-  const flashcards = screen.getByRole('dialog', { name: 'Orientation Flashcards options', exact: true });
+  const flashcards = screen.getByRole('dialog', { name: 'Orientation Flashcards options' });
   expect(within(flashcards).getByLabelText('Top color')).toBeDefined();
   expect(within(flashcards).queryByRole('checkbox', { name: 'Random pre-AUF' })).toBeNull();
   expect(within(flashcards).queryByLabelText('Cross color')).toBeNull();
   fireEvent.click(within(flashcards).getByRole('button', { name: 'Close options' }));
   fireEvent.click(screen.getByRole('button', { name: 'Back to drills' }));
   for (const kind of ['PLL', 'OLL']) {
-    fireEvent.click(screen.getByRole('button', { name: `${kind} Blitz`, exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: `${kind} Blitz` }));
     open();
-    const dialog = screen.getByRole('dialog', { name: `${kind} Blitz options`, exact: true });
+    const dialog = screen.getByRole('dialog', { name: `${kind} Blitz options` });
     expect(!!within(dialog).queryByRole('checkbox', { name: /Hide PLL/ })).toBe(kind === 'OLL');
     expect(within(dialog).queryByLabelText('Cube state')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close options' }));
@@ -139,9 +139,9 @@ test('Options are scoped to flashcards, OLL/PLL Blitz and the chosen single case
   }
   fireEvent.click(screen.getByRole('button', { name: 'Single-case drill' }));
   fireEvent.click(screen.getByText('PLL cases (0 selected)'));
-  fireEvent.click(screen.getByRole('button', { name: 'Practice PLL T', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Practice PLL T' }));
   open();
-  const practice = screen.getByRole('dialog', { name: /options$/, exact: false });
+  const practice = screen.getByRole('dialog', { name: /options$/ });
   expect(within(practice).getByRole('checkbox', { name: 'Random pre-AUF' })).toBeDefined();
   expect(within(practice).queryByRole('checkbox', { name: /Hide PLL/ })).toBeNull();
   expect(within(practice).queryByLabelText('Cube state')).toBeNull();
@@ -159,7 +159,7 @@ test('mistake practice timings sort raw durations and dates, keep DNF last ascen
   const values = (column: number) => Array.from(table.querySelectorAll('tbody tr'), row => row.children[column].textContent);
   expect(rows).toHaveLength(3);
   expect(table.querySelectorAll('th button')).toHaveLength(5);
-  const recognition = within(table).getByRole('button', { name: 'Recognition', exact: true });
+  const recognition = within(table).getByRole('button', { name: 'Recognition' });
   recognition.focus(); fireEvent.click(recognition);
   expect(values(1)).toEqual(['2.00s', '9.00s', '11.00s']);
   expect(document.activeElement).toBe(recognition);
@@ -167,11 +167,11 @@ test('mistake practice timings sort raw durations and dates, keep DNF last ascen
   expect(Array.from(table.querySelectorAll('tbody tr'))).toEqual([rows[1], rows[0], rows[2]]);
   fireEvent.click(recognition);
   expect(values(1)).toEqual(['11.00s', '9.00s', '2.00s']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Execution', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Execution' }));
   expect(values(2)).toEqual(['0.50s', '1.00s', '10.00s']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Result', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Result' }));
   expect(values(3)).toEqual(['12.00s', '19.00s', 'DNF']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Date', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Date' }));
   expect(Array.from(table.querySelectorAll('time'), time => time.dateTime)).toEqual([saved[1].date, saved[2].date, saved[0].date]);
   expect(table.querySelectorAll('th[aria-sort]')).toHaveLength(1);
   expect(table.querySelector('th[aria-sort]')?.getAttribute('aria-sort')).toBe('ascending');
@@ -217,10 +217,9 @@ test.each([
     tick() {}, elapsed: () => 0, result: () => completed,
   };
   jest.mocked(Blitz).mockImplementation(() => drill as unknown as Blitz);
-  const consoleErrors = jest.spyOn(console, 'error');
   const view = render(<Trainer />);
-  fireEvent.click(await screen.findByRole('button', { name: `${kind} Blitz`, exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: `${kind} Blitz` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz' }));
   act(() => receive({ type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null }));
   expect(!!screen.queryByRole('article', { name: `${kind} Blitz personal best` })).toBe(pb);
   expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
@@ -262,7 +261,6 @@ test.each([
     expect(stored.some(run => run.id === 'new-run')).toBe(true);
     expect(screen.queryByRole('region', { name: 'Blitz result' })).toBeNull();
   }
-  expect(consoleErrors.mock.calls.filter(([message]) => String(message).includes('Encountered two children with the same key'))).toEqual([]);
 });
 test('deleting one history entry preserves the other drill and updates the best', async () => {
   jest.mocked(deleteBlitzRun).mockReturnValue(runs.filter(run => run.id !== 'pll-best'));
@@ -298,9 +296,9 @@ test('deleting the notified PB from its details removes every view and resets th
   };
   jest.mocked(Blitz).mockImplementation(() => drill as unknown as Blitz);
   render(<Trainer />);
-  fireEvent.click(await screen.findByRole('button', { name: 'PLL Blitz', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: 'PLL Blitz' }));
   const finish = () => act(() => receive({ type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null }));
-  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz' }));
   finish();
   const notice = screen.getByRole('article', { name: 'PLL Blitz personal best' });
   fireEvent.click(within(notice).getByRole('button', { name: /View Blitz details/ }));
@@ -310,7 +308,7 @@ test('deleting the notified PB from its details removes every view and resets th
   expect(screen.queryByRole('region', { name: 'Blitz result' })).toBeNull();
   expect(screen.queryByRole('article', { name: 'PLL Blitz personal best' })).toBeNull();
   completed = { ...completed, id: 'replacement-pb', milliseconds: 7500 };
-  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Blitz' }));
   finish();
   expect(screen.getByRole('article', { name: 'PLL Blitz personal best' }).textContent).toContain('7.50s');
 });
@@ -383,7 +381,7 @@ test('disconnecting does not add a redundant status message below the trainer', 
   let receive: (event: CubeEvent) => void = () => {};
   jest.mocked(cubeConnection.onEvent).mockImplementationOnce(listener => { receive = listener; return () => {}; });
   render(<Trainer />);
-  await screen.findByRole('button', { name: 'Orientation Flashcards', exact: true });
+  await screen.findByRole('button', { name: 'Orientation Flashcards' });
   act(() => receive({ type: 'DISCONNECT', timestamp: performance.now() }));
   expect(screen.queryByText('Cube disconnected.', { exact: true })).toBeNull();
 });

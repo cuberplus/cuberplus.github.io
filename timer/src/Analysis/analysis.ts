@@ -13,10 +13,10 @@ import { completedF2LCross } from '../../../shared/cube/f2l';
 import { COLORS } from '../../../scrambler/src/cube/cube';
 import { comparePairs, solvePairChoices } from './f2lSuggestions';
 import { FLUENCY_VERSION, fluencyScores, hasCurrentFluency, hasFluencyData } from '../../../shared/statistics/fluency';
+import { ANALYSIS_VERSION, analysisKey } from './analysisIdentity';
+export { ANALYSIS_VERSION, analysisKey } from './analysisIdentity';
 
-export const ANALYSIS_VERSION = 7;
 const dirty = new WeakSet<Solve>();
-export const analysisKey = (solve: Solve) => JSON.stringify([cfopKey(solve), solve.penalty, solve.duration, solve.session, solve.inspection, solve.createdAt, solve.timingBasis]);
 const serialize = ({ date, endDate, ...data }: Analysis): NonNullable<Solve['imported']> => {
   Reflect.deleteProperty(data, 'revision');
   return { ...data, recording: undefined, date: date.toISOString(), endDate: endDate?.toISOString() };

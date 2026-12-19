@@ -1,13 +1,17 @@
 /** @jest-environment jsdom */
 import { beforeEach, expect, jest, test } from '@jest/globals';
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import type { SmartCubeConnection, SmartCubeEvent } from 'smartcube-web-bluetooth';
 
 let receive: (event: SmartCubeEvent) => void;
 const connect = jest.fn<(mac: string, event: (event: SmartCubeEvent) => void, ready: (connection: SmartCubeConnection) => void, status: (message: string) => void, name?: string) => Promise<void>>();
 const disconnect = jest.fn<() => Promise<void>>().mockResolvedValue();
 const calibrate = jest.fn<() => Promise<void>>().mockResolvedValue(), refresh = jest.fn<() => Promise<void>>().mockResolvedValue();
-await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class { connect = connect; disconnect = disconnect; calibrate = calibrate; refresh = refresh; } }));
-const { CubeConnection } = await import('../../shared/cube/connection');
+jest.doMock('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class { connect = connect; disconnect = disconnect; calibrate = calibrate; refresh = refresh; } }));
+let CubeConnection: (typeof import('../../shared/cube/connection'))["CubeConnection"];
+beforeAll(async () => {
+  ({ CubeConnection } = jest.requireActual<typeof import('../../shared/cube/connection')>('../../shared/cube/connection'));
+});
 const device = { deviceName: 'GAN Test', deviceMAC: 'AA:BB:CC:DD:EE:FF' } as SmartCubeConnection;
 beforeEach(() => {
   localStorage.clear(); disconnect.mockClear(); calibrate.mockClear(); refresh.mockClear();
@@ -28,12 +32,17 @@ test('the exact recalibration gesture aborts listeners before resetting and decl
   expect(service.getSnapshot().status).toBe('Cube recalibrated as solved.');
 });
 test('duplicate packets cannot complete the gesture and gaps reset its prefix', async () => {
-  const service = new CubeConnection(); await service.connect();
-  receive(turn('R', 1)); receive(turn("R'", 2)); receive(turn('R', 1)); receive(turn("R'", 2));
-  receive(turn('R', 3)); receive(turn("R'", 4)); receive(turn("R'", 4));
-  expect(calibrate).not.toHaveBeenCalled();
-  receive(turn('R', 7)); receive(turn("R'", 8));
-  expect(calibrate).not.toHaveBeenCalled();
+  await expectDiagnostics({ warn: [
+    ['[Timer Bluetooth] Move counter gap or reset', { device: 'GAN Test', previousSerial: 2, serial: 1, distance: 255, move: 'R' }],
+    ['[Timer Bluetooth] Move counter gap or reset', { device: 'GAN Test', previousSerial: 4, serial: 7, distance: 3, move: 'R' }],
+  ] }, async () => {
+    const service = new CubeConnection(); await service.connect();
+    receive(turn('R', 1)); receive(turn("R'", 2)); receive(turn('R', 1)); receive(turn("R'", 2));
+    receive(turn('R', 3)); receive(turn("R'", 4)); receive(turn("R'", 4));
+    expect(calibrate).not.toHaveBeenCalled();
+    receive(turn('R', 7)); receive(turn("R'", 8));
+    expect(calibrate).not.toHaveBeenCalled();
+  });
 });
 test('manual state reading and calibration share the hardware path and report reset failures', async () => {
   const service = new CubeConnection(), listener = jest.fn();

@@ -4,12 +4,36 @@ import { fileURLToPath } from 'node:url';
 import { extname, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { defineConfig, loadEnv, transformWithEsbuild } from 'vite';
+import { createLogger, defineConfig, loadEnv, transformWithEsbuild, type Plugin as VitePlugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'postcss';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const gridStyles = createRequire(import.meta.url).resolve('react-data-grid/lib/styles.css');
+const logger = createLogger();
+function failBuildWarning(message: string): never {
+  console.warn(message);
+  throw new Error(message);
+}
+logger.warn = logger.warnOnce = failBuildWarning;
+const solverWasm = (failOnWarnings = false): VitePlugin => ({
+  name: 'cuberplus-solver-wasm',
+  onLog: failOnWarnings ? (level, log) => {
+    if (level === 'warn') failBuildWarning(log.message);
+  } : undefined,
+  transform(code, id) {
+    if (!/[/\\]twips_wasm_bg-[^/\\]+\.js$/.test(id)) return;
+    const encoded = code.match(/__toBinary\("([A-Za-z0-9+/=]+)"\)/);
+    if (!encoded) throw new Error('The solver WebAssembly format changed.');
+    const reference = this.emitFile({ type: 'asset', name: 'twips-solver.wasm', source: Buffer.from(encoded[1], 'base64') });
+    return {
+      code: `const response = await fetch(import.meta.ROLLUP_FILE_URL_${reference});
+if (!response.ok) throw new Error('Could not load solver WebAssembly: ' + response.status);
+export default new Uint8Array(await response.arrayBuffer());`,
+      map: null,
+    };
+  },
+});
 const classicScript = async (file: string) => (await transformWithEsbuild(
   readFileSync(resolve(root, file), 'utf8'), file, { loader: 'ts', format: 'iife' })).code;
 const scopeStyles: Plugin = {
@@ -30,12 +54,13 @@ const scopeStyles: Plugin = {
 };
 
 export default defineConfig(({ mode }) => ({
+  customLogger: logger,
   define: {
     __GOOGLE_CLIENT_ID__: JSON.stringify(loadEnv(mode, root)['VITE_GOOGLE_CLIENT_ID'] ?? ''),
     __GOOGLE_DRIVE_API_KEY__: JSON.stringify(loadEnv(mode, root)['VITE_GOOGLE_DRIVE_API_KEY'] ?? ''),
     __MICROSOFT_CLIENT_ID__: JSON.stringify(loadEnv(mode, root)['VITE_MICROSOFT_CLIENT_ID'] ?? ''),
   },
-  plugins: [react({ exclude: /[/\\](?:Helpers|cube)[/\\]/ }), {
+  plugins: [solverWasm(), react({ exclude: /[/\\](?:Helpers|cube)[/\\]/ }), {
     name: 'cuberplus-pages-and-offline',
     transformIndexHtml: {
       order: 'pre',
@@ -102,13 +127,18 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: 'build', target: 'es2022', modulePreload: false,
     rollupOptions: {
+      onwarn(warning) { failBuildWarning(warning.message); },
       input: { main: resolve(root, 'index.html'), auth: resolve(root, 'auth-callback.html') },
       // Keep the solver worker DOM-free and the shared preload helper independent of the cube runtime.
       output: {
         manualChunks: id => id.includes('vite/preload-helper') ? 'preload-helper' :
-          /[/\\]cubing[/\\]dist[/\\]lib[/\\]cubing[/\\](alg|kpuzzle|puzzles|scramble|search)[/\\]index\.js$/.test(id) ? 'cubing-core' : undefined,
+          /[/\\]cubing[/\\]dist[/\\]lib[/\\]cubing[/\\](alg|kpuzzle|puzzles|scramble|search)[/\\]index\.js$/.test(id) ? 'cubing-core' :
+          /[/\\]node_modules[/\\](?:react|react-dom|scheduler)[/\\]/.test(id) ? 'react-runtime' :
+          /[/\\]node_modules[/\\]three[/\\]/.test(id) ? 'three-runtime' :
+          /[/\\]node_modules[/\\](?:react-datepicker|date-fns)[/\\]/.test(id) ? 'datepicker-runtime' :
+          /[/\\]node_modules[/\\](?:react-bootstrap|@restart|dom-helpers)[/\\]/.test(id) ? 'bootstrap-runtime' : undefined,
       },
     },
   },
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [solverWasm(true)] },
 }));

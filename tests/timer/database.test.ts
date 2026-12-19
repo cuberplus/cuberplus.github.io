@@ -24,7 +24,7 @@ test.each(['F2L', 'OLL', 'PLL'] as const)('manual %s algorithms reject the wrong
 test.each(options.filter(entry => entry.category === 'Patterns'))('Patterns $id: $algorithm creates the original pictured target', entry => {
   const expected = caseImages[`Patterns-${entry.id}` as keyof typeof caseImages].facelets;
   expect(cube.facelets(cube.solved().applyAlg(entry.algorithm))).toBe(expected);
-  expect(cube.solved().applyAlg(entry.algorithm).patternData.CENTERS.pieces).toEqual(cube.solved().patternData.CENTERS.pieces);
+  expect(cube.solved().applyAlg(entry.algorithm).patternData["CENTERS"].pieces).toEqual(cube.solved().patternData["CENTERS"].pieces);
   expect(validateUserAlgorithm(algorithms.find(item => item.category === 'Patterns' && item.id === entry.id)!, entry.algorithm, cube)).toBe(entry.algorithm);
 });
 const f2lIndices = [...Array(54).keys()].filter(i => i >= 27 && i < 36 || i >= 9 && Math.floor(i / 9) !== 3 && i % 9 >= 3);
@@ -47,7 +47,7 @@ test('database retains every recognized case and includes all advanced F2L varia
 
 test.each(options.filter(entry => entry.category === 'F2L' || entry.category === 'OLL' || entry.category === 'PLL'))('$category $id: $algorithm matches its case and solves independent case states', entry => {
   const before = casePattern(cube, entry.algorithm);
-  expect(before.patternData.CENTERS.pieces).toEqual(cube.solved().patternData.CENTERS.pieces);
+  expect(before.patternData["CENTERS"].pieces).toEqual(cube.solved().patternData["CENTERS"].pieces);
   expect(recognizeCase(entry.category === 'F2L' ? 4 : entry.category === 'OLL' ? 5 : 6,
     cube, 3, before, cube.solved())).toBe(entry.id);
   expect(cube.isSolved(before.applyAlg(entry.algorithm))).toBe(true);
@@ -59,9 +59,9 @@ test.each(options.filter(entry => entry.category === 'F2L' || entry.category ===
     const frame = cube.puzzle.algToTransformation(yaw);
     const aligned = fixture.applyTransformation(frame).applyAlg(auf);
     const end = aligned.applyAlg(entry.algorithm);
-    const centers = end.patternData.CENTERS.pieces;
+    const centers = end.patternData["CENTERS"].pieces;
     const restore = ['', 'x', 'x2', "x'", 'z', "z'"].flatMap(tilt => ['', 'y', 'y2', "y'"].map(spin => `${tilt} ${spin}`))
-      .find(rotation => cube.solved().applyAlg(rotation).patternData.CENTERS.pieces.every((piece, i) => piece === centers[i]))!;
+      .find(rotation => cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces.every((piece, i) => piece === centers[i]))!;
     return target(entry.category, cube.facelets(end.applyTransformation(cube.puzzle.algToTransformation(restore).invert())));
   }));
   expect(solutions).toContain(true);
@@ -72,9 +72,9 @@ test.each(options.filter(entry => entry.category === 'AF2L'))('AF2L $id: $algori
   expect(() => validateUserAlgorithm(entry, 'R', cube)).toThrow('does not solve');
   const before = cube.parse(images.find(image => image.category === 'AF2L' && image.id === entry.id)!.facelets);
   expect(cube.equals(before, cube.solved().applyAlg(entry.setup!))).toBe(true);
-  const raw = before.applyAlg(entry.algorithm), centers = raw.patternData.CENTERS.pieces;
+  const raw = before.applyAlg(entry.algorithm), centers = raw.patternData["CENTERS"].pieces;
   const restore = ['', 'x', 'x2', "x'", 'z', "z'"].flatMap(tilt => ['', 'y', 'y2', "y'"].map(yaw => `${tilt} ${yaw}`))
-    .find(rotation => cube.solved().applyAlg(rotation).patternData.CENTERS.pieces.every((piece, i) => piece === centers[i]))!;
+    .find(rotation => cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces.every((piece, i) => piece === centers[i]))!;
   const after = raw.applyTransformation(cube.puzzle.algToTransformation(restore).invert());
   const solved = (pattern: typeof before, orbit: 'EDGES' | 'CORNERS', position: number) =>
     pattern.patternData[orbit].pieces[position] === position && pattern.patternData[orbit].orientation[position] === 0;

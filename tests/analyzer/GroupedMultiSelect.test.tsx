@@ -8,7 +8,6 @@
  * must never quietly change which cases are selected.
  */
 import { describe, expect, jest, test } from '@jest/globals';
-import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Const } from '../../smartcubeanalyzer/src/Models/Constants';
 import { Option, OptionGroup } from '../../smartcubeanalyzer/src/Models/Types';

@@ -5,7 +5,10 @@ import { f2lPracticeImages } from '../../src/database/f2lPracticeImages';
 import { makeSolve, makeStep } from '../analyzer/testUtils';
 import { StepName } from '../../smartcubeanalyzer/src/Models/Types';
 
-const cube = await loadCube();
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 test('imported Cubeast numbering is resolved from the pair state instead of assumed to match the database', () => {
   const solves = parseCsv(readFileSync('smartcubeanalyzer/public/demo/cfop-small.csv', 'utf8'), ',');
   for (const [label, expected] of [['17', 'F2L-8'], ['20', 'F2L-14'], ['BR->FR 12', 'F2L-3'], ['BL->FR 93', 'AF2L-10']]) {

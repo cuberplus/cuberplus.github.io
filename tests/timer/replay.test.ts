@@ -18,20 +18,40 @@ import type { PieceSelection } from '../../timer/src/Analysis/f2lSuggestions';
 import { fluencyScores } from '../../shared/statistics/fluency';
 import { StepName } from '../../smartcubeanalyzer/src/Models/Types';
 import { makeCfopSteps, makeSolve } from '../analyzer/testUtils';
-await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {} }));
-const { cubeConnection } = await import('../../shared/cube/connection');
+jest.doMock('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {} }));
+let cubeConnection: (typeof import('../../shared/cube/connection'))["cubeConnection"];
+beforeAll(async () => {
+  ({ cubeConnection } = jest.requireActual<typeof import('../../shared/cube/connection')>('../../shared/cube/connection'));
+});
 let cubeReady = true, finishCube: (() => void) | undefined;
-await jest.unstable_mockModule('../../timer/src/Components/CubeView', () => ({
+jest.doMock('../../timer/src/Components/CubeView', () => ({
   CubeView: ({ facelets, cross, rotation, seekVersion, playback, highlight, ready }: { facelets: string; cross: number | null; rotation: string; seekVersion: number; playback: boolean; highlight?: PieceSelection; ready?: () => void }) => {
     useEffect(() => { finishCube = ready; if (cubeReady) ready?.(); }, [ready]);
     return createElement('div', { 'data-facelets': facelets, 'data-cross': cross, 'data-rotation': rotation, 'data-seek-version': seekVersion, 'data-playback': playback, 'data-highlight': JSON.stringify(highlight), 'aria-label': 'Replay cube' });
   },
 }));
-const { Replay } = await import('../../timer/src/Components/Replay');
-const { default: AnalyzerReplay } = await import('../../timer/src/Components/analyzer-replay');
-const { SolveMistakes } = await import('../../timer/src/Components/SolveMistakes');
-const { importSolveCSVs, importedAnalysis, previewSolve } = await import('../../timer/src/Data/csvImport');
-const cube = await loadCube();
+let Replay: (typeof import('../../timer/src/Components/Replay'))["Replay"];
+beforeAll(async () => {
+  ({ Replay } = jest.requireActual<typeof import('../../timer/src/Components/Replay')>('../../timer/src/Components/Replay'));
+});
+let AnalyzerReplay: (typeof import('../../timer/src/Components/analyzer-replay'))["default"];
+beforeAll(async () => {
+  ({ default: AnalyzerReplay } = jest.requireActual<typeof import('../../timer/src/Components/analyzer-replay')>('../../timer/src/Components/analyzer-replay'));
+});
+let SolveMistakes: (typeof import('../../timer/src/Components/SolveMistakes'))["SolveMistakes"];
+beforeAll(async () => {
+  ({ SolveMistakes } = jest.requireActual<typeof import('../../timer/src/Components/SolveMistakes')>('../../timer/src/Components/SolveMistakes'));
+});
+let importSolveCSVs: (typeof import('../../timer/src/Data/csvImport'))["importSolveCSVs"];
+let importedAnalysis: (typeof import('../../timer/src/Data/csvImport'))["importedAnalysis"];
+let previewSolve: (typeof import('../../timer/src/Data/csvImport'))["previewSolve"];
+beforeAll(async () => {
+  ({ importSolveCSVs, importedAnalysis, previewSolve } = jest.requireActual<typeof import('../../timer/src/Data/csvImport')>('../../timer/src/Data/csvImport'));
+});
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 const pll = "R U R' U' R' F R2 U' R' U' R U R' F'", oll = "R U R' U R U2 R'";
 const scramble = `${pll} ${oll} R U R' F U F' L U L' B U B' D`;
 let root: Root, container: HTMLDivElement;
@@ -152,7 +172,7 @@ test('TPS Chart follows solution moves, lazily shows per-step TPS, and seeks via
   const disclosure = disclosures.find(element => element.querySelector('summary')?.textContent === 'TPS Chart')!;
   expect(disclosures[disclosures.indexOf(disclosure) - 1].querySelector('summary')!.textContent).toBe('Solution moves');
   expect(container.querySelector('.tps-chart')).toBeNull();
-  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')); });
+  await act(async () => { (disclosure as HTMLDialogElement).open = true; disclosure.dispatchEvent(new Event('toggle')); });
   expect(container.querySelector('svg[aria-label="Turning speed over the solve"]')).not.toBeNull();
   expect(container.querySelector('.tps-mistake title')?.textContent).toContain('Sequence undo');
   expect(container.querySelector('.tps-events, .tps-seek, .tps-chart details, .tps-chart table')).toBeNull();
@@ -171,7 +191,7 @@ test('TPS Chart follows solution moves, lazily shows per-step TPS, and seeks via
   expect(container.querySelector('.replay-position')!.textContent).toContain(`${crossEnd}/${solve.moves.length} moves`);
   expect(f2l.getAttribute('aria-current')).toBe('step');
   expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Play')).toBe(true);
-  await act(async () => { disclosure.open = false; disclosure.dispatchEvent(new Event('toggle')); });
+  await act(async () => { (disclosure as HTMLDialogElement).open = false; disclosure.dispatchEvent(new Event('toggle')); });
   expect(container.querySelector('.tps-chart')).toBeNull();
 });
 
@@ -693,7 +713,7 @@ test('solution is partitioned into the same seven CFOP milestones as the timelin
 });
 
 test.each(['', 'x2', 'z', "z'", 'x', "x'"])('replays restored solves with their detected cross underneath in frame "%s"', async rotation => {
-  const centers = cube.solved().applyAlg(rotation).patternData.CENTERS.pieces;
+  const centers = cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces;
   const remap = (alg: string) => alg.split(' ').map(move => 'ULFRBD'[centers.indexOf('ULFRBD'.indexOf(move[0]))] + move.slice(1)).join(' ');
   const solve = recording(remap(scramble), remap(scramble.split(' ').reverse().map(inverse).join(' ')));
   const before = structuredClone(solve), expected = 'URFDLB'.indexOf(remap('D'));
@@ -721,8 +741,8 @@ test('pair emoji labels and initial rotations agree with the normalized solution
   expect(groups()[0].querySelector('.move')).toBe(initial);
   expect(container.querySelectorAll('[aria-label="Initial rotation"]')).toHaveLength(1);
   const oriented = cube.solved().applyAlg(rotation), { cross, pairs: order } = analyzeCFOP(solve, cube);
-  expect(oriented.patternData.CENTERS.pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross!]));
-  expect(oriented.patternData.CORNERS.pieces[7]).toBe(order[0]);
+  expect(oriented.patternData["CENTERS"].pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross!]));
+  expect(oriented.patternData["CORNERS"].pieces[7]).toBe(order[0]);
   const icons = Array.from(container.querySelectorAll('.move-timeline [role="img"]'));
   expect(icons).toHaveLength(4);
   expect(new Set(icons.map(icon => icon.getAttribute('aria-label'))).size).toBe(4);

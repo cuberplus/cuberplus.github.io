@@ -23,9 +23,15 @@ const construct = jest.fn<(config: TwistyPlayerConfig) => HTMLElement>(() => {
   Object.defineProperty(element, 'experimentalStickeringMaskOrbits', { set: stickering });
   return element;
 });
-await jest.unstable_mockModule('cubing/twisty', () => ({ TwistyPlayer: construct }));
-const { CubeView } = await import('../../timer/src/Components/CubeView');
-const cube = await loadCube();
+jest.doMock('cubing/twisty', () => ({ TwistyPlayer: construct }));
+let CubeView: (typeof import('../../timer/src/Components/CubeView'))["CubeView"];
+beforeAll(async () => {
+  ({ CubeView } = jest.requireActual<typeof import('../../timer/src/Components/CubeView')>('../../timer/src/Components/CubeView'));
+});
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 let root: Root, container: HTMLDivElement, clock: number, nextFrame: number;
 let frames: Map<number, FrameRequestCallback>;
 beforeEach(() => {
@@ -152,7 +158,7 @@ test.each(['x2', 'z', "x'", '', "z'", 'x'])('cross face %#: preserves sticker co
   const cross = ['x2', 'z', "x'", '', "z'", 'x'].indexOf(rotation);
   await draw(moves, 0, false, 1, start, cross);
   const initial = setup.mock.calls.at(-1)![0]!.toKPattern();
-  expect(initial.patternData.CENTERS.pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross]));
+  expect(initial.patternData["CENTERS"].pieces[5]).toBe('ULFRBD'.indexOf('URFDLB'[cross]));
   const displayed = timeline.mock.calls.at(-1)![0].map(leaf => leaf.animLeaf.toString());
   for (let i = 0; i <= moves.length; i++) {
     const actual = initial.applyAlg(displayed.slice(0, i).join(' '));
@@ -204,7 +210,7 @@ test('OLL mask grays only the twelve PLL stickers in all color frames, without r
     const mask = stickering.mock.calls.at(-1)![0]!;
     if (typeof mask === 'string') throw new Error('Expected per-sticker masking');
     const frame = cube.solved().applyAlg(colorFrame).patternData;
-    const topColor = 'ULFRBD'[frame.CENTERS.pieces[0]];
+    const topColor = 'ULFRBD'[frame["CENTERS"].pieces[0]];
     let gray = 0;
     for (const orbit of ['EDGES', 'CORNERS'] as const) {
       mask.orbits[orbit].pieces.forEach((piece, id) => {
@@ -246,7 +252,7 @@ test.each<[string, PieceSelection]>([
   ['f2l-solved', { EDGES: [4, 5, 6, 7, 8, 9, 10, 11], CORNERS: [4, 5, 6, 7] }],
 ])('gray focus preserves only stage-guaranteed pieces for %s, not chance solves', async (_stage, coloredPieces) => {
   const pattern = cube.solved().applyAlg('U'), facelets = cube.facelets(pattern), moves: string[] = [];
-  const focusEdge = pattern.patternData.EDGES.pieces.find((piece, index) => piece !== index || pattern.patternData.EDGES.orientation[index])!;
+  const focusEdge = pattern.patternData["EDGES"].pieces.find((piece, index) => piece !== index || pattern.patternData["EDGES"].orientation[index])!;
   await act(async () => root.render(createElement(CubeView, { cube, facelets, moves, focusEdge, coloredPieces })));
   const mask = stickering.mock.calls.at(-1)![0]!;
   if (typeof mask === 'string') throw new Error('Expected per-sticker masking');
@@ -261,7 +267,7 @@ test.each<[string, PieceSelection]>([
     });
   }
   expect(ignored).toBeGreaterThan(0);
-  expect(mask.orbits.CENTERS.pieces.every(piece => piece === null)).toBe(true);
+  expect(mask.orbits["CENTERS"].pieces.every(piece => piece === null)).toBe(true);
   await act(async () => root.render(createElement(CubeView, { cube, facelets, moves })));
   const restored = stickering.mock.calls.at(-1)![0]!;
   if (typeof restored === 'string') throw new Error('Expected per-sticker masking');

@@ -17,7 +17,7 @@ const scope = 'https://www.googleapis.com/auth/drive.appdata';
 type TokenOptions = { callback: (response: { access_token?: string; scope?: string; expires_in?: number }) => void; error_callback: () => void };
 const mockInit = jest.fn((options: TokenOptions) => ({ requestAccessToken: () => options.callback({ access_token: 'google-test-token', scope, expires_in: 3600 }) }));
 let api: typeof import('../../src/cloud/providers');
-let request: jest.Mock<Promise<Response>, [string, RequestInit?]>;
+let request: jest.Mock<Promise<Response>, [RequestInfo | URL, RequestInit?]>;
 const json = (value: Record<string, object | string | number | null> | { files: { id: string }[] }, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 beforeEach(() => {
@@ -31,12 +31,12 @@ beforeEach(() => {
   Object.assign(globalThis, { __GOOGLE_CLIENT_ID__: 'google-public-id', __MICROSOFT_CLIENT_ID__: 'microsoft-public-id' });
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { google: { accounts: { oauth2: { initTokenClient: mockInit } } } } });
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://cuberplus.com' } });
-  request = jest.fn<Promise<Response>, [string, RequestInit?]>();
+  request = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>();
   globalThis.fetch = request;
   mockInit.mockImplementation(options => ({ requestAccessToken: () => options.callback({ access_token: 'google-test-token', scope, expires_in: 3600 }) }));
   mockPopup.mockResolvedValue({ account: { homeAccountId: 'account' }, accessToken: 'microsoft-test-token' });
   mockSilent.mockResolvedValue({ accessToken: 'microsoft-test-token' });
-  api = require('../../src/cloud/providers') as typeof api;
+  api = jest.requireActual<typeof api>('../../src/cloud/providers');
 });
 test('Google uses app-data-only consent, persists its expiring token across reloads, and disconnects locally', async () => {
   await api.connectProvider('google');
@@ -44,7 +44,7 @@ test('Google uses app-data-only consent, persists its expiring token across relo
   expect(api.isConnected('google')).toBe(true);
   expect(localStorage.getItem('cuberplus-google-token')).toContain('google-test-token');
   jest.resetModules();
-  api = require('../../src/cloud/providers') as typeof api;
+  api = jest.requireActual<typeof api>('../../src/cloud/providers');
   expect(api.isConnected('google')).toBe(true);
   await api.disconnectProvider('google');
   expect(localStorage.getItem('cuberplus-google-token')).toBeNull();

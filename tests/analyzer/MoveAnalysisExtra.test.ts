@@ -104,7 +104,7 @@ describe('coreMovesCount', () => {
 });
 
 describe('computeAufInefficiency', () => {
-    test.each([['', 0], ["U U2 U'", 3], ["R U R'", 0]] as const)('handles empty, AUF-only and unpadded recordings: %s', (moves, count) => {
+    test.each<[string, number]>([['', 0], ["U U2 U'", 3], ["R U R'", 0]])('handles empty, AUF-only and unpadded recordings: %s', (moves, count) => {
         const result = computeAufInefficiency(makeStep(StepName.PLL, 3, { moves }));
         expect([result.preAufMoves, result.postAufMoves]).toEqual([count, count]);
     });

@@ -1,0 +1,1 @@
+export { expectDiagnostics } from './warnings';

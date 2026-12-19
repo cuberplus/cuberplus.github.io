@@ -38,7 +38,7 @@ jest.mock('react-chartjs-2', () => ({
 // Run the worker body synchronously so the charts have data once React settles.
 jest.mock('../../smartcubeanalyzer/src/Workers/createChartWorker', () => ({
     createChartWorker: () => {
-        const { computeAllChartData: compute } = require('../../smartcubeanalyzer/src/Workers/chartWorker') as typeof import('../../smartcubeanalyzer/src/Workers/chartWorker');
+        const { computeAllChartData: compute } = jest.requireActual<typeof import('../../smartcubeanalyzer/src/Workers/chartWorker')>('../../smartcubeanalyzer/src/Workers/chartWorker');
         const worker: { onmessage: ((e: MessageEvent) => void) | null; postMessage(input: WorkerInput): void; terminate(): void } = {
             onmessage: null,
             postMessage(input: WorkerInput) {
@@ -92,7 +92,7 @@ describe('fetching the demo CSV', () => {
             return Promise.resolve({ ok: true, text: () => Promise.resolve('id,date\n1,2024-01-01') } as Response);
         };
         await GetDemoData();
-        expect((seenInit?.headers as Record<string, string>)?.Accept).toBe('text/csv');
+        expect((seenInit?.headers as Record<string, string>)?.["Accept"]).toBe('text/csv');
     });
 
     test('fails loudly when the server answers with a web page', async () => {
@@ -107,7 +107,11 @@ describe('fetching the demo CSV', () => {
 });
 
 describe('loading the bundled dev stats through the UI', () => {
-    beforeEach(() => localStorage.clear());
+    beforeEach(() => {
+        localStorage.clear();
+        // Cube-state highlighting is covered by the ESM timer tests, not this CSV/chart integration.
+        localStorage.setItem('highlight-unsolved', 'false');
+    });
     afterEach(() => localStorage.clear());
 
     test('every row of the demo CSV becomes a solve', () => {
@@ -127,12 +131,15 @@ describe('loading the bundled dev stats through the UI', () => {
         async () => {
             mockChartProps.length = 0;
             mockWorkerResults.length = 0;
+            const click = async (element: HTMLElement) => {
+                await act(async () => { fireEvent.click(element); });
+            };
             render(<SettingsProvider><FileInput /></SettingsProvider>);
 
             await waitFor(() => expect(mockChartProps.length).toBeGreaterThan(0), { timeout: 240_000 });
-            fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+            await click(screen.getByRole('button', { name: 'All' }));
 
-            fireEvent.click(screen.getByLabelText('Open filters'));
+            await click(screen.getByLabelText('Open filters'));
             const label = await screen.findByText(`Showing ${EXPECTED_SHOWN} / ${EXPECTED_SOLVES} solves`);
             const [shown, total] = (label.textContent?.match(/\d+/g) ?? []).map(Number);
             expect(total).toBe(EXPECTED_SOLVES);
@@ -186,24 +193,24 @@ describe('loading the bundled dev stats through the UI', () => {
                 expect(mockWorkerResults[mockWorkerResults.length - 1].input.solves).toHaveLength(EXPECTED_SHOWN);
             };
 
-            fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close', exact: true }));
+            await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
             for (const preset of ['PLL', 'F2L', 'OLL', 'Cross+1']) {
                 await changeAndRestore(
-                    () => fireEvent.click(screen.getByRole('button', { name: preset, exact: true })),
-                    () => fireEvent.click(screen.getByRole('button', { name: 'Full', exact: true }))
+                    () => click(screen.getByRole('button', { name: preset })),
+                    () => click(screen.getByRole('button', { name: 'Full' }))
                 );
             }
-            fireEvent.click(screen.getByLabelText('Open filters'));
+            await click(screen.getByLabelText('Open filters'));
             (screen.getByText('Cases and solve quality').closest('details') as HTMLDetailsElement).open = true;
             (screen.getByText('Chart settings').closest('details') as HTMLDetailsElement).open = true;
             const cleanliness = within(document.getElementById('filter-SolveCleanliness')!.closest('fieldset')!);
             for (const excluded of ['Mistake', 'Clean']) {
-                fireEvent.click(cleanliness.getByText('All items are selected.'));
+                await click(cleanliness.getByText('All items are selected.'));
                 await changeAndRestore(
-                    () => fireEvent.click(screen.getByRole('option', { name: excluded, exact: true })),
-                    () => fireEvent.click(screen.getByRole('option', { name: excluded, exact: true }))
+                    () => click(screen.getByRole('option', { name: excluded })),
+                    () => click(screen.getByRole('option', { name: excluded }))
                 );
-                fireEvent.click(cleanliness.getByText('All items are selected.'));
+                await click(cleanliness.getByText('All items are selected.'));
             }
             const input = (id: string) => screen.getAllByRole('spinbutton').find(field => field.getAttribute('id') === id)!;
             const toggle = (id: string) => screen.getAllByRole('switch').find(field => field.getAttribute('id') === id)!;
@@ -216,12 +223,12 @@ describe('loading the bundled dev stats through the UI', () => {
             expect((toggle('chopAverages') as HTMLInputElement).checked).toBe(true);
             expect((input('chopPercentage') as HTMLInputElement).value).toBe('5');
             await changeAndRestore(
-                () => {
-                    fireEvent.click(toggle('chopAverages'));
+                async () => {
+                    await click(toggle('chopAverages'));
                     expect((input('chopPercentage') as HTMLInputElement).disabled).toBe(true);
                     expect(mockWorkerResults[mockWorkerResults.length - 1].input.chopPercentage).toBe(0);
                 },
-                () => fireEvent.click(toggle('chopAverages'))
+                () => click(toggle('chopAverages'))
             );
             await changeAndRestore(
                 () => changeNumber('chopPercentage', '10'),
@@ -240,18 +247,18 @@ describe('loading the bundled dev stats through the UI', () => {
             );
             await changeAndRestore(
                 async () => {
-                    fireEvent.click(toggle('autoWindowSize'));
+                    await click(toggle('autoWindowSize'));
                     await changeNumber('windowSize', '100');
                 },
-                () => fireEvent.click(toggle('autoWindowSize'))
+                () => click(toggle('autoWindowSize'))
             );
             await changeAndRestore(
                 () => changeNumber('pointsPerGraph', '25'),
                 () => changeNumber('pointsPerGraph', '100')
             );
             await changeAndRestore(
-                () => fireEvent.click(toggle('use4SegmentTiming')),
-                () => fireEvent.click(toggle('use4SegmentTiming'))
+                () => click(toggle('use4SegmentTiming')),
+                () => click(toggle('use4SegmentTiming'))
             );
         },
         300_000

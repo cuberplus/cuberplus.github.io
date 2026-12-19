@@ -177,7 +177,7 @@ test('checkerboards cover all six faces or exactly two faces, and three sides so
 test('Superflip flips every edge in place while preserving all corners', () => {
   const entry = algorithms.find(entry => entry.category === 'Patterns' && entry.id === '9')!;
   const target = cube.solved().applyAlg(entry.algorithm).patternData, solved = cube.solved().patternData;
-  expect(target.EDGES.pieces).toEqual(solved.EDGES.pieces);
-  expect(target.EDGES.orientation).toEqual(Array(12).fill(1));
-  expect(target.CORNERS).toEqual(solved.CORNERS);
+  expect(target["EDGES"].pieces).toEqual(solved["EDGES"].pieces);
+  expect(target["EDGES"].orientation).toEqual(Array(12).fill(1));
+  expect(target["CORNERS"]).toEqual(solved["CORNERS"]);
 });

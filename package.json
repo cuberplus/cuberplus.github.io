@@ -25,21 +25,21 @@
     "smartcube-web-bluetooth": "git+https://github.com/poliva/smartcube-web-bluetooth.git#2077416d6c828ec926dee424cf1bbfe4c0f25a47"
   },
   "scripts": {
-    "postinstall": "patch-package --patch-dir timer/patches",
+    "postinstall": "node --require ./scripts/fail-on-warning.cts node_modules/patch-package/index.js --patch-dir timer/patches --error-on-fail",
     "predeploy": "npm run build",
-    "deploy": "gh-pages -d build",
-    "start": "vite --host 127.0.0.1",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src shared timer/src smartcubeanalyzer/src scrambler/src scripts vite.config.ts",
-    "audit:duplicates": "jscpd src shared timer/src smartcubeanalyzer/src scrambler/src scripts --min-lines 5 --min-tokens 40 --mode weak --format typescript,tsx,css,javascript --reporters console,json --output test-results/duplication --ignore \"**/*.test.*,**/testHelpers.ts\"",
-    "audit:duplicate-functions": "eslint src shared timer/src smartcubeanalyzer/src scrambler/src scripts --plugin sonarjs --rule \"sonarjs/no-identical-functions:error\" --rule \"sonarjs/no-duplicated-branches:error\"",
-    "build": "npm run typecheck && npm run lint && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "deploy": "node --require ./scripts/fail-on-warning.cts node_modules/gh-pages/bin/gh-pages.js -d build",
+    "start": "node --require ./scripts/fail-on-warning.cts node_modules/vite/bin/vite.js --host 127.0.0.1",
+    "typecheck": "node --require ./scripts/fail-on-warning.cts node_modules/typescript/bin/tsc --noEmit",
+    "lint": "node --require ./scripts/fail-on-warning.cts node_modules/eslint/bin/eslint.js --max-warnings=0 src shared timer/src smartcubeanalyzer/src scrambler/src scripts tests vite.config.ts",
+    "audit:duplicates": "node --require ./scripts/fail-on-warning.cts node_modules/jscpd/run-jscpd.js src shared timer/src smartcubeanalyzer/src scrambler/src scripts --min-lines 5 --min-tokens 40 --mode weak --format typescript,tsx,css,javascript --reporters console,json --output test-results/duplication --ignore \"**/*.test.*,**/testHelpers.ts\"",
+    "audit:duplicate-functions": "node --require ./scripts/fail-on-warning.cts node_modules/eslint/bin/eslint.js --max-warnings=0 src shared timer/src smartcubeanalyzer/src scrambler/src scripts --plugin sonarjs --rule \"sonarjs/no-identical-functions:error\" --rule \"sonarjs/no-duplicated-branches:error\"",
+    "build": "npm run typecheck && npm run lint && node --require ./scripts/fail-on-warning.cts node_modules/vite/bin/vite.js build",
+    "preview": "node --require ./scripts/fail-on-warning.cts node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort",
     "test": "npm run test:web && npm run test:timer && npm run test:tooling",
-    "test:web": "jest --runInBand --selectProjects site analyzer",
-    "test:timer": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
-    "test:tooling": "node --experimental-vm-modules --test tests/tooling/typed-scripts.test.mjs",
-    "test:site": "node tests/browser/check-site.mjs && node tests/browser/check-persistent-app.mjs && node tests/browser/check-scramble.mjs"
+    "test:web": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects site analyzer",
+    "test:timer": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
+    "test:tooling": "node --require ./scripts/fail-on-warning.cts --test tests/tooling/typed-scripts.test.mts",
+    "test:site": "node --require ./scripts/fail-on-warning.cts tests/browser/check-site.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-persistent-app.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-scramble.mts"
   },
   "browserslist": {
     "production": [
@@ -56,8 +56,11 @@
   "devDependencies": {
     "@eslint/js": "^9.39.0",
     "@playwright/test": "^1.56.0",
+    "@swc/core": "^1.16.30",
+    "@swc/jest": "^0.2.39",
+    "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^5.17.0",
-    "@testing-library/react": "^13.4.0",
+    "@testing-library/react": "^16.3.3",
     "@types/jest": "^29.5.14",
     "@types/node": "^22.19.0",
     "@types/react": "^18.3.31",

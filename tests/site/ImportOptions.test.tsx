@@ -1,5 +1,4 @@
 /** @jest-environment jsdom */
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ImportOptions } from '../../src/Pages/Options/ImportOptions';
 import { FluencyOptions } from '../../src/Pages/Options/FluencyOptions';
@@ -57,7 +56,7 @@ test('failed Fluency calculations announce retained work and allow a retry', asy
 });
 test('CSV import shows reading, measured progress and saving until the worker has persisted the solves', async () => {
   render(<ImportOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Import solves', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import solves' }));
   const input = screen.getByLabelText('Import solve CSV files');
   fireEvent.change(input, { target: { files: [new File(['csv'], 'solves.csv')] } });
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -83,7 +82,7 @@ test('CSV import shows reading, measured progress and saving until the worker ha
 });
 test('dismissing an import notification does not cancel the save or enable duplicate imports', async () => {
   render(<ImportOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Import solves', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import solves' }));
   const input = screen.getByLabelText('Import solve CSV files') as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(['csv'], 'solves.csv')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss solve import' }));
@@ -96,7 +95,7 @@ test('dismissing an import notification does not cancel the save or enable dupli
 });
 test('a failed import closes progress and leaves import enabled for retry', async () => {
   render(<ImportOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Import solves', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import solves' }));
   fireEvent.change(screen.getByLabelText('Import solve CSV files'), { target: { files: [new File([], 'invalid.csv')] } });
   await act(async () => mockReject(new Error('Invalid CSV')));
   expect(screen.getByRole('alert').textContent).toContain('Invalid CSV');
@@ -107,7 +106,7 @@ test('settings displays worker progress and estimated remaining time, then annou
   const changed = jest.fn();
   window.addEventListener('timer-solves-changed', changed);
   const { unmount } = render(<ImportOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Import solves', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import solves' }));
   try {
     fireEvent.click(screen.getByText('Re-analyze all solves'));
     const dialog = screen.getByRole('dialog');

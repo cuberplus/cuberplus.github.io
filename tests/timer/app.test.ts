@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { jest } from '@jest/globals';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -16,11 +17,14 @@ import { formatSeconds } from '../../shared/display';
 import { dataTask, solveFeedback } from '../../shared/workers/dataClient';
 import type { DataTask } from '../../shared/workers/dataTasks';
 
-const cube = await loadCube();
+let cube: Awaited<ReturnType<typeof loadCube>>;
+beforeAll(async () => {
+  cube = await loadCube();
+});
 const exportTask = jest.fn<(task: DataTask) => ReturnType<typeof dataTask>>().mockImplementation(() => ({
   promise: Promise.resolve({ blob: new Blob(['backup']) }), cancel: () => {}, worker: {} as Worker,
 }));
-await jest.unstable_mockModule('../../shared/workers/dataClient', () => ({ dataTask: exportTask, solveFeedback }));
+jest.doMock('../../shared/workers/dataClient', () => ({ dataTask: exportTask, solveFeedback }));
 const generate = jest.fn<() => Promise<string>>();
 const calibrate = jest.fn<() => Promise<void>>();
 const save = jest.fn<(solves: Solve[], derivedOnly?: boolean | 'reanalysis') => Promise<void>>().mockResolvedValue();
@@ -42,8 +46,8 @@ async function persistSession(ids: string[], name: string | null): Promise<void>
 let recovered: Solve[] = [];
 let emit: (event: SmartCubeEvent) => void;
 let physicalFacelets = SOLVED, physicalSerial: number | undefined;
-await jest.unstable_mockModule('../../timer/src/Core/puzzle', () => ({ Cube, SOLVED, inverse, isMove, movesOf, locations, sameAxis, simplifyMoves, crossRotation, generateStageScramble, loadCube: async () => cube, generateScramble: generate }));
-await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {
+jest.doMock('../../timer/src/Core/puzzle', () => ({ Cube, SOLVED, inverse, isMove, movesOf, locations, sameAxis, simplifyMoves, crossRotation, generateStageScramble, loadCube: async () => cube, generateScramble: generate }));
+jest.doMock('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {
   connection: { deviceName: string } | null = null;
   async connect(_mac: string, events: typeof emit, ready: (device: { deviceName: string }) => void) {
     emit = events;
@@ -56,7 +60,7 @@ await jest.unstable_mockModule('../../timer/src/Bluetooth/bluetooth', () => ({ B
   async refresh() { emit({ type: 'FACELETS', timestamp: 0, facelets: physicalFacelets, serial: physicalSerial }); }
   calibrate = calibrate;
 } }));
-await jest.unstable_mockModule('../../timer/src/Data/storage', () => ({
+jest.doMock('../../timer/src/Data/storage', () => ({
   saveSolves: save, deleteSolve: erase, updateSession: changeSession, readSolves: read, readSolve: async (id: string) => recovered.find(solve => solve.id === id), recoverLocalSolves: async () => recovered,
   readSolveSummaries: async () => recovered, readLatestSolve: async () => recovered.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0],
   readSessionNames: async () => [...new Set(recovered.map(solve => solve.session))],
@@ -66,13 +70,13 @@ await jest.unstable_mockModule('../../timer/src/Data/storage', () => ({
   cubeastCSV, averageDetails, cacheSessionStats, dailyStreakNotification: streakStatistics, dailyStreakSolves, newPersonalBests, numberedSolves, personalBestNotifications, recordTime, sessionStats: statistics, solveEndDate, turns: countTurns,
   formatTime: (ms: number, precision: 2 | 3 = 2) => (ms / 1000).toFixed(precision),
 }));
-await jest.unstable_mockModule('../../src/cloud/userBackup', () => ({
+jest.doMock('../../src/cloud/userBackup', () => ({
   userBackupJSON: backup, validateUserBackup: parseBackup,
 }));
-await jest.unstable_mockModule('../../timer/src/Components/CubeView', () => ({
+jest.doMock('../../timer/src/Components/CubeView', () => ({
   CubeView: ({ facelets }: { facelets: string }) => createElement('div', { role: 'img', 'aria-label': 'Live 3x3 cube state', 'data-facelets': facelets }),
 }));
-await jest.unstable_mockModule('../../timer/src/Components/Replay', () => ({
+jest.doMock('../../timer/src/Components/Replay', () => ({
   Replay: ({ solve, close, change, remove, retry, retryDisabled }: { solve: Solve; close: () => void; change?: (solve: Solve) => void; remove?: (solve: Solve) => Promise<void>; retry?: (solve: Solve) => void; retryDisabled?: boolean }) => createElement('div', { 'aria-label': 'Solve replay', 'data-solve-id': solve.id, 'data-session': solve.session },
     remove && createElement('button', { onClick: () => void remove(solve) }, 'Delete'),
     createElement('button', { onClick: close }, 'Close'),
@@ -80,9 +84,19 @@ await jest.unstable_mockModule('../../timer/src/Components/Replay', () => ({
     change && createElement('button', { onClick: () => change(setPenalty({ ...solve }, 'manual', !getPenaltyReasons(solve).includes('manual'))) }, 'Toggle manual +2'),
     change && createElement('button', { onClick: () => change({ ...solve, status: solve.dnfReason === 'manual' ? 'complete' : 'incomplete', dnfReason: solve.dnfReason === 'manual' ? undefined : 'manual' }) }, 'Toggle manual DNF')),
 }));
-const { default: App, MetricTrend } = await import('../../timer/src/App');
-const { default: Options } = await import('../../src/Pages/Options/Options');
-const { cubeConnection } = await import('../../shared/cube/connection');
+let App: (typeof import('../../timer/src/App'))["default"];
+let MetricTrend: (typeof import('../../timer/src/App'))["MetricTrend"];
+beforeAll(async () => {
+  ({ default: App, MetricTrend } = jest.requireActual<typeof import('../../timer/src/App')>('../../timer/src/App'));
+});
+let Options: (typeof import('../../src/Pages/Options/Options'))["default"];
+beforeAll(async () => {
+  ({ default: Options } = jest.requireActual<typeof import('../../src/Pages/Options/Options')>('../../src/Pages/Options/Options'));
+});
+let cubeConnection: (typeof import('../../shared/cube/connection'))["cubeConnection"];
+beforeAll(async () => {
+  ({ cubeConnection } = jest.requireActual<typeof import('../../shared/cube/connection')>('../../shared/cube/connection'));
+});
 const app = (options = false) => createElement(SettingsProvider, null, createElement(App), options && createElement(Options));
 async function openSiteOptions() { await act(async () => root.render(app(true))); }
 
@@ -174,35 +188,53 @@ async function finishFirst() {
   expect(container.querySelector('.trail-duration[data-step="6"][data-status="done"]')).not.toBeNull();
 }
 test('calibration waits for hardware reset and scramble preparation without reacting to reset snapshots', async () => {
-  await click('Connect cube');
-  let reset!: () => void;
-  calibrate.mockImplementation(() => new Promise(resolve => { reset = resolve; }));
-  await click("Recalibrate as solved ((R R') x3)");
-  const button = () => Array.from(container.querySelectorAll('button')).find(element => element.textContent === "Recalibrate as solved ((R R') x3)")!;
-  expect(button().disabled).toBe(true);
-  await act(async () => emit({ type: 'FACELETS', timestamp: 0, facelets: SOLVED }));
-  expect(generate).toHaveBeenCalledTimes(1);
-  await act(async () => reset());
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(button().disabled).toBe(true);
-  await act(async () => resolveNext('F L2'));
-  expect(button().disabled).toBe(false);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by cube recalibration.", phase: "scrambling", dnfReason: "solve aborted", invalidateResult: false },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    let reset!: () => void;
+    calibrate.mockImplementation(() => new Promise(resolve => { reset = resolve; }));
+    await click("Recalibrate as solved ((R R') x3)");
+    const button = () => Array.from(container.querySelectorAll('button')).find(element => element.textContent === "Recalibrate as solved ((R R') x3)")!;
+    expect(button().disabled).toBe(true);
+    await act(async () => emit({ type: 'FACELETS', timestamp: 0, facelets: SOLVED }));
+    expect(generate).toHaveBeenCalledTimes(1);
+    await act(async () => reset());
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(button().disabled).toBe(true);
+    await act(async () => resolveNext('F L2'));
+    expect(button().disabled).toBe(false);
+  });
 });
 test('failed calibration shows the hardware error without preparing a new scramble', async () => {
-  await click('Connect cube');
-  calibrate.mockRejectedValue(new Error('Cube reset failed'));
-  await click("Recalibrate as solved ((R R') x3)");
-  expect(container.textContent).toContain('Cube reset failed');
-  expect(generate).toHaveBeenCalledTimes(1);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by cube recalibration.", phase: "scrambling", dnfReason: "solve aborted", invalidateResult: false },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    calibrate.mockRejectedValue(new Error('Cube reset failed'));
+    await click("Recalibrate as solved ((R R') x3)");
+    expect(container.textContent).toContain('Cube reset failed');
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
 });
 test('disconnecting during calibration prevents a late reset from starting another scramble', async () => {
-  await click('Connect cube');
-  let reset!: () => void;
-  calibrate.mockImplementation(() => new Promise(resolve => { reset = resolve; }));
-  await click("Recalibrate as solved ((R R') x3)");
-  await click('Disconnect');
-  await act(async () => reset());
-  expect(generate).toHaveBeenCalledTimes(1);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by cube recalibration.", phase: "scrambling", dnfReason: "solve aborted", invalidateResult: false },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    let reset!: () => void;
+    calibrate.mockImplementation(() => new Promise(resolve => { reset = resolve; }));
+    await click("Recalibrate as solved ((R R') x3)");
+    await click('Disconnect');
+    await act(async () => reset());
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
 });
 
 test('automatic cloud counting waits for finished local saves and ignores later edits of the same solve', async () => {
@@ -220,12 +252,18 @@ test('automatic cloud counting waits for finished local saves and ignores later 
   expect(JSON.parse(localStorage.getItem('cuberplus-cloud-progress')!)).toEqual(saved);
 });
 test('failed local saves do not count toward automatic cloud backups', async () => {
-  jest.useFakeTimers({ doNotFake: ['performance'] });
-  localStorage.setItem('cuberplus-cloud-auto-100', 'true');
-  save.mockRejectedValue(new Error('Local save failed'));
-  await finishFirst();
-  await act(async () => { jest.advanceTimersByTime(501); });
-  expect(localStorage.getItem('cuberplus-cloud-progress')).toBeNull();
+  return expectDiagnostics({
+    error: [
+      ['[Timer diagnostics] Solve could not be saved locally', { solveId: expect.any(String) }, new Error('Local save failed')],
+    ],
+  }, async () => {
+    jest.useFakeTimers({ doNotFake: ['performance'] });
+    localStorage.setItem('cuberplus-cloud-auto-100', 'true');
+    save.mockRejectedValue(new Error('Local save failed'));
+    await finishFirst();
+    await act(async () => { jest.advanceTimersByTime(501); });
+    expect(localStorage.getItem('cuberplus-cloud-progress')).toBeNull();
+  });
 });
 
 test('shows only the worst mistake after finishing and clears it during the next solve', async () => {
@@ -314,37 +352,49 @@ test('inspection readiness replaces only the inspection clock and switches at th
   expect(save.mock.calls.at(-1)![0][0].penalty).toBeUndefined();
 });
 test('default session grace prevents a slow-solve lockout until ten minutes have elapsed', async () => {
-  jest.useFakeTimers({ doNotFake: ['performance'] });
-  localStorage.setItem(BREAK_SETTINGS, JSON.stringify({ ...breakDefaults, enabled: true }));
-  await showHistory(Array.from({ length: 100 }, (_, index) => historySolve(index + 1, 1000, 0)));
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); move("R'", 3300); });
-  expect(container.querySelector('#break-reminder-title')).toBeNull();
-  expect(localStorage.getItem(BREAK_ACTIVE)).toBeNull();
-  await act(async () => { jest.advanceTimersByTime(600000); resolveNext('R U2'); });
-  await act(async () => { move('R', 4000); move('U2', 4100); move('U2', 4200); move("R'", 7200); });
-  expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Timer paused for a break.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: false },
+    ],
+  }, async () => {
+    jest.useFakeTimers({ doNotFake: ['performance'] });
+    localStorage.setItem(BREAK_SETTINGS, JSON.stringify({ ...breakDefaults, enabled: true }));
+    await showHistory(Array.from({ length: 100 }, (_, index) => historySolve(index + 1, 1000, 0)));
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); move("R'", 3300); });
+    expect(container.querySelector('#break-reminder-title')).toBeNull();
+    expect(localStorage.getItem(BREAK_ACTIVE)).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(600000); resolveNext('R U2'); });
+    await act(async () => { move('R', 4000); move('U2', 4100); move('U2', 4200); move("R'", 7200); });
+    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
+  });
 });
 test('a slow solve starts a persistent timer lock that survives remount, ignores physical turns, and expires', async () => {
-  jest.useFakeTimers({ doNotFake: ['performance'] });
-  localStorage.setItem(BREAK_SETTINGS, JSON.stringify({ ...breakDefaults, enabled: true, graceEnabled: false }));
-  await showHistory(Array.from({ length: 100 }, (_, index) => historySolve(index + 1, 1000, 0)));
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); move("R'", 3300); });
-  expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
-  expect(container.querySelector<HTMLElement>('.timer-panel')?.hidden).toBe(true);
-  const saved = JSON.parse(localStorage.getItem(BREAK_ACTIVE)!) as { until: number };
-  expect(saved.until - Date.now()).toBe(120000);
-  const savedCount = save.mock.calls.length;
-  await act(async () => { move('R', 4000); move('U2', 4100); move('U2', 4200); move("R'", 4500); });
-  expect(save.mock.calls.length).toBe(savedCount);
-  expect(container.querySelector('#break-reminder-title')).not.toBeNull();
-  await showHistory(recovered);
-  expect(container.querySelector('#break-reminder-title')).not.toBeNull();
-  expect(container.querySelector('[aria-labelledby="break-reminder-title"]')?.textContent).not.toContain('Disable');
-  await act(async () => { jest.setSystemTime(saved.until); jest.advanceTimersByTime(250); });
-  expect(container.querySelector('#break-reminder-title')).toBeNull();
-  expect(container.querySelector<HTMLElement>('.timer-panel')?.hidden).toBe(false);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Timer paused for a break.", phase: "finished", dnfReason: "solve interrupted", invalidateResult: false },
+    ],
+  }, async () => {
+    jest.useFakeTimers({ doNotFake: ['performance'] });
+    localStorage.setItem(BREAK_SETTINGS, JSON.stringify({ ...breakDefaults, enabled: true, graceEnabled: false }));
+    await showHistory(Array.from({ length: 100 }, (_, index) => historySolve(index + 1, 1000, 0)));
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); move("R'", 3300); });
+    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
+    expect(container.querySelector<HTMLElement>('.timer-panel')?.hidden).toBe(true);
+    const saved = JSON.parse(localStorage.getItem(BREAK_ACTIVE)!) as { until: number };
+    expect(saved.until - Date.now()).toBe(120000);
+    const savedCount = save.mock.calls.length;
+    await act(async () => { move('R', 4000); move('U2', 4100); move('U2', 4200); move("R'", 4500); });
+    expect(save.mock.calls.length).toBe(savedCount);
+    expect(container.querySelector('#break-reminder-title')).not.toBeNull();
+    await showHistory(recovered);
+    expect(container.querySelector('#break-reminder-title')).not.toBeNull();
+    expect(container.querySelector('[aria-labelledby="break-reminder-title"]')?.textContent).not.toContain('Disable');
+    await act(async () => { jest.setSystemTime(saved.until); jest.advanceTimersByTime(250); });
+    expect(container.querySelector('#break-reminder-title')).toBeNull();
+    expect(container.querySelector<HTMLElement>('.timer-panel')?.hidden).toBe(false);
+  });
 });
 function historyNumbers() {
   return Array.from(container.querySelectorAll('[aria-label="Solve history"] tbody tr')).map(row => Number(row.firstElementChild!.textContent));
@@ -677,15 +727,22 @@ test.each(['rename', 'delete'])('failed session %s rolls back saved names and ke
   expect(historyNumbers()).toEqual([1]);
 });
 test('session management is disabled during solves and retries', async () => {
-  await click('Options');
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  const actions = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.options-dialog button')).filter(button => ['Rename session', 'Delete session'].includes(button.textContent!));
-  expect(actions().map(button => button.disabled)).toEqual([true, true]);
-  await click('Abort solve');
-  await openHistorySolve();
-  await click('Retry');
-  expect(actions().map(button => button.disabled)).toEqual([true, true]);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Options');
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    const actions = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.options-dialog button')).filter(button => ['Rename session', 'Delete session'].includes(button.textContent!));
+    expect(actions().map(button => button.disabled)).toEqual([true, true]);
+    await click('Abort solve');
+    await openHistorySolve();
+    await click('Retry');
+    expect(actions().map(button => button.disabled)).toEqual([true, true]);
+  });
 });
 test.each(['rename', 'delete'])('session %s waits for queued saves and prevents late result updates from restoring the old session', async action => {
   jest.useFakeTimers({ doNotFake: ['performance'] });
@@ -808,30 +865,49 @@ test.each(['Cancel retry', 'New scramble', 'Disconnect'])('%s cancels a prepared
 });
 
 test.each(['Abort solve', 'Disconnect', 'snapshot mismatch'])('%s saves an interrupted retry as DNF in retries and restores the previous session', async action => {
-  await showHistory([{ ...historySolve(1, 1000, 4, 'Practice'), scramble: 'R U2' }]);
-  await chooseSession('Practice');
-  await openHistorySolve();
-  await click('Retry');
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); });
-  if (action === 'snapshot mismatch') await act(async () => emit({ type: 'FACELETS', timestamp: 400, facelets: SOLVED }));
-  else await click(action);
-  expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ session: 'Retries', status: 'incomplete', scramble: 'R U2' });
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Session"]')!.value).toBe('Practice');
-  expect(container.textContent).not.toContain('Retry will be saved');
+  return expectDiagnostics({
+    warn: action === 'Abort solve' ? [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ] : action === 'Disconnect' ? [
+      { reason: "Solve marked incomplete: Cube disconnected during the solve.", phase: "solving", dnfReason: "solve interrupted" },
+    ] : [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Cube state differs from recorded moves. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, async () => {
+    await showHistory([{ ...historySolve(1, 1000, 4, 'Practice'), scramble: 'R U2' }]);
+    await chooseSession('Practice');
+    await openHistorySolve();
+    await click('Retry');
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); });
+    if (action === 'snapshot mismatch') await act(async () => emit({ type: 'FACELETS', timestamp: 400, facelets: SOLVED }));
+    else await click(action);
+    expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ session: 'Retries', status: 'incomplete', scramble: 'R U2' });
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Session"]')!.value).toBe('Practice');
+    expect(container.textContent).not.toContain('Retry will be saved');
+  });
 });
 
 test('failed retry setup restores the previous session and leaves the original unchanged', async () => {
-  await showHistory([historySolve(1, 1000, 4, 'Practice')]);
-  await chooseSession('Practice');
-  await click('Connect cube');
-  await act(async () => move('R', 100));
-  jest.mocked(cube.solution).mockRejectedValueOnce(new Error('Cannot prepare this cube'));
-  await openHistorySolve();
-  await click('Retry');
-  expect(container.textContent).toContain('Cannot prepare this cube');
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Session"]')!.value).toBe('Practice');
-  expect(save).not.toHaveBeenCalled();
+  return expectDiagnostics({
+    error: [
+      ['[Timer diagnostics] Scramble preparation failed', { phase: 'scrambling', initialFacelets: expect.stringMatching(/^[URFDLB]{54}$/), currentFacelets: expect.stringMatching(/^[URFDLB]{54}$/), bufferedEvents: 0 }, new Error("Cannot prepare this cube")],
+    ],
+    warn: [{ reason: 'Scramble preparation failed. Read the cube state to retry.', phase: 'scrambling', dnfReason: 'solve interrupted', invalidateResult: false }],
+  }, async () => {
+    await showHistory([historySolve(1, 1000, 4, 'Practice')]);
+    await chooseSession('Practice');
+    await click('Connect cube');
+    await act(async () => move('R', 100));
+    jest.mocked(cube.solution).mockRejectedValueOnce(new Error('Cannot prepare this cube'));
+    await openHistorySolve();
+    await click('Retry');
+    expect(container.textContent).toContain('Cannot prepare this cube');
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Session"]')!.value).toBe('Practice');
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 test('a late over-turn update to an older retries solve does not complete the new retry', async () => {
@@ -984,16 +1060,23 @@ test('daily notifications show the qualifying streak instead of the best streak'
 });
 
 test('active attempts do not notify, but the first DNF does count toward the daily streak', async () => {
-  await timedApp();
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  await act(async () => jest.advanceTimersByTime(501));
-  expect(container.querySelector('[aria-label="Daily streak"]')).toBeNull();
-  await click('Abort solve');
-  await act(async () => jest.advanceTimersByTime(501));
-  expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
-  expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Daily Streak: 1');
-  expect(container.querySelector('[aria-label="Personal best"]')).toBeNull();
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await timedApp();
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    await act(async () => jest.advanceTimersByTime(501));
+    expect(container.querySelector('[aria-label="Daily streak"]')).toBeNull();
+    await click('Abort solve');
+    await act(async () => jest.advanceTimersByTime(501));
+    expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
+    expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Daily Streak: 1');
+    expect(container.querySelector('[aria-label="Personal best"]')).toBeNull();
+  });
 });
 
 test.each(['reload', 'import'])('a completed solve can earn a tougher streak after a DNF loaded by %s', async source => {
@@ -1287,16 +1370,23 @@ test.each([1000, 3000])('penalty updates are included before comparing a solve a
 });
 
 test('a premature completion invalidated within the penalty window counts as a daily attempt but not a PB', async () => {
-  await timedApp();
-  await click('Connect cube');
-  await act(async () => { move('R', 100, 1); move('U2', 200, 2); move('U2', 300, 3); move("R'", 900, 4); });
-  jest.mocked(cube.solution).mockResolvedValueOnce(["F'"]);
-  await act(async () => move('F', 1000, 6));
-  await act(async () => resolveNext('F L2'));
-  await act(async () => jest.advanceTimersByTime(501));
-  expect(container.querySelector('[aria-label="Personal best"]')).toBeNull();
-  expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
-  expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Daily Streak: 1');
+  return expectDiagnostics({
+    warn: [
+      ['[Timer Bluetooth] Move counter gap or reset', { device: 'Test cube', previousSerial: 4, serial: 6, distance: 2, move: 'F' }],
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "scrambling", dnfReason: "solve interrupted", invalidateResult: true },
+    ],
+  }, async () => {
+    await timedApp();
+    await click('Connect cube');
+    await act(async () => { move('R', 100, 1); move('U2', 200, 2); move('U2', 300, 3); move("R'", 900, 4); });
+    jest.mocked(cube.solution).mockResolvedValueOnce(["F'"]);
+    await act(async () => move('F', 1000, 6));
+    await act(async () => resolveNext('F L2'));
+    await act(async () => jest.advanceTimersByTime(501));
+    expect(container.querySelector('[aria-label="Personal best"]')).toBeNull();
+    expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
+    expect(container.querySelector('[aria-label="Daily streak"]')?.textContent).toContain('Daily Streak: 1');
+  });
 });
 
 test('loading existing records does not replay PB celebrations', async () => {
@@ -1306,16 +1396,23 @@ test('loading existing records does not replay PB celebrations', async () => {
 });
 
 test('a DNF completing the first valid average notifies only for the average and includes the DNF in its details', async () => {
-  await timedApp([10000, 12000, 14000, 16000].map((duration, i) => historySolve(4 - i, duration, 2)));
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  await click('Abort solve');
-  await act(async () => jest.advanceTimersByTime(501));
-  expect(container.querySelector('[aria-label="View PB Single"]')).toBeNull();
-  expect(container.querySelector('[aria-label="View PB Ao5"]')?.textContent).toContain('Ao5: 14.00s');
-  await click('View PB Ao5');
-  expect(container.querySelectorAll('[aria-label="Average solves"] tbody tr')).toHaveLength(5);
-  expect(container.querySelector('.average-trimmed-worst')?.textContent).toBe('(DNF)');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await timedApp([10000, 12000, 14000, 16000].map((duration, i) => historySolve(4 - i, duration, 2)));
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    await click('Abort solve');
+    await act(async () => jest.advanceTimersByTime(501));
+    expect(container.querySelector('[aria-label="View PB Single"]')).toBeNull();
+    expect(container.querySelector('[aria-label="View PB Ao5"]')?.textContent).toContain('Ao5: 14.00s');
+    await click('View PB Ao5');
+    expect(container.querySelectorAll('[aria-label="Average solves"] tbody tr')).toHaveLength(5);
+    expect(container.querySelector('.average-trimmed-worst')?.textContent).toBe('(DNF)');
+  });
 });
 
 test('a slower newest Ao12 does not notify for a historical floating-point PB', async () => {
@@ -1782,12 +1879,19 @@ test('refreshing a ready scramble resets inspection until the new scramble is co
 });
 
 test('a failed manual scramble refresh shows the error and disables refresh until resynchronization', async () => {
-  await click('Connect cube');
-  generate.mockReset().mockRejectedValueOnce(new Error('Scramble generation failed'));
-  await click('New scramble');
-  expect(container.querySelector('[role="alert"]')!.textContent).toContain('Scramble generation failed');
-  expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')!.disabled).toBe(true);
-  expect(save).not.toHaveBeenCalled();
+  return expectDiagnostics({
+    error: [
+      ['[Timer diagnostics] Scramble preparation failed', { phase: 'scrambling', initialFacelets: expect.stringMatching(/^[URFDLB]{54}$/), currentFacelets: expect.stringMatching(/^[URFDLB]{54}$/), bufferedEvents: 0 }, new Error("Scramble generation failed")],
+    ],
+    warn: [{ reason: 'Scramble preparation failed. Read the cube state to retry.', phase: 'scrambling', dnfReason: 'solve interrupted', invalidateResult: false }],
+  }, async () => {
+    await click('Connect cube');
+    generate.mockReset().mockRejectedValueOnce(new Error('Scramble generation failed'));
+    await click('New scramble');
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('Scramble generation failed');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')!.disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 test.each(['D', "D'"])('a single %s partially highlights D2 in U2 D2 without moving the U2 box', async quarter => {
@@ -1962,45 +2066,59 @@ test('disconnecting discards a pending automatic recovery instead of installing 
 });
 
 test('an automatic recovery solver failure shows the error without arming or recording a solve', async () => {
-  await click('Connect cube');
-  const state = movesOf("R F U F' U' F U F' U' F U");
-  const solution = jest.mocked(cube.solution).mockRejectedValueOnce(new Error('Local solver failed'));
-  await act(async () => state.forEach((notation, i) => move(notation, (i + 1) * 100)));
-  expect(solution).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Local solver failed');
-  expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(false);
-  expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')?.disabled).toBe(true);
-  expect(save).not.toHaveBeenCalled();
+  return expectDiagnostics({
+    error: [
+      ['[Timer diagnostics] Scramble preparation failed', { phase: 'scrambling', initialFacelets: expect.stringMatching(/^[URFDLB]{54}$/), currentFacelets: expect.stringMatching(/^[URFDLB]{54}$/), bufferedEvents: 0 }, new Error("Local solver failed")],
+    ],
+    warn: [{ reason: 'Scramble preparation failed. Read the cube state to retry.', phase: 'scrambling', dnfReason: 'solve interrupted', invalidateResult: false }],
+  }, async () => {
+    await click('Connect cube');
+    const state = movesOf("R F U F' U' F U F' U' F U");
+    const solution = jest.mocked(cube.solution).mockRejectedValueOnce(new Error('Local solver failed'));
+    await act(async () => state.forEach((notation, i) => move(notation, (i + 1) * 100)));
+    expect(solution).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Local solver failed');
+    expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')?.disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 test('ten corrections during DNF recovery also replan without changing the recorded attempt', async () => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  await click('Abort solve');
-  const recorded = save.mock.calls.at(-1)![0][0], writes = save.mock.calls.length;
-  await act(async () => move('U', 350));
-  expect(container.querySelector('[aria-label="Path to solved"] .done')?.textContent).toBe('U');
-  const stray = Array.from({ length: 5 }, () => ['F', 'R']).flat(), state = ['R', ...stray];
-  const setup = simplifyMoves([...state].reverse().map(inverse));
-  const solution = jest.mocked(cube.solution).mockResolvedValueOnce(setup);
-  for (let i = 0; i < 9; i++) {
-    await act(async () => move(stray[i], 400 + i * 100));
-    expect(solution).toHaveBeenCalledTimes(1);
-    expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction)'), element => element.textContent)).toEqual(['U']);
-    expect(container.querySelector('[aria-label="Path to solved"] .move:not(.done)')).toBeNull();
-    expect(container.querySelector('.scramble .current:not(.correction)')).toBeNull();
-  }
-  await act(async () => move(stray[9], 1300));
-  expect(solution).toHaveBeenLastCalledWith(cube.facelets(cube.solved().applyAlg(state.join(' '))));
-  expect(container.querySelector('.timer-panel')?.textContent).toContain('Return the cube to solved');
-  expect(container.querySelector('.scramble .correction')).toBeNull();
-  expect(save.mock.calls).toHaveLength(writes);
-  expect(save.mock.calls.at(-1)![0][0]).toEqual(recorded);
-  expect(generate).toHaveBeenCalledTimes(1);
-  await act(async () => setup.forEach((notation, i) => move(notation, 1500 + i * 100)));
-  expect(physicalFacelets).toBe(SOLVED);
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(save.mock.calls).toHaveLength(writes);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    await click('Abort solve');
+    const recorded = save.mock.calls.at(-1)![0][0], writes = save.mock.calls.length;
+    await act(async () => move('U', 350));
+    expect(container.querySelector('[aria-label="Path to solved"] .done')?.textContent).toBe('U');
+    const stray = Array.from({ length: 5 }, () => ['F', 'R']).flat(), state = ['R', ...stray];
+    const setup = simplifyMoves([...state].reverse().map(inverse));
+    const solution = jest.mocked(cube.solution).mockResolvedValueOnce(setup);
+    for (let i = 0; i < 9; i++) {
+      await act(async () => move(stray[i], 400 + i * 100));
+      expect(solution).toHaveBeenCalledTimes(1);
+      expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction)'), element => element.textContent)).toEqual(['U']);
+      expect(container.querySelector('[aria-label="Path to solved"] .move:not(.done)')).toBeNull();
+      expect(container.querySelector('.scramble .current:not(.correction)')).toBeNull();
+    }
+    await act(async () => move(stray[9], 1300));
+    expect(solution).toHaveBeenLastCalledWith(cube.facelets(cube.solved().applyAlg(state.join(' '))));
+    expect(container.querySelector('.timer-panel')?.textContent).toContain('Return the cube to solved');
+    expect(container.querySelector('.scramble .correction')).toBeNull();
+    expect(save.mock.calls).toHaveLength(writes);
+    expect(save.mock.calls.at(-1)![0][0]).toEqual(recorded);
+    expect(generate).toHaveBeenCalledTimes(1);
+    await act(async () => setup.forEach((notation, i) => move(notation, 1500 + i * 100)));
+    expect(physicalFacelets).toBe(SOLVED);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls).toHaveLength(writes);
+  });
 });
 
 test('red corrections use shortened undo moves and disappear once the mistake is corrected', async () => {
@@ -2194,15 +2312,22 @@ test('hides scramble moves only during solving, without removing their layout co
 });
 
 test('the abort button beside the hidden-scramble message still saves an incomplete attempt', async () => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  expect(container.querySelector('.scramble-placeholder button')).not.toBeNull();
-  await click('Abort solve');
-  expect(container.querySelector('.scramble-placeholder')).toBeNull();
-  const solve = save.mock.calls.flatMap(([solves]) => solves).at(-1)!;
-  expect(solve.status).toBe('incomplete');
-  expect(solve.reason).toBe('Solve aborted by user.');
-  expect(solve.moves).toHaveLength(1);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    expect(container.querySelector('.scramble-placeholder button')).not.toBeNull();
+    await click('Abort solve');
+    expect(container.querySelector('.scramble-placeholder')).toBeNull();
+    const solve = save.mock.calls.flatMap(([solves]) => solves).at(-1)!;
+    expect(solve.status).toBe('incomplete');
+    expect(solve.reason).toBe('Solve aborted by user.');
+    expect(solve.moves).toHaveLength(1);
+  });
 });
 
 test('hiding distracting visuals defaults off, persists, and does not change solve timing or recording', async () => {
@@ -2284,38 +2409,45 @@ test.each(['true', 'false', '{"timer":true,"cube":"true","progressBar":false}', 
 });
 
 test('hide all can be toggled during a solve, including a mixed selection, and abort restores the visuals', async () => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
-  expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="Solve timeline"]')).not.toBeNull();
-  await click('Options');
-  const setting = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-describedby="hide-visuals-help"]')!;
-  await act(async () => setting.click());
-  expect(container.querySelector('[aria-label="Solving"]')).not.toBeNull();
-  const cubeSetting = Array.from(container.querySelectorAll('details label')).find(label => label.textContent === 'Cube')!.querySelector<HTMLInputElement>('input')!;
-  await act(async () => cubeSetting.click());
-  expect(setting.indeterminate).toBe(true);
-  expect(container.querySelector('[aria-label="Solve time"]')).toBeNull();
-  expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="Solve timeline"]')).toBeNull();
-  await act(async () => setting.click());
-  expect(setting.checked).toBe(true);
-  expect(setting.indeterminate).toBe(false);
-  expect(container.querySelector('.timer-panel [role="img"]')).toBeNull();
-  await act(async () => setting.click());
-  expect(container.querySelector('[aria-label="Solving"]')).toBeNull();
-  expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
-  expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="Solve timeline"]')).not.toBeNull();
-  await act(async () => setting.click());
-  await click('Close options');
-  await click('Abort solve');
-  expect(container.querySelector('[aria-label="Solving"]')).toBeNull();
-  expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
-  expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="View most recent solve"]')).not.toBeNull();
-  expect(save.mock.calls.flatMap(([solves]) => solves).at(-1)?.status).toBe('incomplete');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
+    expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Solve timeline"]')).not.toBeNull();
+    await click('Options');
+    const setting = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-describedby="hide-visuals-help"]')!;
+    await act(async () => setting.click());
+    expect(container.querySelector('[aria-label="Solving"]')).not.toBeNull();
+    const cubeSetting = Array.from(container.querySelectorAll('details label')).find(label => label.textContent === 'Cube')!.querySelector<HTMLInputElement>('input')!;
+    await act(async () => cubeSetting.click());
+    expect(setting.indeterminate).toBe(true);
+    expect(container.querySelector('[aria-label="Solve time"]')).toBeNull();
+    expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Solve timeline"]')).toBeNull();
+    await act(async () => setting.click());
+    expect(setting.checked).toBe(true);
+    expect(setting.indeterminate).toBe(false);
+    expect(container.querySelector('.timer-panel [role="img"]')).toBeNull();
+    await act(async () => setting.click());
+    expect(container.querySelector('[aria-label="Solving"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
+    expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Solve timeline"]')).not.toBeNull();
+    await act(async () => setting.click());
+    await click('Close options');
+    await click('Abort solve');
+    expect(container.querySelector('[aria-label="Solving"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Solve time"]')).not.toBeNull();
+    expect(container.querySelector('.timer-panel [role="img"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="View most recent solve"]')).not.toBeNull();
+    expect(save.mock.calls.flatMap(([solves]) => solves).at(-1)?.status).toBe('incomplete');
+  });
 });
 
 test('blocked preference storage defaults visual hiding off but still permits changing it', async () => {
@@ -2555,21 +2687,33 @@ test.each([100, 500, 501])('an extra turn after %s ms updates the timer and hist
 });
 
 test.each(['Abort solve', 'Disconnect', 'snapshot mismatch'])('%s displays red DNF badges beside the timer and history time', async action => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  if (action === 'snapshot mismatch') await act(async () => emit({ type: 'FACELETS', timestamp: 400, facelets: SOLVED }));
-  else await click(action);
-  const badges = container.querySelectorAll('.solve-penalty');
-  expect(badges).toHaveLength(2);
-  badges.forEach(badge => {
-    expect(badge.textContent).toBe('DNF');
-    expect(badge.classList.contains('text-bg-danger')).toBe(true);
+  return expectDiagnostics({
+    warn: action === 'Abort solve' ? [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ] : action === 'Disconnect' ? [
+      { reason: "Solve marked incomplete: Cube disconnected during the solve.", phase: "solving", dnfReason: "solve interrupted" },
+    ] : [
+      { reason: "Cube state differs from recorded moves. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Cube state differs from recorded moves. Resynchronize before continuing.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    if (action === 'snapshot mismatch') await act(async () => emit({ type: 'FACELETS', timestamp: 400, facelets: SOLVED }));
+    else await click(action);
+    const badges = container.querySelectorAll('.solve-penalty');
+    expect(badges).toHaveLength(2);
+    badges.forEach(badge => {
+      expect(badge.textContent).toBe('DNF');
+      expect(badge.classList.contains('text-bg-danger')).toBe(true);
+    });
+    expect(container.querySelector('.timer-value + .solve-penalty')).not.toBeNull();
+    expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
+    expect(save.mock.calls.at(-1)![0][0].dnfReason).toBe(action === 'Abort solve' ? 'solve aborted' : 'solve interrupted');
+    expect(container.querySelector('.timer-panel')?.textContent).not.toContain('Solve aborted by user.');
+    expect(container.querySelector('[aria-label="Solve history"]')?.textContent).not.toMatch(/solve aborted|solve interrupted/);
   });
-  expect(container.querySelector('.timer-value + .solve-penalty')).not.toBeNull();
-  expect(save.mock.calls.at(-1)![0][0].status).toBe('incomplete');
-  expect(save.mock.calls.at(-1)![0][0].dnfReason).toBe(action === 'Abort solve' ? 'solve aborted' : 'solve interrupted');
-  expect(container.querySelector('.timer-panel')?.textContent).not.toContain('Solve aborted by user.');
-  expect(container.querySelector('[aria-label="Solve history"]')?.textContent).not.toMatch(/solve aborted|solve interrupted/);
 });
 
 test('extra-turn penalties default disabled, apply no penalty, and remember a disabled preference', async () => {
@@ -2646,64 +2790,93 @@ test.each([
   ['guided', ['U', "R'"]],
   ['alternative', ['U2', "U'", "R'"]],
 ] as const)('an aborted solve shows recovery guidance and generates a scramble after %s recovery', async (_name, recovery) => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  await click('Abort solve');
-  expect(generate).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('.timer-panel')?.textContent).toContain('Return the cube to solved');
-  expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(['U', "R'"]);
-  expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')?.disabled).toBe(true);
-  const dnf = structuredClone(save.mock.calls.at(-1)![0][0]);
-  const writes = save.mock.calls.length;
-  for (let i = 0; i < recovery.length; i++) await act(async () => move(recovery[i], 400 + i * 100));
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(save.mock.calls).toHaveLength(writes);
-  expect(save.mock.calls.at(-1)![0][0]).toEqual(dnf);
-  await act(async () => resolveNext('F L2'));
-  expect(container.querySelector('.timer-panel')?.textContent).not.toContain('Return the cube to solved');
-  expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(['F', 'L2']);
-  expect(container.querySelector('.timer-display .solve-penalty')?.textContent).toBe('DNF');
-  await act(async () => { move('F', 1000); move('L2', 1100); move('L2', 1200); move("F'", 1400); });
-  expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ status: 'complete', duration: 200, inspection: 100 });
-  expect(save.mock.calls.at(-1)![0][0].id).not.toBe(dnf.id);
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    await click('Abort solve');
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.timer-panel')?.textContent).toContain('Return the cube to solved');
+    expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(['U', "R'"]);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="New scramble"]')?.disabled).toBe(true);
+    const dnf = structuredClone(save.mock.calls.at(-1)![0][0]);
+    const writes = save.mock.calls.length;
+    for (let i = 0; i < recovery.length; i++) await act(async () => move(recovery[i], 400 + i * 100));
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls).toHaveLength(writes);
+    expect(save.mock.calls.at(-1)![0][0]).toEqual(dnf);
+    await act(async () => resolveNext('F L2'));
+    expect(container.querySelector('.timer-panel')?.textContent).not.toContain('Return the cube to solved');
+    expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(['F', 'L2']);
+    expect(container.querySelector('.timer-display .solve-penalty')?.textContent).toBe('DNF');
+    await act(async () => { move('F', 1000); move('L2', 1100); move('L2', 1200); move("F'", 1400); });
+    expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ status: 'complete', duration: 200, inspection: 100 });
+    expect(save.mock.calls.at(-1)![0][0].id).not.toBe(dnf.id);
+  });
 });
 
 test('a solved authoritative snapshot during recovery starts a new scramble without modifying the DNF', async () => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
-  await click('Abort solve');
-  const writes = save.mock.calls.length;
-  physicalFacelets = SOLVED;
-  await act(async () => emit({ type: 'FACELETS', timestamp: 500, facelets: SOLVED }));
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(save.mock.calls).toHaveLength(writes);
-  await act(async () => resolveNext('F L2'));
-  expect(container.querySelector('.scramble-content')?.textContent).toBe('FL2');
+  return expectDiagnostics({
+    warn: [
+      { reason: "Solve aborted by user.", phase: "solving", dnfReason: "solve aborted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Solve aborted by user.", phase: "solving", dnfReason: "solve aborted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100); move('U2', 200); move('U', 300); });
+    await click('Abort solve');
+    const writes = save.mock.calls.length;
+    physicalFacelets = SOLVED;
+    await act(async () => emit({ type: 'FACELETS', timestamp: 500, facelets: SOLVED }));
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls).toHaveLength(writes);
+    await act(async () => resolveNext('F L2'));
+    expect(container.querySelector('.scramble-content')?.textContent).toBe('FL2');
+  });
 });
 
 test('a move gap reads the actual cube state before offering DNF recovery', async () => {
-  await click('Connect cube');
-  await act(async () => { move('R', 100, 1); move('U2', 200, 2); move('U', 300, 3); });
-  jest.mocked(cube.solution).mockResolvedValueOnce(["F'", 'U', "R'"]);
-  await act(async () => move('F', 400, 5));
-  expect(cube.solution).toHaveBeenLastCalledWith(physicalFacelets);
-  expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(["F'", 'U', "R'"]);
-  const dnf = save.mock.calls.at(-1)![0][0];
-  expect(dnf).toMatchObject({ status: 'incomplete', dnfReason: 'solve interrupted' });
-  expect(dnf.moves.map(turn => turn.move)).toEqual(['U']);
-  await act(async () => { move("F'", 500, 6); move('U', 600, 7); move("R'", 700, 8); });
-  expect(generate).toHaveBeenCalledTimes(2);
-  await act(async () => resolveNext('F L2'));
-  expect(container.querySelector('.scramble-content')?.textContent).toBe('FL2');
+  return expectDiagnostics({
+    warn: [
+      ['[Timer Bluetooth] Move counter gap or reset', { device: 'Test cube', previousSerial: 3, serial: 5, distance: 2, move: 'F' }],
+      { reason: "Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted", invalidateResult: true },
+      { reason: "Solve marked incomplete: Move counter gap or reset detected. Resynchronize the cube.", phase: "solving", dnfReason: "solve interrupted" },
+    ],
+  }, async () => {
+    await click('Connect cube');
+    await act(async () => { move('R', 100, 1); move('U2', 200, 2); move('U', 300, 3); });
+    jest.mocked(cube.solution).mockResolvedValueOnce(["F'", 'U', "R'"]);
+    await act(async () => move('F', 400, 5));
+    expect(cube.solution).toHaveBeenLastCalledWith(physicalFacelets);
+    expect(Array.from(container.querySelectorAll('.scramble-content .move')).map(move => move.textContent)).toEqual(["F'", 'U', "R'"]);
+    const dnf = save.mock.calls.at(-1)![0][0];
+    expect(dnf).toMatchObject({ status: 'incomplete', dnfReason: 'solve interrupted' });
+    expect(dnf.moves.map(turn => turn.move)).toEqual(['U']);
+    await act(async () => { move("F'", 500, 6); move('U', 600, 7); move("R'", 700, 8); });
+    expect(generate).toHaveBeenCalledTimes(2);
+    await act(async () => resolveNext('F L2'));
+    expect(container.querySelector('.scramble-content')?.textContent).toBe('FL2');
+  });
 });
 
 test('scramble generation failure is recoverable and does not turn the previous solve into a DNF', async () => {
-  await finishFirst();
-  await act(async () => rejectNext(new Error('Worker failed.')));
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Worker failed.');
-  expect(container.querySelector('[role="status"]')?.textContent).toContain('Read the cube state to retry');
-  expect(container.querySelector('[aria-label="Solve time"]')?.textContent).toBe('0.60');
-  expect(save.mock.calls.flatMap(([solves]) => solves).filter(solve => solve.status === 'incomplete')).toHaveLength(0);
-  const retry = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Read cube state');
-  expect(retry?.disabled).toBe(false);
+  return expectDiagnostics({
+    error: [
+      ['[Timer diagnostics] Scramble preparation failed', { phase: 'finished', initialFacelets: expect.stringMatching(/^[URFDLB]{54}$/), currentFacelets: expect.stringMatching(/^[URFDLB]{54}$/), bufferedEvents: 0 }, new Error("Worker failed.")],
+    ],
+    warn: [{ reason: 'Scramble preparation failed. Read the cube state to retry.', phase: 'finished', dnfReason: 'solve interrupted', invalidateResult: false }],
+  }, async () => {
+    await finishFirst();
+    await act(async () => rejectNext(new Error('Worker failed.')));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Worker failed.');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Read the cube state to retry');
+    expect(container.querySelector('[aria-label="Solve time"]')?.textContent).toBe('0.60');
+    expect(save.mock.calls.flatMap(([solves]) => solves).filter(solve => solve.status === 'incomplete')).toHaveLength(0);
+    const retry = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Read cube state');
+    expect(retry?.disabled).toBe(false);
+  });
 });

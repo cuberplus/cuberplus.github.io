@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, test } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { Column } from 'react-data-grid';
+import type { FastestSolve } from '../../smartcubeanalyzer/src/Models/Types';
 import { BEST_SOLVES_COLS, CellValue, SortableGrid, compareCells } from '../../smartcubeanalyzer/src/Components/ChartPanel';
 
 /**
@@ -108,7 +109,7 @@ describe('compareCells', () => {
 describe('SortableGrid', () => {
     test('fastest solves show relative dates and keep exact chronological sorting without a scramble column', () => {
         const dates = [new Date(Date.now() - 3 * 7 * 86400000).toISOString(), new Date(Date.now() - 86400000).toISOString()];
-        const rows = dates.map((date, index) => ({ id: String(index), date, time: '10.00', fullstep: 'No', scramble: 'R U' }));
+        const rows: FastestSolve[] = dates.map((date, index) => ({ id: String(index), source: 'cubeast', date, time: '10.00', fullstep: 'No', scramble: 'R U' }));
         render(<SortableGrid rows={rows} columns={[BEST_SOLVES_COLS[2], ...BEST_SOLVES_COLS.slice(0, 2)]} />);
         expect(screen.getByText('3 weeks ago')).toBeDefined();
         expect(screen.getByText('1 day ago')).toBeDefined();

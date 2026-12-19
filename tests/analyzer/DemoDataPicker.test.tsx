@@ -42,8 +42,8 @@ beforeEach(() => {
 
 async function openMenu() {
     render(React.createElement(FileInput));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Data', exact: true }).hasAttribute('disabled')).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Data', exact: true }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Data' }).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Data' }));
 }
 
 test('deleted Timer solves leave the loaded Analyzer data without removing other sources with the same ID', async () => {
@@ -81,7 +81,7 @@ test('a session deletion removes all matching Timer solves in a single update', 
 describe('the demo data picker', () => {
     test('source, CSV help and import actions stay inside the named Data dialog', async () => {
         render(React.createElement(FileInput));
-        const button = await screen.findByRole('button', { name: 'Data', exact: true });
+        const button = await screen.findByRole('button', { name: 'Data' });
         await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(screen.queryByRole('button', { name: 'My saved solves' })).toBeNull();

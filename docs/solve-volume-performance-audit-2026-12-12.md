@@ -218,7 +218,7 @@ work bounds; they complement but do not replace browser timing:
 | Timer sorting, paging, and statistics | [`app.test.ts`](../tests/timer/app.test.ts) checks history behavior; [`performance.test.ts`](../tests/timer/performance.test.ts) has an existing 50,000-solve statistics/PB check, not a browser sort or paging budget. |
 | Replay and Mistakes | [`replay.test.ts`](../tests/timer/replay.test.ts) checks lazy recording/history reads; [`feedback.test.ts`](../tests/timer/feedback.test.ts) checks historical context and cancellation. |
 | CSV export and preview | [`storage.test.ts`](../tests/timer/storage.test.ts) checks batched export parity; [`DataTasks.test.ts`](../tests/analyzer/DataTasks.test.ts) checks worker file-preview parity and scoped preparation. |
-| Large average details | [`average-dialog.test.ts`](../tests/timer/average-dialog.test.ts) and the standalone [`check-average-dialog.mjs`](../tests/browser/check-average-dialog.mjs) cover rendering and scrolling without a wall-clock assertion. |
+| Large average details | [`average-dialog.test.ts`](../tests/timer/average-dialog.test.ts) and the standalone [`check-average-dialog.mts`](../tests/browser/check-average-dialog.mts) cover rendering and scrolling without a wall-clock assertion. |
 
 For changes touching a hot path, remeasure **only the affected rows** in an
 isolated Playwright browser. Start with a non-private fixture for a quick check;

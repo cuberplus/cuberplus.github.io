@@ -16,9 +16,10 @@ type Manifest = {
   rows: { solve: string; catalog: number; trimmed: string | null }[];
 };
 type Stored = { id: string; name: string; resourceKey: string; appProperties: Record<string, string>; public: boolean; data: Catalog | Manifest | Snapshot };
-let drive: typeof import('../../src/sharing/drive'), request: jest.Mock<Promise<Response>, [string, RequestInit?]>;
+let drive: typeof import('../../src/sharing/drive'), request: jest.Mock<Promise<Response>, [RequestInfo | URL, RequestInit?]>;
 let files: Map<string, Stored>, sequence: number;
 const json = (value: object, status = 200) => new Response(JSON.stringify(value), { status });
+const fetchURL = (input: RequestInfo | URL) => input instanceof Request ? input.url : input.toString();
 const selection = (first: number, count: number): Snapshot => ({
   format: 'cuberplus-share-v1', kind: count === 1 ? 'solve' : 'average', time: 12,
   rows: Array.from({ length: count }, (_, index) => ({
@@ -41,7 +42,7 @@ beforeEach(() => {
     requestAccessToken: () => options.callback({ access_token: 'publisher-token', scope: 'https://www.googleapis.com/auth/drive.file', expires_in: 3600 }),
   }));
   request = jest.fn(async (address, init = {}) => {
-    const url = new URL(address), method = init.method ?? 'GET', id = url.pathname.match(/\/files\/([^/]+)/)?.[1];
+    const url = new URL(fetchURL(address)), method = init.method ?? 'GET', id = url.pathname.match(/\/files\/([^/]+)/)?.[1];
     if (method === 'POST' && url.pathname.endsWith('/files')) {
       const file: Stored = { id: `file-${++sequence}`, resourceKey: 'resource-key', public: false, ...JSON.parse(init.body as string) };
       files.set(file.id, file); return json(file);
@@ -61,7 +62,7 @@ beforeEach(() => {
     return json({ id, name: file.name, resourceKey: file.resourceKey });
   });
   globalThis.fetch = request;
-  drive = require('../../src/sharing/drive') as typeof drive;
+  drive = jest.requireActual<typeof drive>('../../src/sharing/drive');
 });
 test('overlapping ao1000 shares store 1001 solves, not 2000, and both resolve their original rows', async () => {
   await drive.connectSharing();
@@ -95,10 +96,10 @@ test('publishing uses separate file permission and verifies manifests and catalo
   await drive.connectSharing();
   const file = await drive.publishShare(selection(1, 1));
   expect(mockOAuth.mock.calls[0][0].scope).toBe('https://www.googleapis.com/auth/drive.file');
-  const creates = request.mock.calls.filter(([url, init]) => url.endsWith('/files') && init?.method === 'POST');
+  const creates = request.mock.calls.filter(([url, init]) => fetchURL(url).endsWith('/files') && init?.method === 'POST');
   expect(creates.map(([, init]) => JSON.parse(init!.body as string).appProperties)).toEqual([{ cuberplusCatalog: 'v1' }, { cuberplusShare: 'v2' }]);
   expect(creates.every(([, init]) => !JSON.parse(init!.body as string).parents)).toBe(true);
-  const anonymous = request.mock.calls.filter(([url]) => url.includes('key=public-api-key'));
+  const anonymous = request.mock.calls.filter(([url]) => fetchURL(url).includes('key=public-api-key'));
   expect(anonymous).toHaveLength(2);
   expect(anonymous.every(([, init]) => init?.credentials === 'omit' && !(init.headers as Record<string, string>)['Authorization'])).toBe(true);
   expect(anonymous[0][1]?.headers).toEqual({ 'X-Goog-Drive-Resource-Keys': `${file.id}/resource-key` });
@@ -108,7 +109,7 @@ test('publishing uses separate file permission and verifies manifests and catalo
 test('failed anonymous verification deletes the new link, retains reusable catalog data, and permits retry', async () => {
   await drive.connectSharing();
   const normal = request.getMockImplementation()!;
-  request.mockImplementation((url, init) => url.includes('key=') ? Promise.resolve(json({}, 403)) : normal(url, init));
+  request.mockImplementation((url, init) => fetchURL(url).includes('key=') ? Promise.resolve(json({}, 403)) : normal(url, init));
   await expect(drive.publishShare(selection(1, 1))).rejects.toThrow('unavailable');
   expect(files.size).toBe(1); expect(catalogs()).toHaveLength(1);
   request.mockImplementation(normal);

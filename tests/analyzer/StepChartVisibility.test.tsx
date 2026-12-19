@@ -10,9 +10,8 @@
 import { beforeAll, describe, expect, jest, test } from '@jest/globals';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import React from 'react';
+import React, { act } from 'react';
 
-interface ChartMockProps { children?: React.ReactNode }
 
 jest.mock('react-chartjs-2', () => ({
     Line: () => React.createElement('div', { 'data-chart': 'line' }),
@@ -23,7 +22,7 @@ jest.mock('react-chartjs-2', () => ({
 
 jest.mock('../../smartcubeanalyzer/src/Workers/createChartWorker', () => ({
     createChartWorker: () => {
-        const { computeAllChartData: compute } = require('../../smartcubeanalyzer/src/Workers/chartWorker') as typeof import('../../smartcubeanalyzer/src/Workers/chartWorker');
+        const { computeAllChartData: compute } = jest.requireActual<typeof import('../../smartcubeanalyzer/src/Workers/chartWorker')>('../../smartcubeanalyzer/src/Workers/chartWorker');
         const worker: { onmessage: ((e: MessageEvent) => void) | null; postMessage(input: WorkerInput): void; terminate(): void } = {
             onmessage: null,
             postMessage(input: WorkerInput) {
@@ -113,7 +112,7 @@ async function renderCharts(solves: Solve[], method: MethodName) {
         use4SegmentTiming: true,
     } as React.ComponentProps<typeof ChartPanel>));
     await waitFor(() => expect(screen.queryByText(chartTitle(ALWAYS_PRESENT))).not.toBeNull(), { timeout: 60_000 });
-    fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
 }
 
 beforeAll(() => {
@@ -139,7 +138,7 @@ test.each(['cfop-small.csv', 'acubemy.csv'])('reloading %s details redraws chart
     const csv = readFileSync(join(process.cwd(), 'smartcubeanalyzer', 'public', 'demo', file), 'utf8').split(/\r?\n/).slice(0, 33).join('\n');
     const imported = parseCsv(csv, ',').filter(solve => solve.method === MethodName.CFOP && !solve.isCorrupt && !solve.dnf).slice(-5);
     const compact = imported.map(solve => ({ ...solve, steps: [], recognitionTime: 0, executionTime: 0 }));
-    let resident = compact;
+    let resident: typeof imported = compact;
     const worker = {
         onmessage: null as ((event: MessageEvent) => void) | null,
         postMessage: jest.fn((input: WorkerInput) => {
@@ -153,7 +152,7 @@ test.each(['cfop-small.csv', 'acubemy.csv'])('reloading %s details redraws chart
         steps: Const.MethodSteps[MethodName.CFOP], methodName: MethodName.CFOP, windowSize: 5,
         pointsPerGraph: 20, goodTime: 15, badTime: 20, useLogScale: false, use4SegmentTiming: true };
     const view = render(<ChartPanel ref={panel} {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
     const requests = worker.postMessage.mock.calls.length;
     resident = imported;
     const sourceSolves = [...compact];
@@ -216,8 +215,8 @@ describe('a Cubeast export that does have step timings', () => {
             render(<ChartPanel solves={solves} steps={step === StepName.F2L_1 ? [StepName.F2L_1, StepName.F2L_2, StepName.F2L_3] : [step]}
                 methodName={MethodName.CFOP} windowSize={5} pointsPerGraph={20} goodTime={15} badTime={20} useLogScale={false} use4SegmentTiming />);
             await screen.findByText('Average Time');
-            fireEvent.click(screen.getByRole('button', { name: 'Cases', exact: true }));
-            const practice = screen.getByRole('region', { name: 'Algorithm Practice', exact: true });
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cases' })); });
+            const practice = screen.getByRole('region', { name: 'Algorithm Practice' });
             const row = within(practice).getAllByRole('row')[1];
             const cells = within(row).getAllByRole('gridcell');
             expect(cells[3].textContent).toBe(step === StepName.F2L_1 ? '2' : '1');
@@ -245,18 +244,18 @@ describe('a Cubeast export that does have step timings', () => {
             windowSize: 100, pointsPerGraph: 20, goodTime: 15, badTime: 20, useLogScale: false, use4SegmentTiming: true };
         const view = render(<ChartPanel {...props} />);
         await screen.findByText('Average Time');
-        const cases = screen.getByRole('button', { name: 'Cases', exact: true });
+        const cases = screen.getByRole('button', { name: 'Cases' });
         fireEvent.click(cases);
-        expect(screen.getByRole('button', { name: 'Cases', exact: true }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: 'Cases' }).getAttribute('aria-pressed')).toBe('true');
         expect(cases.className).toContain('btn-primary');
         view.rerender(<ChartPanel {...props} solves={[...solves]} windowSize={120} />);
         expect(cases.getAttribute('aria-pressed')).toBe('true');
         view.rerender(<ChartPanel {...props} steps={Const.MethodSteps[MethodName.CFOP]} />);
-        expect(screen.getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-pressed')).toBe('true');
-        expect(screen.getByRole('button', { name: 'Cases', exact: true }).getAttribute('aria-pressed')).toBe('false');
-        fireEvent.click(screen.getByRole('button', { name: 'Progress', exact: true }));
+        expect(screen.getByRole('button', { name: 'Overview' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: 'Cases' }).getAttribute('aria-pressed')).toBe('false');
+        fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
         view.rerender(<ChartPanel {...props} steps={Const.MethodSteps[MethodName.CFOP]} useLogScale />);
-        expect(screen.getByRole('button', { name: 'Progress', exact: true }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: 'Progress' }).getAttribute('aria-pressed')).toBe('true');
     });
 
     test('the step charts are still shown', async () => {

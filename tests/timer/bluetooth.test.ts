@@ -1,20 +1,22 @@
 import { jest } from '@jest/globals';
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { Subject } from 'rxjs';
 import type { SmartCubeConnection, SmartCubeEvent } from 'smartcube-web-bluetooth';
 
 const connectSmartCube = jest.fn<typeof import('smartcube-web-bluetooth').connectSmartCube>();
-jest.unstable_mockModule('smartcube-web-bluetooth', () => ({ connectSmartCube }));
-const { BluetoothCube } = await import('../../timer/src/Bluetooth/bluetooth');
+jest.doMock('smartcube-web-bluetooth', () => ({ connectSmartCube }));
+let BluetoothCube: (typeof import('../../timer/src/Bluetooth/bluetooth'))["BluetoothCube"];
+beforeAll(async () => {
+  ({ BluetoothCube } = jest.requireActual<typeof import('../../timer/src/Bluetooth/bluetooth')>('../../timer/src/Bluetooth/bluetooth'));
+});
 const saved = new Map<string, string>();
 const setItem = jest.fn((key: string, value: string) => { saved.set(key, value); });
 const key = 'timer-last-cube-mac';
 const info = jest.spyOn(console, 'info');
-const errors = jest.spyOn(console, 'error');
-const warnings = jest.spyOn(console, 'warn');
 const debug = jest.spyOn(console, 'debug');
 
 beforeEach(() => {
-  for (const logger of [info, errors, warnings, debug]) logger.mockReset().mockImplementation(() => {});
+  for (const logger of [info, debug]) logger.mockReset().mockImplementation(() => {});
   connectSmartCube.mockReset();
   setItem.mockReset().mockImplementation((key, value) => { saved.set(key, value); });
   saved.clear();
@@ -56,8 +58,11 @@ test('a rejected connection does not replace the last working address', async ()
   saved.set(key, '11:22:33:44:55:66');
   const failure = new Error('MAC verification failed.');
   connectSmartCube.mockRejectedValue(failure);
-  await expect(new BluetoothCube().connect('00:00:00:00:00:00', () => {}, () => {}, () => {})).rejects.toThrow('MAC verification failed');
-  expect(errors).toHaveBeenCalledWith('[Timer Bluetooth] Library connection failed', expect.objectContaining({ name: 'Error', message: failure.message, stack: failure.stack }), failure);
+  await expectDiagnostics({ error: [[
+    '[Timer Bluetooth] Library connection failed', expect.objectContaining({ elapsedMs: expect.any(Number), name: 'Error', message: failure.message, stack: failure.stack }), failure,
+  ]] }, async () => {
+    await expect(new BluetoothCube().connect('00:00:00:00:00:00', () => {}, () => {}, () => {})).rejects.toThrow('MAC verification failed');
+  });
   expect(saved.get(key)).toBe('11:22:33:44:55:66');
   expect(setItem).not.toHaveBeenCalled();
 });
@@ -76,8 +81,11 @@ test('a failed hardware reset propagates instead of reporting successful calibra
   connectSmartCube.mockResolvedValue(connection);
   const adapter = new BluetoothCube();
   await adapter.connect('', () => {}, () => {}, () => {});
-  jest.mocked(connection.sendCommand).mockRejectedValue(new Error('Reset failed'));
-  await expect(adapter.calibrate()).rejects.toThrow('Reset failed');
+  const failure = new Error('Reset failed');
+  jest.mocked(connection.sendCommand).mockRejectedValue(failure);
+  await expectDiagnostics({ error: [['[Timer Bluetooth] Hardware recalibration failed', failure]] }, async () => {
+    await expect(adapter.calibrate()).rejects.toThrow('Reset failed');
+  });
   await adapter.disconnect();
 });
 
@@ -114,29 +122,33 @@ test('logs connection diagnostics and errors without logging incoming moves', as
   expect(info).toHaveBeenCalledWith(expect.stringMatching(/Sending REQUEST_FACELETS$/), '');
   expect(info).toHaveBeenCalledWith(expect.stringMatching(/REQUEST_BATTERY write completed$/), '');
   const move: SmartCubeEvent = { type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null };
-  for (const logger of [info, errors, warnings, debug]) logger.mockClear();
+  for (const logger of [info, debug]) logger.mockClear();
   stream.next(move);
   expect(events).toHaveBeenCalledWith(move);
-  for (const logger of [info, errors, warnings, debug]) expect(logger).not.toHaveBeenCalled();
+  for (const logger of [info, debug]) expect(logger).not.toHaveBeenCalled();
   const gyro: SmartCubeEvent = { type: 'GYRO', timestamp: 2, quaternion: { x: 0, y: 0, z: 0, w: 1 } };
   stream.next(gyro);
   expect(events).not.toHaveBeenCalledWith(gyro);
   expect(debug).not.toHaveBeenCalled();
   expect(info).not.toHaveBeenCalledWith(expect.stringMatching(/Cube event$/), gyro);
   const failure = new Error('Notifications lost.');
-  stream.error(failure);
-  expect(errors).toHaveBeenCalledWith('[Timer Bluetooth] Cube event stream failed', failure);
+  await expectDiagnostics({
+    error: [['[Timer Bluetooth] Cube event stream failed', failure]],
+    warn: [['[Timer Bluetooth] Last cube events', JSON.stringify([move])]],
+  }, () => { stream.error(failure); });
   expect(events).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'DISCONNECT' }));
   await adapter.disconnect();
 });
 
 test('unavailable local storage does not prevent a verified connection', async () => {
-  setItem.mockImplementation(() => { throw new DOMException('Storage blocked.', 'SecurityError'); });
+  const failure = new DOMException('Storage blocked.', 'SecurityError');
+  setItem.mockImplementation(() => { throw failure; });
   const connection = verifiedConnection();
   connectSmartCube.mockResolvedValue(connection);
   const adapter = new BluetoothCube();
   const connected = jest.fn();
-  await adapter.connect('', () => {}, connected, () => {});
+  await expectDiagnostics({ warn: [['[Timer Bluetooth] Could not remember MAC; connection can continue', failure]] },
+    () => adapter.connect('', () => {}, connected, () => {}));
   expect(connected).toHaveBeenCalledWith(connection);
   await adapter.disconnect();
 });
@@ -151,13 +163,14 @@ test('physical snapshots, battery and unexpected disconnects retain a bounded ra
   expect(loggedDetails('Physical cube snapshot received')).toMatchObject({ facelets, serial: 1 });
   stream.next({ type: 'BATTERY', timestamp: 0, batteryLevel: 42 });
   expect(info).toHaveBeenCalledWith(expect.stringContaining('Battery level'), 42);
-  for (const logger of [info, errors, warnings, debug]) logger.mockClear();
+  for (const logger of [info, debug]) logger.mockClear();
   for (let serial = 2; serial <= 61; serial++) {
     stream.next({ type: 'MOVE', timestamp: serial, move: 'R', serial, face: 1, direction: 0, localTimestamp: serial, cubeTimestamp: serial });
   }
-  for (const logger of [info, errors, warnings, debug]) expect(logger).not.toHaveBeenCalled();
-  stream.next({ type: 'DISCONNECT', timestamp: 62 });
-  const report = JSON.parse(String(warnings.mock.calls[0][1]));
+  for (const logger of [info, debug]) expect(logger).not.toHaveBeenCalled();
+  const captured = await expectDiagnostics({ warn: [['[Timer Bluetooth] Cube disconnected unexpectedly', expect.any(String)]] },
+    () => { stream.next({ type: 'DISCONNECT', timestamp: 62 }); });
+  const report = JSON.parse(String(captured.warn[0][1]));
   expect(report).toMatchObject({ device: 'Test cube', protocol: connection.protocol });
   expect(report.recentEvents).toHaveLength(40);
   expect(report.recentEvents.at(-2)).toMatchObject({ type: 'MOVE', serial: 61 });
@@ -183,8 +196,9 @@ test('firmware details and physical snapshots are copyable text; repeated snapsh
   expect(loggedDetails('Physical cube snapshot received')).toMatchObject({ ...snapshot, protocol: connection.protocol, hardware, receivedAt: expect.any(Number) });
   stream.next({ ...snapshot, timestamp: 46, serial: 1 });
   expect(info.mock.calls.filter(([text]) => String(text).endsWith('Physical cube snapshot received'))).toHaveLength(2);
-  stream.next({ type: 'DISCONNECT', timestamp: 47 });
-  const report = JSON.parse(String(warnings.mock.calls[0][1]));
+  const captured = await expectDiagnostics({ warn: [['[Timer Bluetooth] Cube disconnected unexpectedly', expect.any(String)]] },
+    () => { stream.next({ type: 'DISCONNECT', timestamp: 47 }); });
+  const report = JSON.parse(String(captured.warn[0][1]));
   expect(report.recentEvents).toHaveLength(4);
   expect(report.recentEvents[0]).toMatchObject(hardware);
   await adapter.disconnect();
@@ -198,8 +212,8 @@ test('failure to read firmware information does not prevent connecting or receiv
   jest.mocked(connection.sendCommand).mockRejectedValue(failure);
   connectSmartCube.mockResolvedValue(connection);
   const adapter = new BluetoothCube(), events = jest.fn();
-  await adapter.connect('', events, () => {}, () => {});
-  expect(warnings).toHaveBeenCalledWith(expect.stringContaining('Hardware information request failed'), failure);
+  await expectDiagnostics({ warn: [['[Timer Bluetooth] Hardware information request failed; connection can continue', failure]] },
+    () => adapter.connect('', events, () => {}, () => {}));
   stream.next({ type: 'MOVE', timestamp: 1, move: 'R', serial: 0, face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: 1 });
   expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: 'MOVE', serial: 0 }));
   await adapter.disconnect();

@@ -1,7 +1,12 @@
 import { AlgorithmMatcher, cubeRotations } from '../../timer/src/Analysis/algorithmMatching';
 import { loadCube } from '../../timer/src/Core/puzzle';
 
-const cube = await loadCube(), matcher = new AlgorithmMatcher(cube);
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let matcher: InstanceType<typeof AlgorithmMatcher>;
+beforeAll(async () => {
+  cube = await loadCube();
+  matcher = new AlgorithmMatcher(cube);
+});
 test.each(["R U R'", " R2' \n U' R ", "y R U R'", "x R U M' r Fw S E' x'", "M2 U M2 U2 M2 U M2", "[R U R', D]", "(r U M' Fw')2",
   ...['R', 'U', 'F', 'D', 'L', 'B', 'r', 'u', 'f', 'd', 'l', 'b', 'M', 'E', 'S', 'x', 'y', 'z']
     .flatMap(move => ['', '2', "'"].map(suffix => move + suffix))])('%s expands to the same physical turns and final frame', algorithm => {
@@ -9,7 +14,7 @@ test.each(["R U R'", " R2' \n U' R ", "y R U R'", "x R U M' r Fw S E' x'", "M2 U
   const actual = cube.solved().applyAlg(moves.join(' ')).applyTransformation(rotation);
   const expected = cube.solved().applyAlg(algorithm);
   for (const orbit of ['EDGES', 'CORNERS']) expect(actual.patternData[orbit]).toEqual(expected.patternData[orbit]);
-  expect(actual.patternData.CENTERS.pieces).toEqual(expected.patternData.CENTERS.pieces);
+  expect(actual.patternData["CENTERS"].pieces).toEqual(expected.patternData["CENTERS"].pieces);
 });
 test('ordinary-turn normalization preserves callback indices and half-turn direction', () => {
   const observed: [string, number][] = [];
@@ -51,7 +56,7 @@ test('all calibrated cube frames normalize consistently', () => {
     const { moves, rotation: final } = matcher.outerMoves(algorithm);
     const actual = cube.solved().applyAlg(moves.join(' ')).applyTransformation(final);
     const expected = cube.solved().applyAlg(algorithm);
-    expect(actual.patternData.CORNERS).toEqual(expected.patternData.CORNERS);
-    expect(actual.patternData.EDGES).toEqual(expected.patternData.EDGES);
+    expect(actual.patternData["CORNERS"]).toEqual(expected.patternData["CORNERS"]);
+    expect(actual.patternData["EDGES"]).toEqual(expected.patternData["EDGES"]);
   }
 });

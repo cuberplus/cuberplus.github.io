@@ -12,15 +12,24 @@ import { locations } from '../../shared/cube/cubeLocations';
 
 let signalReady: (() => void) | undefined, receive: (event: CubeEvent) => void = () => {};
 const unsubscribe = jest.fn();
-await jest.unstable_mockModule('../../timer/src/Components/CubeView', () => ({ CubeView: ({ ready }: { ready?: () => void }) => { signalReady = ready; return null; } }));
-await jest.unstable_mockModule('../../shared/cube/connection', () => ({ cubeConnection: { onEvent: (listener: typeof receive) => { receive = listener; return unsubscribe; } } }));
-const { OrientationFlashcards } = await import('../../src/trainer/OrientationFlashcards');
-const cube = await loadCube(), facelets = cube.facelets(cube.solved().applyAlg('U'));
-const attempts: OrientationAttempt[] = [
+jest.doMock('../../timer/src/Components/CubeView', () => ({ CubeView: ({ ready }: { ready?: () => void }) => { signalReady = ready; return null; } }));
+jest.doMock('../../shared/cube/connection', () => ({ cubeConnection: { onEvent: (listener: typeof receive) => { receive = listener; return unsubscribe; } } }));
+let OrientationFlashcards: (typeof import('../../src/trainer/OrientationFlashcards'))["OrientationFlashcards"];
+beforeAll(async () => {
+  ({ OrientationFlashcards } = jest.requireActual<typeof import('../../src/trainer/OrientationFlashcards')>('../../src/trainer/OrientationFlashcards'));
+});
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let facelets: ReturnType<typeof cube.facelets>;
+beforeAll(async () => {
+  cube = await loadCube();
+  facelets = cube.facelets(cube.solved().applyAlg('U'));
+});
+let attempts: OrientationAttempt[];
+beforeAll(() => { attempts = [
   { id: 'a', facelets, edge: 1, position: 8, caseKey: `${facelets}:1`, stage: 'scrambled', date: '2026-11-23T12:00:00Z', oriented: true, answer: true, correct: true, milliseconds: 9000, gray: false },
   { id: 'b', facelets, edge: 2, position: 1, caseKey: `${facelets}:2`, stage: 'cross-solved', date: '2026-11-22T12:00:00Z', oriented: false, answer: true, correct: false, milliseconds: 11000, gray: true },
   { id: 'c', facelets, edge: 3, position: 0, caseKey: `${facelets}:3`, stage: 'f2l-solved', date: '2026-11-21T12:00:00Z', oriented: true, answer: false, correct: false, milliseconds: 2000, gray: true },
-];
+]; });
 beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
   Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
@@ -42,9 +51,9 @@ const cells = (table: HTMLElement, column: number) => Array.from(table.querySele
 test('statistics and recent answers are expanded cards with a sortable control for every data column', async () => {
   const view = show();
   for (const name of ['Case statistics', 'Recent answers']) {
-    const card = await screen.findByRole('article', { name, exact: true });
+    const card = await screen.findByRole('article', { name });
     expect(card.classList.contains('card')).toBe(true);
-    const table = within(card).getByRole('table', { name, exact: true });
+    const table = within(card).getByRole('table', { name });
     expect(table.closest('details')).toBeNull();
     expect(within(table).getAllByRole('columnheader')).toHaveLength(6);
     expect(table.querySelectorAll('thead button[type="button"]')).toHaveLength(6);
@@ -53,7 +62,7 @@ test('statistics and recent answers are expanded cards with a sortable control f
   }
   const table = screen.getByRole('table', { name: 'Recent answers' });
   const rows = Array.from(table.querySelectorAll('tbody tr')), body = table.querySelector('tbody');
-  const time = within(table).getByRole('button', { name: 'Time', exact: true });
+  const time = within(table).getByRole('button', { name: 'Time' });
   time.focus(); fireEvent.click(time);
   expect(cells(table, 5)).toEqual(['2.00s', '9.00s', '11.00s']);
   expect(document.activeElement).toBe(time);
@@ -62,13 +71,13 @@ test('statistics and recent answers are expanded cards with a sortable control f
   expect(within(table.closest('article')!).getByRole('status').textContent).toBe('Sorted by Time, ascending, 3 rows');
   fireEvent.click(time);
   expect(cells(table, 5)).toEqual(['11.00s', '9.00s', '2.00s']);
-  fireEvent.click(within(table).getByRole('button', { name: 'When', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'When' }));
   expect(Array.from(table.querySelectorAll('tbody time'), node => node.getAttribute('datetime'))).toEqual(attempts.map(row => row.date).reverse());
-  fireEvent.click(within(table).getByRole('button', { name: 'State', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'State' }));
   expect(cells(table, 1)).toEqual(['Cross solved', 'F2L solved', 'Scrambled']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Result', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Result' }));
   expect(cells(table, 4)).toEqual(['Correct', 'Incorrect', 'Incorrect']);
-  fireEvent.click(within(table).getAllByRole('button', { name: 'Review case', exact: true })[0]);
+  fireEvent.click(within(table).getAllByRole('button', { name: 'Review case' })[0]);
   expect(screen.getByRole('region', { name: 'Recorded flashcard' }).textContent).toContain(`Recorded case: ${edgeName(attempts[0].position)}`);
   expect(JSON.parse(localStorage.getItem(ORIENTATION_ATTEMPTS)!)).toEqual(attempts);
   view.unmount();
@@ -77,12 +86,12 @@ test('case statistics sort numeric averages, accuracies and counts independently
   localStorage.setItem(ORIENTATION_ATTEMPTS, JSON.stringify([...attempts, { ...attempts[0], id: 'a2' }]));
   show();
   const table = await screen.findByRole('table', { name: 'Case statistics' });
-  fireEvent.click(within(table).getByRole('button', { name: 'Average', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Average' }));
   expect(cells(table, 5)).toEqual(['2.00s', '9.00s', '11.00s']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Accuracy', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Accuracy' }));
   expect(cells(table, 4)).toEqual(['0%', '0%', '100%']);
-  fireEvent.click(within(table).getByRole('button', { name: 'Attempts', exact: true }));
-  fireEvent.click(within(table).getByRole('button', { name: 'Attempts', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Attempts' }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Attempts' }));
   expect(cells(table, 3)).toEqual(['2', '1', '1']);
   expect(screen.getByRole('table', { name: 'Recent answers' }).querySelector('th[aria-sort]')!.textContent).toBe('When');
 });
@@ -93,7 +102,7 @@ test('sorting recent answers stays within the latest twenty and retains all save
   localStorage.setItem(ORIENTATION_ATTEMPTS, JSON.stringify(saved));
   show();
   const recent = await screen.findByRole('table', { name: 'Recent answers' });
-  fireEvent.click(within(recent).getByRole('button', { name: 'Time', exact: true }));
+  fireEvent.click(within(recent).getByRole('button', { name: 'Time' }));
   expect(recent.querySelectorAll('tbody tr')).toHaveLength(20);
   expect(cells(recent, 5)[0]).toBe('6.00s');
   expect(cells(screen.getByRole('table', { name: 'Case statistics' }), 3)).toEqual(['25']);
@@ -141,24 +150,24 @@ test('color options persist independently while recorded previews retain their o
   const top = within(dialog).getByLabelText('Top color'), front = within(dialog).getByLabelText('Front color');
   expect((top as HTMLSelectElement).value).toBe('Red');
   expect((front as HTMLSelectElement).value).toBe('Blue');
-  expect(within(front).getByRole('option', { name: 'Orange', exact: true }).hasAttribute('disabled')).toBe(true);
+  expect(within(front).getByRole('option', { name: 'Orange' }).hasAttribute('disabled')).toBe(true);
   fireEvent.change(top, { target: { value: 'Random' } });
   expect(JSON.parse(localStorage.getItem(ORIENTATION_SETTINGS)!)).toMatchObject({ topColor: 'Random', frontColor: 'Blue' });
   const table = await screen.findByRole('table', { name: 'Recent answers' }), image = within(table).getByRole('img');
   expect(image.getAttribute('data-color-frame')).toBe('x');
   expect(image.querySelector('[data-facelet="4"]')!.getAttribute('fill')).toBe('#009b48');
   dialog.open = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards' }));
   expect(top.matches(':disabled')).toBe(true);
 });
-const turn = (move: string) => act(() => receive({ type: 'MOVE', move, face: 0, direction: move.endsWith("'") ? -1 : 1, localTimestamp: null, cubeTimestamp: null }));
+const turn = (move: string) => act(() => receive({ type: 'MOVE', timestamp: performance.now(), move, face: 0, direction: move.endsWith("'") ? -1 : 1, localTimestamp: null, cubeTimestamp: null }));
 const saved = () => JSON.parse(localStorage.getItem(ORIENTATION_ATTEMPTS)!) as OrientationAttempt[];
 test('U and U-prime answer once through the timed, persisted path, only while a card is ready', () => {
   jest.useFakeTimers();
   const view = show();
   turn('U'); expect(saved()).toHaveLength(3);
-  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards', exact: true }));
-  const oriented = screen.getByRole('button', { name: 'Oriented (U)', exact: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards' }));
+  const oriented = screen.getByRole('button', { name: 'Oriented (U)' });
   expect(oriented.hasAttribute('disabled')).toBe(true);
   turn('U'); expect(saved()).toHaveLength(3);
   act(() => signalReady!());
@@ -179,7 +188,7 @@ test('U and U-prime answer once through the timed, persisted path, only while a 
   expect(saved()).toHaveLength(5);
   expect(saved()[0]).toEqual(expect.objectContaining({ answer: false, milliseconds: 300 }));
   expect(saved()[0].correct).toBe(!saved()[0].oriented);
-  fireEvent.click(screen.getByRole('button', { name: 'Stop flashcards', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Stop flashcards' }));
   turn('U'); expect(saved()).toHaveLength(5);
   view.unmount();
   expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -188,7 +197,7 @@ test('cube turns cannot answer flashcards after leaving the trainer or hiding th
   jest.useFakeTimers();
   const tree = (visible: boolean) => createElement(PageVisible.Provider, { value: visible }, createElement(OrientationFlashcards, { cube, back: () => {} }));
   const view = render(tree(true));
-  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start flashcards' }));
   act(() => signalReady!());
   Object.defineProperty(document, 'hidden', { value: true, configurable: true });
   turn('U'); expect(saved()).toHaveLength(3);

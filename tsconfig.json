@@ -10,6 +10,9 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
     "noImplicitReturns": true,
     "noPropertyAccessFromIndexSignature": true,
     "noUncheckedSideEffectImports": true,
@@ -21,6 +24,18 @@
     "noFallthroughCasesInSwitch": true,
     "module": "esnext",
     "moduleResolution": "bundler",
+    "paths": {
+      "/src/*": ["./src/*"],
+      "/node_modules/.vite/deps/react.js": ["./node_modules/@types/react/index.d.ts"],
+      "/node_modules/.vite/deps/react-dom.js": ["./node_modules/@types/react-dom/index.d.ts"],
+      "/node_modules/.vite/deps/react-dom_client.js": ["./node_modules/@types/react-dom/client.d.ts"],
+      "/node_modules/.vite/deps/chart__js_auto.js": ["./node_modules/chart.js/auto/auto.d.ts"],
+      "react-dom/server.node": ["./node_modules/@types/react-dom/server.d.ts"],
+      "/shared/*": ["./shared/*"],
+      "/timer/*": ["./timer/*"],
+      "/scrambler/*": ["./scrambler/*"],
+      "/smartcubeanalyzer/*": ["./smartcubeanalyzer/*"]
+    },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
@@ -29,7 +44,7 @@
     "useUnknownInCatchVariables": true
   },
   "include": [
-    "src", "shared", "timer/src", "smartcubeanalyzer/src", "scrambler/src", "scripts", "vite.config.ts"
+    "src", "shared", "timer/src", "smartcubeanalyzer/src", "scrambler/src", "scripts", "tests", "vite.config.ts"
   ],
-  "exclude": ["**/tests/**", "**/__mocks__/**", "**/*.test.*", "**/testHelpers.ts"]
+  "exclude": ["node_modules", "build"]
 }

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { KPattern } from 'cubing/kpuzzle';
-import type { Cube } from '../../timer/src/Core/puzzle';
+import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { CasePractice } from '../../src/trainer/CasePractice';
 import { DrillCaseImage } from '../../src/trainer/DrillCaseImage';
 import { Practice } from '../../src/trainer/practice';
@@ -19,17 +19,27 @@ jest.mock('../../shared/cube/connection', () => ({
 const settings = { upcomingCases: true, caseNames: true, hidePLL: true, crossColor: 'Yellow', frontColor: 'Green' } as const;
 const pattern = {} as KPattern;
 const facelets = jest.fn((_pattern: KPattern) => 'URFDLB'.split('').map(face => face.repeat(9)).join(''));
-const applyAlg = jest.fn(() => ({ patternData: { CENTERS: { pieces: [0, 1, 2, 3, 4, 5] } } }));
-const cube = { facelets, solved: () => ({ applyAlg }) } as Partial<Cube> as Cube;
+let cube: Cube, solvedPattern: KPattern;
+const applyAlg = jest.fn((_algorithm: Parameters<KPattern['applyAlg']>[0]) => solvedPattern);
+beforeAll(async () => {
+  cube = await loadCube();
+  solvedPattern = cube.solved();
+  jest.spyOn(solvedPattern, 'applyAlg').mockImplementation(applyAlg);
+  jest.spyOn(cube, 'solved').mockReturnValue(solvedPattern);
+  jest.spyOn(cube, 'facelets').mockImplementation(facelets);
+});
 afterEach(() => { cleanup(); jest.clearAllMocks(); });
 
 test.each(['single', 'custom'] as const)('%s practice shows each queued setup with its own frame and OLL-only hiding', mode => {
-  const queue = ['OLL-27', 'OLL-27', 'PLL-T', 'F2L-1'].map((key, index) => ({
-    ...algorithms.find(entry => `${entry.category}-${entry.id}` === key)!,
+  const queue = ['OLL-27', 'OLL-27', 'PLL-T', 'F2L-1'].map((key, index) => {
+    const entry = algorithms.find(entry => `${entry.category}-${entry.id}` === key)!;
+    return {
+    ...entry, solution: entry.algorithm,
     pattern: { index } as Partial<KPattern> as KPattern,
     preAuf: ['U', 'U2', "U'", ''][index], postAuf: ['', 'U', 'U2', "U'"][index], colorFrame: ['', 'x', 'y', 'z2'][index],
-  }));
-  const practice = { phase: 'running', queue, pattern, moves: [], splitAt: performance.now(), tick: () => {} };
+  }; });
+  const practice = { phase: 'running', queue, pattern, moves: [], splitAt: performance.now(), tick: () => {} } satisfies
+    Pick<Practice, 'phase' | 'queue' | 'pattern' | 'moves' | 'splitAt' | 'tick'>;
   jest.mocked(Practice).mockImplementation(() => practice as Partial<Practice> as Practice);
   const view = render(<CasePractice cube={cube} mode={mode} initialCase={mode === 'single' ? 'OLL-27' : ''} settings={settings} back={() => {}} />);
   expect(Practice).not.toHaveBeenCalled();

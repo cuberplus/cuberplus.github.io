@@ -18,6 +18,13 @@ import { analyzeCFOP, cfopKey, timelineAverages } from '../../timer/src/Analysis
 let cube: Cube;
 beforeAll(async () => { cube = await loadCube(); });
 
+function mockContexts<T>(spy: { mock: { contexts: unknown[] } }, constructor: abstract new (...args: never[]) => T): T[] {
+  return spy.mock.contexts.map(context => {
+    if (!(context instanceof constructor)) throw new TypeError('Unexpected IndexedDB mock receiver');
+    return context;
+  });
+}
+
 function sample(): Solve {
   const timer = new TimerEngine(cube, () => {}, () => {});
   timer.connect('Test cube'); timer.synchronize(SOLVED); timer.prepare('R U2');
@@ -31,7 +38,7 @@ test('summary startup and session queries keep exact timing without reading comp
     await saveSolves([seed, other]);
     const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
     const summaries = await recoverLocalSolves(cube, undefined, true);
-    expect(reads.mock.instances.filter(store => store.name === 'solves')).toHaveLength(0);
+    expect(mockContexts(reads, IDBObjectStore).filter(store => store.name === 'solves')).toHaveLength(0);
     expect(summaries.map(turns)).toEqual([turns(seed), turns(other)]);
     expect(summaries.every(solve => solve.moves.length === 0)).toBe(true);
     expect(await readSolveSummaries('Other')).toEqual([expect.objectContaining({ id: other.id, duration: other.duration })]);
@@ -88,7 +95,7 @@ test('the session-index upgrade preserves a completed version-five summary migra
     });
     const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
     expect(await readSolveSummaries()).toHaveLength(1);
-    expect(reads.mock.instances.filter(store => store.name === 'solves' && store.transaction.mode !== 'versionchange')).toHaveLength(0);
+    expect(mockContexts(reads, IDBObjectStore).filter(store => store.name === 'solves' && store.transaction!.mode !== 'versionchange')).toHaveLength(0);
   } finally { jest.restoreAllMocks(); globalThis.indexedDB = previous; }
 });
 test('indexed startup retains global latest ordering, session ordering, and complete selected-session history', async () => {
@@ -106,7 +113,7 @@ test('summary-backed timeline comparisons preserve the original imported and rec
   const previous = indexedDB; globalThis.indexedDB = new IDBFactory();
   try {
     const seed = sample(), analyzed = solveAnalysis(seed, cube);
-    const imported = { ...seed, id: 'timeline-imported', moves: [], imported: { ...analyzed, date: seed.createdAt,
+    const imported = { ...seed, id: 'timeline-imported', moves: [], imported: { ...analyzed, date: seed.createdAt, endDate: analyzed.endDate?.toISOString(),
       steps: analyzed.steps.map((step, index) => ({ ...step, time: 1.25 + index / 10 })) } };
     await saveSolves([seed, imported]);
     const summaries = await readSolveSummaries(), result = await runDataTask({ type: 'timeline', solves: summaries });
@@ -250,7 +257,7 @@ test('full-session replay reuses verified compact analysis without loading neste
     expect(result.analysis.steps).toEqual(expected.steps);
     expect((await feedbackCache(target)).analysis).toEqual(result.analysis);
     expect(await runDataTask({ type: 'local-mistakes', solve: target })).toEqual(result);
-    expect(reads.mock.instances.filter(store => store.name === 'analysis' || store.name === 'summaries')).toHaveLength(0);
+    expect(mockContexts(reads, IDBObjectStore).filter(store => store.name === 'analysis' || store.name === 'summaries')).toHaveLength(0);
     expect(indexedReads.mock.calls).toHaveLength(0);
     const changed = { ...target, penalty: 2000 }; await saveSolves([changed]);
     const edited = await runDataTask({ type: 'local-mistakes', solve: changed });
@@ -313,7 +320,7 @@ test('derived caching never rewrites recordings or resurrects changed or deleted
     const writes = jest.spyOn(IDBObjectStore.prototype, 'put');
     const revision = (await feedbackCache(seed)).revision;
     await saveSolves([analyzed], true);
-    expect(writes.mock.instances.every((store, i) => store.name === 'analysis' || store.name === 'summaries' || store.name === 'metadata' && writes.mock.calls[i][0].id === 'summary-revision')).toBe(true);
+    expect(mockContexts(writes, IDBObjectStore).every((store, i) => store.name === 'analysis' || store.name === 'summaries' || store.name === 'metadata' && writes.mock.calls[i][0].id === 'summary-revision')).toBe(true);
     expect((await feedbackCache(seed)).revision).toBe(revision);
     expect((await readSolve(seed.id))?.analysis).toEqual(analyzed.analysis);
     const changed = { ...seed, penalty: 2000, penaltyReason: 'manual' }; await saveSolves([changed]);
@@ -371,7 +378,7 @@ test('cached CSV matches raw exports for original source IDs, penalties, DNFs, n
     const edit = { ...recordings[2], penalty: 4000 }, expected = recordings.map(solve => solve.id === edit.id ? edit : solve).reverse();
     const reads = jest.spyOn(IDBIndex.prototype, 'getAll');
     expect(await (await exportStoredSolves('csv', cube, [{ ...edit, penalty: 2000 }, edit])).text()).toBe(cubeastCSV(expected, cube));
-    expect(reads.mock.instances.filter(index => index.objectStore.name === 'solves')).toHaveLength(0);
+    expect(mockContexts(reads, IDBIndex).filter(index => index.objectStore.name === 'solves')).toHaveLength(0);
     const rows = cubeastCSV(recordings.slice(0, 2), cube).trim().split('\r\n').map(row => row.split(','));
     const rotation = rows[0].indexOf('solution_rotation');
     expect(rows.slice(1).map(row => row[rotation])).toEqual(['BU', 'DB']);
@@ -463,7 +470,7 @@ test('deleting three solves issues only three keyed deletes and never reads or s
     const reads = jest.spyOn(IDBObjectStore.prototype, 'get');
     const deletes = jest.spyOn(IDBObjectStore.prototype, 'delete');
     await updateSession(['1', '2', '3'], null);
-    expect(deletes.mock.instances.map((store, i) => [store.name, ...deletes.mock.calls[i]])).toEqual(['1', '2', '3'].flatMap(id =>
+    expect(mockContexts(deletes, IDBObjectStore).map((store, i) => [store.name, ...deletes.mock.calls[i]])).toEqual(['1', '2', '3'].flatMap(id =>
       ['solves', 'summaries', 'analysis'].map(name => [name, id])));
     expect(scans).not.toHaveBeenCalled();
     expect(bulkReads).not.toHaveBeenCalled();
@@ -1144,7 +1151,7 @@ test('Cubeast CSV matches the sample schema and records milliseconds, UTC dates,
   });
   expect(columns.filter(column => /^step_[78]_/.test(column)).every(column => row[column] === '')).toBe(true);
   expect(row).toMatchObject({ step_0_case: '', step_1_case: 'Solved', step_5_case: 'Solved', step_6_case: 'Solved' });
-  expect(row.inspection_time).toBe('100');
+  expect(row["inspection_time"]).toBe('100');
 });
 
 test('Cubeast CSV escapes commas, quotes and newlines without changing stored data', () => {
@@ -1179,17 +1186,17 @@ test.each([
 ])('exports the %s frame as analyzer %s (%s cross), including restored and DNF attempts', (tilt, rotation) => {
   const base = "R U R' U' R' F R2 U' R' U' R U R' F' R U R' U R U2 R' R U R' F U F' L U L' B U B' D";
   for (const spin of ['', 'y', 'y2', "y'"]) {
-    const centers = cube.solved().applyAlg(`${spin} ${tilt}`).patternData.CENTERS.pieces;
+    const centers = cube.solved().applyAlg(`${spin} ${tilt}`).patternData["CENTERS"].pieces;
     const remap = (alg: string) => alg.split(' ').map(move => 'ULFRBD'[centers.indexOf('ULFRBD'.indexOf(move[0]))] + move.slice(1)).join(' ');
     const scramble = remap(base), solution = remap(base.split(' ').reverse().map(inverse).join(' '));
     const moves = solution.split(' ').map((move, i) => ({ move, elapsed: i * 100, hostTime: i * 100, localTimestamp: i * 100, cubeTimestamp: null }));
     const solve = { ...sample(), scramble, startFacelets: cube.facelets(cube.solved().applyAlg(scramble)), moves, duration: moves.at(-1)!.elapsed };
     const before = structuredClone(solve), csv = cubeastCSV([solve], cube), [header, line] = csv.split('\r\n');
     const row = Object.fromEntries(header.split(',').map((column, i) => [column, line.split(',')[i]]));
-    expect(row.solution_rotation).toBe(rotation);
-    expect(row.step_0_moves).toBe("D'");
-    expect(row.first_f2l_pair).toMatch(/^(White|Yellow|Red|Orange|Green|Blue)\/(White|Yellow|Red|Orange|Green|Blue)$/);
-    expect(row.solution).toBe(moves.map(move => `${move.move}[${move.elapsed}]`).join(' '));
+    expect(row["solution_rotation"]).toBe(rotation);
+    expect(row["step_0_moves"]).toBe("D'");
+    expect(row["first_f2l_pair"]).toMatch(/^(White|Yellow|Red|Orange|Green|Blue)\/(White|Yellow|Red|Orange|Green|Blue)$/);
+    expect(row["solution"]).toBe(moves.map(move => `${move.move}[${move.elapsed}]`).join(' '));
     expect(cubeastCSV(validateBackup(backupJSON([solve]), cube), cube)).toBe(csv);
     expect(solve).toEqual(before);
     const dnf = cubeastCSV([{ ...solve, status: 'incomplete' }], cube).split('\r\n')[1].split(',');
@@ -1208,6 +1215,6 @@ test('Cubeast CSV excludes active attempts, includes incomplete attempts as DNFs
   const row = Object.fromEntries(columns.map((column, i) => [column, cells[i]]));
   expect(cells).toHaveLength(columns.length);
   expect(row).toMatchObject({ dnf: 'true', time: '', timer_time: '', solving_time: '', session_name: 'Other', description: 'Disconnected.' });
-  expect(row.solution).toBe("U2[0] R'[100]");
+  expect(row["solution"]).toBe("U2[0] R'[100]");
   expect(cubeastCSV([], cube)).toBe(cubeastHeader + ',first_f2l_pair,manual_two_second_penalty,under_inspected_two_second_penalty,penalty_reason,dnf_reason,cuberplus_version,solve_end_date,cuberplus_source\r\n');
 });

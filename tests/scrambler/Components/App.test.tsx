@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import App from '../../../scrambler/src/Components/App';
@@ -27,7 +26,7 @@ beforeEach(() => {
 });
 
 function worksheetButton() {
-  if (!document.querySelector<HTMLDialogElement>('.settings-panel')!.open) fireEvent.click(screen.getByRole('button', { name: 'Options', exact: true }));
+  if (!document.querySelector<HTMLDialogElement>('.settings-panel')!.open) fireEvent.click(screen.getByRole('button', { name: 'Options' }));
   return screen.getByRole('button', { name: /Generate worksheet/ });
 }
 function emit(data: GenerationEvent) {
@@ -68,7 +67,7 @@ test('challenge controls open from the far-right page Options and close after ge
   expect(dialog.open).toBe(false);
   expect(container.querySelector('.page-heading > .page-actions')!.lastElementChild).toHaveAttribute('aria-label', 'Options');
   addRows();
-  fireEvent.click(screen.getByRole('button', { name: 'Options', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Options' }));
   expect(dialog.open).toBe(true);
   fireEvent.change(screen.getByLabelText('Number of scrambles'), { target: { value: '5' } });
   fireEvent.click(worksheetButton());
@@ -228,7 +227,7 @@ test.each([
 ])('%s base offers exactly its four valid pairs in every pair-solving mode', (color, expected) => {
   render(<App />);
   addRows();
-  fireEvent.click(screen.getByRole('button', { name: 'Options', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Options' }));
   fireEvent.change(screen.getByLabelText('Cross / base color'), { target: { value: color } });
   for (const mode of ['xcross', 'block', 'xxcross']) {
     fireEvent.change(screen.getByLabelText('Solve target'), { target: { value: mode } });

@@ -6,7 +6,7 @@ import { Cube, inverse, loadCube } from '../../timer/src/Core/puzzle';
 import type { Solve } from '../../timer/src/Core/engine';
 import { SolveTimeline } from '../../timer/src/Components/SolveTimeline';
 import { GetEmptySolve } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
-import { StepName } from '../../smartcubeanalyzer/src/Models/Types';
+import { MethodName, StepName } from '../../smartcubeanalyzer/src/Models/Types';
 
 let cube: Cube, root: Root, container: HTMLDivElement, solve: Solve;
 const pll = "R U R' U' R' F R2 U' R' U' R U R' F'", oll = "R U R' U R U2 R'";
@@ -37,21 +37,21 @@ const segments = () => Array.from(container.querySelectorAll<HTMLElement>('.trai
 function imported(id: string, times: number[], createdAt = '2026-01-01T00:00:00.000Z'): Solve {
   const { date, endDate, ...data } = GetEmptySolve();
   return { ...solve, id, createdAt, status: 'complete', duration: times.reduce((sum, time) => sum + time * 1000, 0),
-    imported: { ...data, method: 'CFOP', date: date.toISOString(), endDate: endDate?.toISOString(),
+    imported: { ...data, method: MethodName.CFOP, date: date.toISOString(), endDate: endDate?.toISOString(),
       steps: data.steps.slice(0, times.length).map((step, i) => ({ ...step, name: [StepName.Cross, StepName.F2L_1, StepName.F2L_2, StepName.F2L_3, StepName.F2L_4, StepName.OLL, StepName.PLL][i], time: times[i] })) } };
 }
 test('compact split colors compare each step against eligible recent history at display precision', async () => {
   solve = imported('current', [1, 2, 3, 4, 5, 6, 7], '2026-02-01T00:00:00.000Z');
   const baseline = imported('baseline', [2, 1, 3.004, 5, 4, 7, 6]);
-  const ignored = [solve, { ...baseline, id: 'dnf', status: 'incomplete' as const },
+  const ignored: Solve[] = [solve, { ...baseline, id: 'dnf', status: 'incomplete' },
     { ...baseline, id: 'retry', session: 'Retries' }, { ...baseline, id: 'future', createdAt: '2026-03-01T00:00:00.000Z' },
-    { ...baseline, id: 'roux', imported: { ...baseline.imported!, method: 'ROUX' } }];
+    { ...baseline, id: 'roux', imported: { ...baseline.imported!, method: MethodName.Roux } }];
   for (const item of ignored.slice(1)) item.imported = { ...item.imported!, steps: item.imported!.steps.map(step => ({ ...step, time: 100 })) };
   await draw(solve.duration, 2, [...ignored, baseline]);
   const splits = Array.from(container.querySelectorAll<HTMLElement>('.trail-compact > span'));
-  expect(splits.map(item => item.dataset.comparison)).toEqual(['faster', 'slower', 'equal', 'faster', 'slower', 'faster', 'slower']);
+  expect(splits.map(item => item.dataset["comparison"])).toEqual(['faster', 'slower', 'equal', 'faster', 'slower', 'faster', 'slower']);
   expect(splits[0].getAttribute('aria-label')).toContain('average of 2.00s');
-  expect(splits.every(item => item.className === `split-${item.dataset.comparison}`)).toBe(true);
+  expect(splits.every(item => item.className === `split-${item.dataset["comparison"]}`)).toBe(true);
 });
 test('comparisons use at most 1000 eligible solves and omit unavailable splits and active solves', async () => {
   solve = imported('current', [1, 2], '2026-02-01T00:00:00.000Z');
@@ -73,7 +73,7 @@ test('clock ticks advance timings without rescanning the recording, while append
   reads = 0;
   await draw(250);
   expect(reads).toBe(0);
-  expect(segments().at(-1)?.dataset.end).toBe('250');
+  expect(segments().at(-1)?.dataset["end"]).toBe('250');
   append("U' D'");
   await draw(350);
   expect(reads).toBeGreaterThan(0);
@@ -101,16 +101,16 @@ test('moving tip leaves the old step color intact and separates recognition from
   await draw(250);
   expect(container.querySelector<HTMLElement>('.trail-tip')!.style.left).not.toBe(initialTip);
   expect(segments()[0].style.backgroundColor).toBe(crossColor);
-  const recognition = segments().find(segment => segment.dataset.step === '1')!;
-  expect(recognition.dataset.phase).toBe('recognition');
+  const recognition = segments().find(segment => segment.dataset["step"] === '1')!;
+  expect(recognition.dataset["phase"]).toBe('recognition');
   expect(recognition.classList.contains('recognition')).toBe(true);
   expect(recognition.style.backgroundColor).not.toBe(crossColor);
-  expect(recognition.dataset.start).toBe('200');
-  expect(recognition.dataset.end).toBe('250');
+  expect(recognition.dataset["start"]).toBe('200');
+  expect(recognition.dataset["end"]).toBe('250');
   append('B');
   await draw(350, 3);
-  const pair = segments().filter(segment => segment.dataset.step === '1');
-  expect(pair.map(segment => segment.dataset.phase)).toEqual(['recognition', 'execution']);
+  const pair = segments().filter(segment => segment.dataset["step"] === '1');
+  expect(pair.map(segment => segment.dataset["phase"])).toEqual(['recognition', 'execution']);
   expect(pair[0].style.backgroundColor).toBe(pair[1].style.backgroundColor);
   expect(pair[0].getAttribute('aria-label')).toBe('F2L Pair 1 recognition: 0.100s');
   expect(pair[1].getAttribute('aria-label')).toBe('F2L Pair 1 execution: 0.050s');
@@ -129,17 +129,17 @@ test.each([100, 100.125])('completed bar partitions the full solve with %sms int
   solve.status = 'complete';
   await draw(solve.duration, 3);
   expect(container.querySelector('.trail-tip')).toBeNull();
-  expect(segments().reduce((sum, segment) => sum + Number(segment.dataset.end) - Number(segment.dataset.start), 0)).toBe(Math.round(solve.duration));
+  expect(segments().reduce((sum, segment) => sum + Number(segment.dataset["end"]) - Number(segment.dataset["start"]), 0)).toBe(Math.round(solve.duration));
   expect(segments().reduce((sum, segment) => sum + parseFloat(segment.style.width), 0)).toBeCloseTo(100, 8);
-  expect(new Set(segments().map(segment => segment.dataset.step)).size).toBe(7);
+  expect(new Set(segments().map(segment => segment.dataset["step"])).size).toBe(7);
   const labels = Array.from(container.querySelectorAll<HTMLElement>('.trail-duration'));
   expect(labels).toHaveLength(8);
   const major = Array.from(container.querySelectorAll<HTMLElement>('[aria-label="CFOP steps"] .trail-duration'));
   const pairs = Array.from(container.querySelectorAll<HTMLElement>('[aria-label="F2L sub-times"] .trail-duration'));
   expect(major.map(label => label.querySelector('strong')!.textContent)).toEqual(['Cross', 'F2L', 'OLL', 'PLL']);
   expect(pairs.map(label => label.querySelector('strong')!.textContent)).toEqual(['F2L 1', 'F2L 2', 'F2L 3', 'F2L 4']);
-  expect(major.reduce((sum, label) => sum + Number(label.dataset.duration), 0)).toBe(Math.round(solve.duration));
-  expect(Number(major[1].dataset.duration)).toBe(pairs.reduce((sum, label) => sum + Number(label.dataset.duration), 0));
+  expect(major.reduce((sum, label) => sum + Number(label.dataset["duration"]), 0)).toBe(Math.round(solve.duration));
+  expect(Number(major[1].dataset["duration"])).toBe(pairs.reduce((sum, label) => sum + Number(label.dataset["duration"]), 0));
   const bar = container.querySelector('.solve-trail')!;
   expect(bar.previousElementSibling!.getAttribute('aria-label')).toBe('CFOP steps');
   expect(bar.nextElementSibling!.getAttribute('aria-label')).toBe('F2L sub-times');
@@ -156,7 +156,7 @@ test('long active solves auto-rescale without dropping time, and unfinished stag
   const tip = parseFloat(container.querySelector<HTMLElement>('.trail-tip')!.style.left);
   expect(tip).toBeGreaterThan(0); expect(tip).toBeLessThan(100);
   for (const segment of segments()) expect(parseFloat(segment.style.left) + parseFloat(segment.style.width)).toBeLessThanOrEqual(100);
-  expect(segments().reduce((sum, segment) => sum + Number(segment.dataset.end) - Number(segment.dataset.start), 0)).toBe(120000);
+  expect(segments().reduce((sum, segment) => sum + Number(segment.dataset["end"]) - Number(segment.dataset["start"]), 0)).toBe(120000);
   solve.status = 'incomplete';
   await draw(solve.duration);
   expect(container.querySelector('.trail-tip')).toBeNull();
@@ -170,8 +170,8 @@ test('all F2L splits, labels and leaders share the same dark purple', async () =
   await draw(solve.duration);
   const pairColors = [1, 2, 3, 4].map(i => container.querySelector<HTMLElement>(`.trail-duration[data-step="${i}"]`)!.style.borderTopColor);
   expect(new Set(pairColors).size).toBe(1);
-  const purple = pairColors[0], pairSegments = segments().filter(segment => [1, 2, 3, 4].includes(Number(segment.dataset.step)));
-  expect(new Set(pairSegments.map(segment => segment.dataset.step)).size).toBe(4);
+  const purple = pairColors[0], pairSegments = segments().filter(segment => [1, 2, 3, 4].includes(Number(segment.dataset["step"])));
+  expect(new Set(pairSegments.map(segment => segment.dataset["step"])).size).toBe(4);
   expect(pairSegments.every(segment => segment.style.backgroundColor === purple)).toBe(true);
   expect(container.querySelector<HTMLElement>('.trail-duration[data-step="f2l"]')!.style.borderBottomColor).toBe(purple);
   const leaders = Array.from(container.querySelectorAll('[aria-label="F2L sub-times"] line'));

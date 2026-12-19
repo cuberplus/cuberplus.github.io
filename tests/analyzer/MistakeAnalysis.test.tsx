@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import React from 'react';
+import { act } from 'react';
 import { describe, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MistakeChart } from '../../smartcubeanalyzer/src/Components/MistakeChart';
@@ -662,11 +662,11 @@ describe('recent mistake counts', () => {
         render(<MistakeChart summary={{ windowSize: 5, sampleCount: 1, counts: [{ ...mistake, count: 1 }] }} />);
         const button = screen.getByRole('button', { name: `About ${mistakeLabel(mistake)}` });
         expect(screen.queryByRole('tooltip')).toBeNull();
-        fireEvent.focus(button);
+        await act(async () => { fireEvent.focus(button); });
         const tooltip = await screen.findByRole('tooltip');
         expect(tooltip.textContent).toBe(MISTAKES[kind].rule);
         expect(tooltip.textContent!.split(/\s+/).length).toBeLessThanOrEqual(35);
-        fireEvent.blur(button);
+        await act(async () => { fireEvent.blur(button); });
     });
 
     test('provides distinct tooltip targets for the same mistake in different steps', async () => {
@@ -674,7 +674,7 @@ describe('recent mistake counts', () => {
             { kind: 'singleUndo', step: StepName.Cross, count: 1 },
             { kind: 'singleUndo', step: StepName.PLL, auf: true, count: 1 },
         ] }} />);
-        fireEvent.mouseOver(screen.getByText('PLL AUF: Single-move undo ⓘ'));
+        await act(async () => { fireEvent.mouseOver(screen.getByText('PLL AUF: Single-move undo ⓘ')); });
         expect((await screen.findByRole('tooltip')).id).toBe('mistake-singleUndo:PLL:auf');
     });
 });

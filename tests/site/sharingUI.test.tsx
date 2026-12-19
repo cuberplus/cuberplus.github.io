@@ -17,12 +17,14 @@ jest.mock('../../timer/src/Components/Replay', () => ({
   Replay: ({ readOnly, canShare = true, close }: { readOnly: boolean; canShare?: boolean; close: () => void }) =>
     <div role="dialog" aria-label="Mock replay"><span>{readOnly ? 'Read only' : 'Editable'}</span>{canShare && <button>Share</button>}<button onClick={close}>Close replay</button></div>,
 }));
-const snapshot = {
+const snapshot: Snapshot = {
   format: 'cuberplus-share-v1', kind: 'average', time: 12,
   rows: [{ number: 1, time: 12, turns: 40, tps: 3, trimmed: null, solve: {
+    version: 1, session: 'Default', device: 'Test cube', reason: '', status: 'complete', timingBasis: 'host',
+    startFacelets: 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB',
     id: 'shared-1', scramble: 'R', createdAt: '2026-01-01T00:00:00.000Z', duration: 12000, moves: [],
   } }],
-} as Snapshot;
+};
 beforeEach(() => {
   jest.clearAllMocks(); localStorage.clear();
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
@@ -91,7 +93,7 @@ test('recipients view averages and read-only replays without connecting, publish
   expect(screen.queryByRole('button', { name: /share average/i })).toBeNull();
   fireEvent.click(within(screen.getByRole('table', { name: 'Average solves' })).getAllByRole('button')[4]);
   expect(screen.getByText('Read only')).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Share', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   expect(localStorage.getItem('selected-session')).toBe('Private session');
   expect(connectSharing).not.toHaveBeenCalled(); expect(publishShare).not.toHaveBeenCalled();
   view.rerender(<PageLocation.Provider value="/share/?id=gone"><SharedPage /></PageLocation.Provider>);
@@ -113,8 +115,8 @@ test('shared averages reuse sortable modal columns, trimming and penalties inlin
   expect(within(table).getByText('+2')).toBeDefined();
   expect(within(table).getByText('--')).toBeDefined();
   const rows = table.querySelectorAll('tbody tr');
-  fireEvent.click(within(table).getByRole('button', { name: 'Time', exact: true }));
-  fireEvent.click(within(table).getByRole('button', { name: 'Time', exact: true }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Time' }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Time' }));
   expect(table.querySelector('tbody tr')).toBe(rows[1]);
   expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toBe('Time');
   expect(panel.querySelectorAll('th[aria-sort]')).toHaveLength(1);
@@ -128,7 +130,7 @@ test('shared singles open directly in the normal read-only replay; closing retur
   window.addEventListener('popstate', navigation);
   render(<PageLocation.Provider value="/share/?id=public-file"><SharedPage /></PageLocation.Provider>);
   expect(await screen.findByText('Read only')).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Share', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   expect(screen.queryByRole('table')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Close replay' }));
   expect(push).toHaveBeenLastCalledWith(null, '', '/timer/');

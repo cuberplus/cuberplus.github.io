@@ -4,20 +4,6 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { ScriptTarget, transpileModule } from 'typescript';
 
-/**
- * Chart.js and react-data-grid trip the browser's benign "ResizeObserver loop"
- * warning when charts resize (notably while changing filters). The dev server's
- * error overlay turns that warning into a full-screen "Uncaught runtime error",
- * so it is suppressed with a window error listener.
- *
- * The suppression relies on stopImmediatePropagation, which only silences
- * listeners registered *after* ours. The dev overlay registers its listener as
- * the bundle loads, so a suppressor living in src/index.tsx is always too late.
- * It therefore has to sit in /analyzer/theme-init.js, which index.html loads ahead
- * of the bundle. These tests guard both the behavior and that ordering, since
- * moving the listener "somewhere tidier" silently breaks it.
- */
-
 const themeInit = transpileModule(readFileSync(join(process.cwd(), 'shared', 'config', 'theme-init.ts'), 'utf8'),
     { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
 const indexHtml = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
@@ -35,7 +21,6 @@ const RESIZE_OBSERVER_MESSAGES = [
  */
 function dispatchErrorAfterThemeInit(message: string): { reachedLaterListener: boolean; defaultPrevented: boolean } {
     localStorage.clear();
-    // eslint-disable-next-line no-new-func
     new Function(themeInit).call(window);
 
     let reachedLaterListener = false;
@@ -49,11 +34,11 @@ function dispatchErrorAfterThemeInit(message: string): { reachedLaterListener: b
     return { reachedLaterListener, defaultPrevented: event.defaultPrevented };
 }
 
-describe('ResizeObserver warning suppression', () => {
-    test.each(RESIZE_OBSERVER_MESSAGES)('%s never reaches the error overlay', (message) => {
+describe('theme initialization preserves runtime diagnostics', () => {
+    test.each(RESIZE_OBSERVER_MESSAGES)('%s still reaches the error overlay', (message) => {
         const { reachedLaterListener, defaultPrevented } = dispatchErrorAfterThemeInit(message);
-        expect(reachedLaterListener).toBe(false);
-        expect(defaultPrevented).toBe(true);
+        expect(reachedLaterListener).toBe(true);
+        expect(defaultPrevented).toBe(false);
     });
 
     test('unrelated runtime errors are still reported', () => {
@@ -70,7 +55,6 @@ describe('ResizeObserver warning suppression', () => {
 
     test.each(['light', 'dark', 'aurora', 'disco', 'inferno'])('theme-init.js preserves the saved %s theme', theme => {
         localStorage.setItem('theme', theme);
-        // eslint-disable-next-line no-new-func
         new Function(themeInit).call(window);
         expect(document.documentElement.getAttribute('data-theme')).toBe(theme);
         expect(document.documentElement.getAttribute('data-bs-theme')).toBe(theme === 'light' ? 'light' : 'dark');
@@ -110,10 +94,9 @@ describe('ResizeObserver warning suppression', () => {
     });
 });
 
-describe('suppression is registered early enough to work', () => {
-    test('the listener lives in theme-init.js, not in the bundle', () => {
-        expect(themeInit).toContain('stopImmediatePropagation');
-        // In src/index.tsx it would run after the overlay registers its own listener.
+describe('early theme initialization never filters runtime errors', () => {
+    test('neither the theme initializer nor the bundle installs an error suppressor', () => {
+        expect(themeInit).not.toContain('stopImmediatePropagation');
         expect(indexTsx).not.toContain('stopImmediatePropagation');
         expect(indexTsx).not.toContain('ResizeObserver loop');
     });

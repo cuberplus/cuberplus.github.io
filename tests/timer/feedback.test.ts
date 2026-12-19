@@ -24,7 +24,7 @@ function fixture(index: number, turns = 8): Solve {
     moves: Array.from({ length: turns }, (_, i) => i % 2 ? 'F' : 'R').join(' '), turns, time: 10, executionTime: 10 };
   return { version: 1, id, createdAt: date, session: 'Practice - Cubeast', device: 'Cubeast', scramble: 'R', startFacelets: SOLVED,
     duration: 10000, status: 'complete', timingBasis: 'host', reason: '', moves: [],
-    imported: { ...GetEmptySolve(), id, source: 'cubeast', rawSource: 'cubeast', rawSourceId: id, date,
+    imported: { ...GetEmptySolve(), endDate: undefined, id, source: 'cubeast', rawSource: 'cubeast', rawSourceId: id, date,
       session: 'Practice', time: 10, executionTime: 10, turns, steps: [step] } };
 }
 test('worker feedback preserves full-session case learning, unsaved edits, membership and deletion', async () => {

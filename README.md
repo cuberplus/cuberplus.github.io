@@ -51,8 +51,8 @@ Microsoft Edge:
 
 ```powershell
 npm run test:site
-node tests\browser\check-timer-data.mjs
-node tests\browser\check-solve-workflows.mjs
+node tests\browser\check-timer-data.mts
+node tests\browser\check-solve-workflows.mts
 ```
 
 Jest uses experimental VM modules for Timer because cubing.js is ESM-only.

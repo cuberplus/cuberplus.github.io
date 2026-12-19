@@ -42,7 +42,7 @@ beforeEach(() => {
   jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.tagName === 'DIALOG') return rect(0, 460);
     if (this.tagName === 'TBODY') return rect(100 - scrollTop, 0);
-    if (this.matches('tr[data-average-index]')) return rect(100 - scrollTop + Number(this.dataset.averageIndex) * 46, 46);
+    if (this.matches('tr[data-average-index]')) return rect(100 - scrollTop + Number(this.dataset["averageIndex"]) * 46, 46);
     return rect(0, 0);
   });
   globalThis.requestAnimationFrame = callback => window.setTimeout(() => callback(performance.now()), 0);
@@ -160,7 +160,7 @@ test.each([1000, 10000])('tabs across unmounted boundaries of %i solves and pres
   const rows = rowsOf(count);
   await render(rows, jest.fn(), true);
   const last = rendered().at(-1)!;
-  const index = Number(last.dataset.averageIndex);
+  const index = Number(last.dataset["averageIndex"]);
   const buttons = last.querySelectorAll('button');
   await key(buttons[buttons.length - 1]);
   expect(document.activeElement!.getAttribute('aria-label')).toBe(`Solve ${index + 2}, open replay`);
@@ -172,8 +172,8 @@ test.each([1000, 10000])('tabs across unmounted boundaries of %i solves and pres
   expect(document.activeElement).toBe(focused);
   expect(focused!.isConnected).toBe(true);
   expect(rendered().length).toBeLessThan(50);
-  const firstVisible = rendered().find(row => Number(row.dataset.averageIndex) > 100)!;
-  const firstIndex = Number(firstVisible.dataset.averageIndex);
+  const firstVisible = rendered().find(row => Number(row.dataset["averageIndex"]) > 100)!;
+  const firstIndex = Number(firstVisible.dataset["averageIndex"]);
   await key(firstVisible.querySelector('button')!, true);
   expect(document.activeElement!.closest('tr')!.getAttribute('data-average-index')).toBe(String(firstIndex - 1));
 });

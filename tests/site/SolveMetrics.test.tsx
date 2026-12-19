@@ -1,4 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { SettingsProvider } from '@cuberplus/navigation';
 import { useSolveMetrics } from '../../shared/statistics/useSolveMetrics';
 import { loadCube } from '../../timer/src/Core/puzzle';
@@ -50,14 +51,13 @@ test('highlighting hydrates only selected recordings and never initializes Fluen
 });
 
 test('a failed cube-model load is reported without an unhandled rejection or broken rows', async () => {
-  const failure = new Error('Cube model unavailable'), error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const failure = new Error('Cube model unavailable');
   jest.mocked(loadCube).mockRejectedValueOnce(failure);
-  try {
+  await expectDiagnostics({ error: [['Cube state checks could not be loaded.', failure]] }, async () => {
     const solve = makeSolve({ scramble: 'R', recording: { solution: 'R' } });
     const solves = [solve], { result } = renderHook(() => useSolveMetrics(solves));
-    await waitFor(() => expect(error).toHaveBeenCalledWith('Cube state checks could not be loaded.', failure));
-    expect(result.current.get(solve)?.unfinished).toBe(false);
-  } finally { error.mockRestore(); }
+    await waitFor(() => expect(result.current.get(solve)?.unfinished).toBe(false));
+  });
 });
 
 test('a Fluency-only caller does no recording or cube work when Fluency is disabled', () => {

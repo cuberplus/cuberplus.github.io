@@ -1,5 +1,5 @@
 import { GetEmptyStep, GetEmptySolve, CalculateBenchmarkTimes, CalculateWindowSize, CalculateMostUsedMethod, CalculateAllSessionOptions  } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
-import { describe, expect, test } from '@jest/globals';
+import { expect, test } from '@jest/globals';
 import { MethodName, Solve } from '../../smartcubeanalyzer/src/Models/Types';
 
 test('GetEmptyStep returns an empty step', () => {

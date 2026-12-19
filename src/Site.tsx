@@ -116,7 +116,7 @@ function Router() {
     const next = links[links.findIndex(([id]) => id === route) + (dx < 0 ? 1 : -1)];
     if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 2 && next) {
       swiped.current = { target: start.target, time: Date.now() };
-      event.preventDefault();
+      if (event.cancelable) event.preventDefault();
       go(next[1]);
     }
   }

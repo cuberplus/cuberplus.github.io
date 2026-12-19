@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import { jest } from '@jest/globals';
+import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useScreenWakeLock } from '../../timer/src/Hooks/useScreenWakeLock';
@@ -69,13 +70,10 @@ test('unsupported browsers can still mount the app', async () => {
 });
 
 test('denied requests are harmless and a later interaction can retry', async () => {
-  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
   request.mockRejectedValueOnce(new Error('Not allowed')).mockResolvedValueOnce(sentinel());
-  await mount();
-  expect(warning).toHaveBeenCalledWith(expect.stringContaining('may allow the screen to sleep'), expect.any(Error));
+  await expectDiagnostics({ warn: [['Screen wake lock unavailable; the browser or power-saving settings may allow the screen to sleep.', new Error('Not allowed')]] }, mount);
   await act(async () => { document.dispatchEvent(new Event('keydown')); });
   expect(request).toHaveBeenCalledTimes(2);
-  warning.mockRestore();
 });
 
 test('waits until the page is visible before requesting a lock', async () => {

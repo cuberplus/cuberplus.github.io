@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, cleanup, within } from '@testing-library/react';
+import { act } from 'react';
+import { fireEvent, render, screen, cleanup, within } from '@testing-library/react';
 import { CloudNotice, CloudOptions } from '../../src/cloud/CloudOptions';
 import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, ignoreCloudMessage, restoreNow } from '../../src/cloud/backup';
 import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
@@ -19,7 +20,7 @@ beforeEach(() => { jest.clearAllMocks(); jest.mocked(cloudState).mockReturnValue
 afterEach(cleanup);
 test('cloud options provide Google actions without a provider picker and keep automatic triggers independent', () => {
   render(<CloudOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByText(/Microsoft|OneDrive/)).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: /every 100 solves/ }));
@@ -29,7 +30,7 @@ test('cloud options provide Google actions without a provider picker and keep au
   expect(screen.queryByText('Restore and connection settings')).toBeNull();
   const cloud = screen.getByRole('region', { name: /^Cloud backup/ });
   expect(within(cloud).getByRole('button', { name: 'Manage Google Drive shared solves' })).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Shared solves', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Shared solves' })).toBeNull();
   for (const name of ['Back up now', 'Restore backup', 'Reconnect Google Drive', 'Disconnect']) {
     expect(screen.getByRole('button', { name }).querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   }
@@ -45,18 +46,18 @@ test('cloud options provide Google actions without a provider picker and keep au
 test('missing deployment IDs disable cloud sign-in instead of presenting a broken OAuth flow', async () => {
   jest.mocked(cloudState).mockReturnValue({ ...initial, configured: false, connected: false });
   render(<CloudOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect Google Drive' }).disabled).toBe(true);
   expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
   const status = within(screen.getByRole('region', { name: 'Backup and connection' })).getByRole('status');
   expect(status.textContent).toContain('Provider unavailable');
-  fireEvent.focus(status.querySelector('button')!);
+  await act(async () => { fireEvent.focus(status.querySelector('button')!); });
   expect((await screen.findByRole('tooltip')).textContent).toContain('not configured');
 });
 test('in-flight operations disable controls and pending counts are visible', () => {
   jest.mocked(cloudState).mockReturnValue({ ...initial, every100: true, busy: true, pending: 87 });
   render(<CloudOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   for (const control of screen.getAllByRole<HTMLButtonElement>('button').filter(button => !button.classList.contains('btn-link'))) expect(control.disabled).toBe(true);
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.getByText('87 / 100 new solves since the last successful backup')).toBeDefined();
@@ -65,7 +66,7 @@ test('automatic backup failures offer a dismiss button and a gear link to backup
   jest.mocked(cloudState).mockReturnValue({ ...initial, error: true, message: 'Reconnect to send pending backups.' });
   render(<CloudNotice />);
   expect(screen.getByRole('alert').textContent).toContain('Reconnect');
-  const options = screen.getByRole('link', { name: 'Options', exact: true });
+  const options = screen.getByRole('link', { name: 'Options' });
   expect(options.getAttribute('href')).toBe('/options/?section=cloud');
   expect(options.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss cloud backup notification' }));
@@ -73,7 +74,7 @@ test('automatic backup failures offer a dismiss button and a gear link to backup
 });
 test('a cloud options deep link opens the section and repeated requests reopen it', () => {
   const view = render(<PageLocation.Provider value="/options/"><CloudOptions /></PageLocation.Provider>);
-  const toggle = screen.getByRole('button', { name: 'Cloud backup', exact: true });
+  const toggle = screen.getByRole('button', { name: 'Cloud backup' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   view.rerender(<PageLocation.Provider value="/options/?section=cloud"><CloudOptions /></PageLocation.Provider>);
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -87,7 +88,7 @@ test('a hidden options page does not open or focus until it becomes visible', ()
     <PageLocation.Provider value="/options/?section=cloud"><CloudOptions /></PageLocation.Provider>
   </PageVisible.Provider>;
   const view = render(renderPage(false));
-  const toggle = screen.getByRole('button', { name: 'Cloud backup', exact: true });
+  const toggle = screen.getByRole('button', { name: 'Cloud backup' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   view.rerender(renderPage(true));
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -157,13 +158,13 @@ test('dismissing an active notification stops its progress clock', () => {
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
 });
-test('backup semantics tooltip follows the last successful backup, not Disconnect', () => {
+test('backup semantics tooltip follows the last successful backup, not Disconnect', async () => {
   render(<CloudOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   const label = screen.getByText(/Last successful backup: Never/);
   const tooltip = label.querySelector('button')!;
   expect(tooltip).not.toBeNull();
-  fireEvent.focus(tooltip);
+  await act(async () => { fireEvent.focus(tooltip); });
   expect(screen.getByRole('tooltip').textContent).toContain('Backup keeps local versions of matching solves');
   expect(screen.getByRole('button', { name: 'Disconnect' }).parentElement!.contains(tooltip)).toBe(false);
 });

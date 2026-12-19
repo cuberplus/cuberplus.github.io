@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { cleanup, fireEvent, render as renderView, screen, within } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import { act, type ReactElement } from 'react';
 import { SettingsProvider } from '@cuberplus/navigation';
 import Options from '../../src/Pages/Options/Options';
 import { ActiveElement } from 'chart.js';
@@ -62,7 +62,7 @@ describe('Analyzer inline drill-down', () => {
         expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS', 'Date']);
         expect(screen.getByText("Jan 1 '26")).not.toBeNull();
         expect(screen.getByText("Nov 30 '99")).not.toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'Date', exact: true }));
+        fireEvent.click(screen.getByRole('button', { name: 'Date' }));
         expect(screen.getAllByRole('row')[1].textContent).toContain("Nov 30 '99");
     });
     test.each([undefined, 'Selected solves'])('average rows activate once from every cell and row padding (%s)', title => {
@@ -85,11 +85,11 @@ describe('Analyzer inline drill-down', () => {
         }
     });
 
-    test.each([
+    test.each<[key: 'runningAverage' | 'runningTurns' | 'runningInspection', numbers: readonly number[]]>([
         ['runningAverage', [91, 93, 95, 97, 99]],
         ['runningTurns', [89, 91, 93, 97, 99]],
         ['runningInspection', [87, 89, 91, 97, 99]],
-    ] as const)('clicking %s resolves full-history labels through scoped, filtered phase data', (key, numbers) => {
+    ])('clicking %s resolves full-history labels through scoped, filtered phase data', (key, numbers) => {
         const recordSolves = makeSolves(100).map((solve, i) => ({ ...solve, dnf: i === 94, inspectionTime: i === 92 ? null : 8 }));
         const solves = recordSolves.slice(80).filter((_, i) => i % 2 === 0).map(solve => ({ ...solve, time: 0.5 }));
         const instance = panel({ recordSolves, solves });
@@ -251,7 +251,7 @@ describe('Analyzer inline drill-down', () => {
         render(<AverageModal {...instance.state.average!} close={() => undefined} view={solve => instance.openSolveSource(solve)} />);
         expect(screen.getByRole('heading', { name: '12s to <13s (3 solves)' })).not.toBeNull();
         expect(screen.queryAllByTitle(/^Excluded /)).toHaveLength(0);
-        fireEvent.click(screen.getByRole('button', { name: 'Time', exact: true }));
+        fireEvent.click(screen.getByRole('button', { name: 'Time' }));
         expect(within(screen.getByRole('table')).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['6', '8', '4']);
         fireEvent.click(screen.getByRole('button', { name: 'Solve 8, open replay' }));
         expect(instance.state.replayId).toBe(solves[7].id);
@@ -285,11 +285,11 @@ describe('Analyzer inline drill-down', () => {
 });
 
 describe('chopped average modal', () => {
-    test('global precision changes an already-open average without changing solve data', () => {
+    test('global precision changes an already-open average without changing solve data', async () => {
         const solves = makeSolves(1).map(solve => ({ ...solve, time: 12.345 }));
-        render(<><Options /><AverageModal solves={solves} numbers={[1]} percentage={0} close={() => undefined} view={() => undefined} /></>);
+        await act(async () => { render(<><Options /><AverageModal solves={solves} numbers={[1]} percentage={0} close={() => undefined} view={() => undefined} /></>); });
         expect(screen.getByRole('heading', { name: 'Ao1: 12.345s' })).not.toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'General', exact: true }));
+        fireEvent.click(screen.getByRole('button', { name: 'General' }));
         fireEvent.change(screen.getByRole('combobox', { name: 'Time precision' }), { target: { value: '2' } });
         expect(screen.getByRole('heading', { name: 'Ao1: 12.35s' })).not.toBeNull();
         expect(solves[0].time).toBe(12.345);
@@ -328,7 +328,7 @@ describe('chopped average modal', () => {
         const table = screen.getByRole('table');
         expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Solve', 'Time', 'Turns', 'TPS']);
         const numbers = () => within(table).getAllByRole('rowheader').map(cell => Number(cell.textContent));
-        const sort = (name: string) => fireEvent.click(within(table).getByRole('button', { name, exact: true }));
+        const sort = (name: string) => fireEvent.click(within(table).getByRole('button', { name }));
         sort('Turns');
         expect(numbers()).toEqual([73, 69, 72, 70, 71]);
         expect(within(table).getByRole('columnheader', { name: 'Turns' }).getAttribute('aria-sort')).toBe('ascending');
@@ -360,8 +360,8 @@ describe('chopped average modal', () => {
         const view = jest.fn<(solve: Solve) => void>();
         render(<AverageModal solves={solves} numbers={[9, 4, 7]} percentage={5} title={title} view={view} close={() => undefined} />);
         const table = screen.getByRole('table', { name: title ? 'Selected solves' : 'Average solves' });
-        expect(within(table).queryByRole('button', { name: 'View', exact: true })).toBeNull();
-        fireEvent.click(within(table).getByRole('button', { name: 'Time', exact: true }));
+        expect(within(table).queryByRole('button', { name: 'View' })).toBeNull();
+        fireEvent.click(within(table).getByRole('button', { name: 'Time' }));
         const rows = within(table).getAllByRole('row').slice(1);
         expect(rows.map(row => within(row).getByRole('rowheader').textContent)).toEqual(['4', '9', '7']);
         for (const [index, row] of rows.entries()) {

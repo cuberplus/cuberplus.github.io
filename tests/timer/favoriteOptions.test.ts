@@ -11,7 +11,12 @@ import type { Solve } from '../../timer/src/Core/engine';
 import { deserialize, serialize } from 'node:v8';
 import { waitFor } from '@testing-library/react';
 
-const cube = await loadCube(), matcher = algorithmMatcher(cube);
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let matcher: ReturnType<typeof algorithmMatcher>;
+beforeAll(async () => {
+  cube = await loadCube();
+  matcher = algorithmMatcher(cube);
+});
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   localStorage.clear();

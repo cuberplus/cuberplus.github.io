@@ -1,0 +1,12 @@
+diff --git a/node_modules/cubing/dist/lib/cubing/chunks/inside-JAJOK2MI.js b/node_modules/cubing/dist/lib/cubing/chunks/inside-JAJOK2MI.js
+--- a/node_modules/cubing/dist/lib/cubing/chunks/inside-JAJOK2MI.js
++++ b/node_modules/cubing/dist/lib/cubing/chunks/inside-JAJOK2MI.js
+@@ -393,7 +393,7 @@ async function measurePerf(name, f, options) {
+     await result;
+   }
+   const end = now();
+-  console.warn(
++  console.info(
+     `${name}${options?.isPrefetch ? " (prefetched)" : ""}: ${Math.round(
+       end - start
+     )}ms`

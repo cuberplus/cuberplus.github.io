@@ -32,7 +32,7 @@ jest.mock('react-chartjs-2', () => ({
 // computation rather than an unresolved async boundary.
 jest.mock('../../smartcubeanalyzer/src/Workers/createChartWorker', () => ({
     createChartWorker: () => {
-        const { computeAllChartData: compute } = require('../../smartcubeanalyzer/src/Workers/chartWorker') as typeof import('../../smartcubeanalyzer/src/Workers/chartWorker');
+        const { computeAllChartData: compute } = jest.requireActual<typeof import('../../smartcubeanalyzer/src/Workers/chartWorker')>('../../smartcubeanalyzer/src/Workers/chartWorker');
         const worker: { onmessage: ((e: MessageEvent) => void) | null; postMessage(input: WorkerInput): void; terminate(): void } = {
             onmessage: null,
             postMessage(input: WorkerInput) {
@@ -93,13 +93,13 @@ import {
 
 // Isolated runs are faster than full-suite runs; retain finite ceilings without
 // treating contention on a shared machine as an application regression.
-const PAGE_BUDGET_MS = Number(process.env.CHART_PERF_PAGE_BUDGET_MS ?? 10_000);
+const PAGE_BUDGET_MS = Number(process.env["CHART_PERF_PAGE_BUDGET_MS"] ?? 10_000);
 // The stage-by-stage run measures a little more work than the end-to-end one.
-const STAGE_TOTAL_BUDGET_MS = Number(process.env.CHART_PERF_STAGE_TOTAL_BUDGET_MS ?? 10_000);
-const CHART_BUDGET_MS = Number(process.env.CHART_PERF_CHART_BUDGET_MS ?? 750);
-const PARSE_BUDGET_MS = Number(process.env.CHART_PERF_PARSE_BUDGET_MS ?? 5_000);
-const COMPUTE_BUDGET_MS = Number(process.env.CHART_PERF_COMPUTE_BUDGET_MS ?? 2_000);
-const FILTER_BUDGET_MS = Number(process.env.CHART_PERF_FILTER_BUDGET_MS ?? 1_000);
+const STAGE_TOTAL_BUDGET_MS = Number(process.env["CHART_PERF_STAGE_TOTAL_BUDGET_MS"] ?? 10_000);
+const CHART_BUDGET_MS = Number(process.env["CHART_PERF_CHART_BUDGET_MS"] ?? 750);
+const PARSE_BUDGET_MS = Number(process.env["CHART_PERF_PARSE_BUDGET_MS"] ?? 5_000);
+const COMPUTE_BUDGET_MS = Number(process.env["CHART_PERF_COMPUTE_BUDGET_MS"] ?? 2_000);
+const FILTER_BUDGET_MS = Number(process.env["CHART_PERF_FILTER_BUDGET_MS"] ?? 1_000);
 
 const DEMO_CSV = join(process.cwd(), "smartcubeanalyzer", "public", "demo", "demo-solves.csv");
 const WINDOW_SIZE = 1000;
@@ -256,7 +256,7 @@ describe('full site load time', () => {
             expect(plotted.length).toBeGreaterThan(0);
             expect(screen.getByRole('region', { name: 'Mistakes' })).toBeTruthy();
             console.log(`Rendered ${cards.length} chart cards in ${totalMs.toFixed(0)} ms.`);
-            fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+            fireEvent.click(screen.getByRole('button', { name: 'All' }));
             expect(container.querySelectorAll('.card').length).toBeGreaterThanOrEqual(20);
 
             cleanup();

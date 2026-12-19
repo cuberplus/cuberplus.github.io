@@ -34,7 +34,7 @@ function DataDialog({ dialog, children }: { dialog: React.RefObject<HTMLDialogEl
     </dialog>;
 }
 
-export class FileInput extends React.Component<Record<string, never>, FileInputState> {
+export class FileInput extends React.Component<React.Attributes, FileInputState> {
     static contextType = PageVisible;
     state: FileInputState = { solves: [], isParsing: false, currentMethod: MethodName.CFOP };
 

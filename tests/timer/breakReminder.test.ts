@@ -95,7 +95,9 @@ test('session grace defaults to ten minutes, honors its exact boundary, and can 
   expect(validBreakSettings({ ...settings, graceEnabled: 'yes' })).toBe(false);
 });
 test('older saved break settings retain their values while gaining grace defaults', () => {
-  const { graceEnabled: _enabled, graceMinutes: _minutes, ...legacy } = settings;
+  const legacy: Partial<typeof settings> = { ...settings };
+  delete legacy.graceEnabled;
+  delete legacy.graceMinutes;
   localStorage.setItem(BREAK_SETTINGS, JSON.stringify({ ...legacy, minutes: 3 }));
   expect(readBreakSettings()).toEqual({ ...settings, minutes: 3 });
 });

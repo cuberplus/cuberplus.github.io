@@ -5,7 +5,12 @@ import { usedAlgorithms, nonFavoriteAlgorithms, discoverFavorites } from '../../
 import { loadCube } from '../../timer/src/Core/puzzle';
 import type { Solve } from '../../timer/src/Core/engine';
 
-const cube = await loadCube(), matcher = algorithmMatcher(cube);
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let matcher: ReturnType<typeof algorithmMatcher>;
+beforeAll(async () => {
+  cube = await loadCube();
+  matcher = algorithmMatcher(cube);
+});
 const tPerm = algorithms.find(entry => entry.category === 'PLL' && entry.id === 'T')!;
 function recording(algorithm: string, id = algorithm): Solve {
   const moves = matcher.outerMoves(algorithm).moves.map((move, index) => ({
@@ -59,7 +64,7 @@ test.each(['', 'y', 'y2', "y'"])('favorite matching accepts %s rotations and U a
 });
 test.each(cubeRotations)('favorites match with the cross rotated by %s', rotation => {
   const { moves } = matcher.outerMoves(`D' B U' B' L U' L' F U' F' R U' R' R U R' U R U2 R' ${tPerm.algorithm}`);
-  const centers = cube.solved().applyAlg(rotation).patternData.CENTERS.pieces;
+  const centers = cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces;
   const remap = (move: string) => 'ULFRBD'[centers['ULFRBD'.indexOf(move[0])]] + move.slice(1);
   const algorithm = moves.map(remap).join(' ');
   const solve = recording(algorithm);

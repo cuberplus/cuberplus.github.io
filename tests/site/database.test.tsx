@@ -46,7 +46,7 @@ test('favorite search reveals only saved algorithms and preserves favorite stora
   expect(screen.queryAllByRole('article')).toHaveLength(0);
   expect(localStorage.getItem('cuberplus-database-favorites')).toBe('[]');
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  fireEvent.click(screen.getByRole('button', { name: 'F2L', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'F2L' }));
   expect(document.querySelectorAll('.database-group')).toHaveLength(3);
   expect(Array.from(document.querySelectorAll('.database-group > summary')).map(summary => summary.textContent)).toEqual([
     expect.stringContaining('F2L'), expect.stringContaining('Advanced F2L'), expect.stringContaining('Other F2L'),
@@ -288,10 +288,10 @@ test('manual algorithms are validated on submit, saved, and can be favorited aft
   expect(screen.getByRole('button', { name: 'Add your own algorithm' }).closest('details')?.className).toBe('database-tools');
   fireEvent.click(screen.getByRole('button', { name: 'Add your own algorithm' }));
   fireEvent.change(screen.getByLabelText('Algorithm'), { target: { value: 'bad' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add algorithm', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add algorithm' }));
   expect((await screen.findByRole('status')).textContent).toContain('does not match');
   fireEvent.change(screen.getByLabelText('Algorithm'), { target: { value: "F R U R' U' F'" } });
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add algorithm', exact: true })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add algorithm' })));
   expect(screen.getByText('Algorithm added.')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Favorite F2L 1 algorithm 6' }));
   view.unmount(); render(<Database />); await openGroup();

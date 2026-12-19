@@ -1,7 +1,10 @@
 const shared = {
   rootDir: __dirname,
+  setupFilesAfterEnv: ['<rootDir>/tests/mocks/warnings.ts'],
   modulePathIgnorePatterns: ['<rootDir>/timer/package.json', '<rootDir>/scrambler/package.json', '<rootDir>/smartcubeanalyzer/package.json', '<rootDir>/build/'],
   moduleNameMapper: {
+    '^cubing/(.*)$': '<rootDir>/node_modules/cubing/dist/lib/cubing/$1/index.js',
+    '^random-uint-below$': '<rootDir>/node_modules/random-uint-below/dist/esm/index.js',
     '^@cuberplus/navigation$': '<rootDir>/shared/navigation/index.tsx',
     '^react$': require.resolve('react'),
     '^react-dom$': require.resolve('react-dom'),
@@ -15,17 +18,19 @@ const shared = {
 };
 const common = {
   ...shared,
-  transform: { '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'CommonJS', moduleResolution: 'Node' } }] },
+  transformIgnorePatterns: ['node_modules[/\\\\](?!(cubing|three|@cubing|random-uint-below|smartcube-web-bluetooth)[/\\\\])'],
+  transform: {
+    '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'CommonJS', moduleResolution: 'Node' } }],
+    '^.+\\.m?js$': ['@swc/jest', { jsc: { target: 'es2022' }, module: { type: 'commonjs' } }],
+  },
 };
 module.exports = {
   projects: [
     { ...common, displayName: 'site', testEnvironment: 'jsdom', testMatch: ['<rootDir>/tests/site/**/*.test.ts?(x)', '<rootDir>/tests/scrambler/**/*.test.ts?(x)'] },
     { ...common, displayName: 'analyzer', testEnvironment: 'node', testMatch: ['<rootDir>/tests/analyzer/**/*.test.ts?(x)'] },
     {
-      ...shared, displayName: 'timer', testEnvironment: 'node',
+      ...common, displayName: 'timer', testEnvironment: 'node',
       testMatch: ['<rootDir>/tests/timer/**/*.test.ts'],
-      extensionsToTreatAsEsm: ['.ts', '.tsx'],
-      transform: { '^.+\\.tsx?$': ['ts-jest', { useESM: true }] },
     },
   ],
 };

@@ -14,7 +14,7 @@ test.each([true, false])('install instructions are available through a separate 
   if (installable) act(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt })));
   const text = installable ? 'Add CuberPlus to your home screen or apps.' : 'Use your browser menu to Install app, or Share > Add to Home Screen on iPhone/iPad.';
   expect(screen.queryByText(text)).toBeNull();
-  const help = screen.getByRole('button', { name: text, exact: true });
+  const help = screen.getByRole('button', { name: text });
   fireEvent.focus(help);
   expect((await screen.findByRole('tooltip')).textContent).toBe(text);
   expect(prompt).not.toHaveBeenCalled();
@@ -23,15 +23,16 @@ test.each([true, false])('install instructions are available through a separate 
 });
 
 test('install subscribers share one offer and one pair of browser listeners', async () => {
-  const add = jest.spyOn(window, 'addEventListener'), remove = jest.spyOn(window, 'removeEventListener');
+  const events: Window = window;
+  const add = jest.spyOn(events, 'addEventListener'), remove = jest.spyOn(events, 'removeEventListener');
   const first = render(<InstallControl />), second = render(<InstallControl />);
   const prompt = jest.fn().mockResolvedValue({ outcome: 'dismissed' });
   act(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt })));
-  expect(screen.getAllByRole('button', { name: 'Install app', exact: true }).every(button => !(button as HTMLButtonElement).disabled)).toBe(true);
+  expect(screen.getAllByRole('button', { name: 'Install app' }).every(button => !(button as HTMLButtonElement).disabled)).toBe(true);
   expect(add.mock.calls.filter(([name]) => name === 'beforeinstallprompt')).toHaveLength(1);
-  await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Install app', exact: true })[0]));
+  await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Install app' })[0]));
   expect(prompt).toHaveBeenCalledTimes(1);
-  expect(screen.getAllByRole('button', { name: 'Install app', exact: true }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  expect(screen.getAllByRole('button', { name: 'Install app' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
   first.unmount();
   expect(remove.mock.calls.filter(([name]) => name === 'beforeinstallprompt')).toHaveLength(0);
   second.unmount();
@@ -40,12 +41,12 @@ test('install subscribers share one offer and one pair of browser listeners', as
 test('a failed install remains usable and a fresh offer can retry', async () => {
   render(<InstallControl />);
   act(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt: jest.fn().mockRejectedValue(new Error('Denied')) })));
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install app', exact: true })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install app' })));
   expect(screen.getByRole('alert').textContent).toMatch(/browser menu/);
   act(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt: jest.fn().mockResolvedValue(undefined) })));
   expect(screen.queryByRole('alert')).toBeNull();
   act(() => window.dispatchEvent(new Event('appinstalled')));
-  expect(screen.queryByRole('button', { name: 'Install app', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Install app' })).toBeNull();
 });
 test('a waiting update never reloads automatically, and only the obsolete Timer registration is retired', async () => {
   const legacy = { scope: new URL('/timer/', location.origin).href, unregister: jest.fn().mockResolvedValue(true) };

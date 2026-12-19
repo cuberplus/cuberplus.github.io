@@ -8,7 +8,12 @@ import { comfortableAlgorithm, learnAlgorithms, unlearnAlgorithms, usedAlgorithm
 import { loadCube } from '../../timer/src/Core/puzzle';
 import type { Solve } from '../../timer/src/Core/engine';
 
-const cube = await loadCube(), matcher = algorithmMatcher(cube);
+let cube: Awaited<ReturnType<typeof loadCube>>;
+let matcher: ReturnType<typeof algorithmMatcher>;
+beforeAll(async () => {
+  cube = await loadCube();
+  matcher = algorithmMatcher(cube);
+});
 const entry = algorithms.find(entry => entry.category === 'PLL' && entry.id === 'T')!;
 const novel = `(R U R' U')6 ${entry.algorithm}`;
 function recording(id: string, algorithm = novel): Solve {

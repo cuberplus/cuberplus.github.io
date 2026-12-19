@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NotificationsProvider } from '../../shared/Components/Notifications';
 import { DeveloperOptions } from '../../src/developer/DeveloperOptions';
@@ -35,7 +36,7 @@ test('developer help does not toggle the simulated cube setting', async () => {
   render(<DeveloperOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
   const help = screen.getByRole('button', { name: /Show Try simulated cube in Timer cube setup/ });
-  fireEvent.click(help);
+  await act(async () => { fireEvent.click(help); });
   expect(await screen.findByRole('tooltip')).toBeDefined();
   expect((screen.getByRole('checkbox', { name: 'Enable simulated cube' }) as HTMLInputElement).checked).toBe(false);
   expect(sessionStorage.getItem(simulationKey)).toBeNull();
@@ -77,7 +78,7 @@ test('local developer previews use the notification stack without changing real 
   expect(within(stack).getByRole('button', { name: 'Share PB' }).hasAttribute('disabled')).toBe(false);
   fireEvent.click(within(stack).getByRole('button', { name: 'Sign in to Google' }));
   expect(within(stack).getByRole('progressbar', { name: 'Cloud backup progress' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Preview completed backup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview completed backup' }));
   expect(within(stack).getByText('Backup complete')).toBeDefined();
   fireEvent.click(within(stack).getByRole('button', { name: 'Dismiss cloud backup notification' }));
   fireEvent.click(within(stack).getByRole('button', { name: 'Dismiss personal best' }));

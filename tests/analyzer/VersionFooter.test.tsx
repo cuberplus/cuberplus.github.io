@@ -14,7 +14,7 @@ import { APP_VERSION } from '../../smartcubeanalyzer/src/Models/Version';
 jest.mock('../../smartcubeanalyzer/src/Components/FileInput', () => ({ FileInput: () => React.createElement('div') }));
 jest.mock('react-ga4', () => ({ __esModule: true, default: { initialize: () => { }, send: () => { } } }));
 
-const App = require('../../smartcubeanalyzer/src/Components/App').default;
+const App = jest.requireActual<typeof import('../../smartcubeanalyzer/src/Components/App')>('../../smartcubeanalyzer/src/Components/App').default;
 
 describe('version footer', () => {
     test('is a plain three part version number', () => {

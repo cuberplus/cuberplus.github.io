@@ -1,4 +1,3 @@
-import React from 'react';
 import { expect, test } from '@jest/globals';
 import { render, screen, within } from '@testing-library/react';
 import App from '../../src/Pages/Home/Home';

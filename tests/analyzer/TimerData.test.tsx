@@ -31,7 +31,7 @@ async function ready(ref: React.RefObject<FileInput>, count = 2) {
     await waitFor(() => { expect(ref.current?.state.isParsing).toBe(false); expect(ref.current?.state.solves).toHaveLength(count); });
 }
 function openDataMenu() {
-    const data = screen.getByRole('button', { name: 'Data', exact: true });
+    const data = screen.getByRole('button', { name: 'Data' });
     if (!document.querySelector<HTMLDialogElement>('.analyzer-data-dialog')?.open) fireEvent.click(data);
 }
 beforeEach(() => {
@@ -111,10 +111,10 @@ test('presets keep a visible selected state derived from the actual step filters
     await ready(ref);
     expect(Array.from(document.querySelectorAll('.preset-filters button')).map(button => button.textContent)).toEqual(['Full', 'Cross+1', 'F2L', 'OLL', 'PLL']);
     act(() => mockFilterProps.onStepsChange?.([StepName.OLL]));
-    const oll = screen.getByRole('button', { name: 'OLL', exact: true });
+    const oll = screen.getByRole('button', { name: 'OLL' });
     expect(oll.getAttribute('aria-pressed')).toBe('true');
     expect(oll.className).toContain('btn-primary');
-    expect(screen.getByRole('button', { name: 'PLL', exact: true }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'PLL' }).getAttribute('aria-pressed')).toBe('false');
     fireEvent.mouseLeave(oll);
     expect(oll.getAttribute('aria-pressed')).toBe('true');
     act(() => mockFilterProps.onStepsChange?.([StepName.OLL, StepName.PLL]));

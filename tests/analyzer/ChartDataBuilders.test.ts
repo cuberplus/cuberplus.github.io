@@ -81,7 +81,7 @@ test('first-pair rolling percentages total 100% among identified pairs and show 
     const data = Object.fromEntries(chart.datasets.map(dataset => [dataset.label!, dataset.data]));
     expect(data['Red / Green']).toEqual([50, 0, 100]);
     expect(data['Orange / Blue']).toEqual([50, 100, 0]);
-    expect(data.Unknown).toBeUndefined();
+    expect(data["Unknown"]).toBeUndefined();
     expect(chart.datasets).toHaveLength(4);
     expect(data['Red / Blue']).toEqual([0, 0, 0]);
     chart.labels!.forEach((_, i) => expect(chart.datasets.reduce((sum, dataset) => sum + Number(dataset.data[i]), 0)).toBeCloseTo(100));

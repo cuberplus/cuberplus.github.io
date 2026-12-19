@@ -6,11 +6,16 @@ const generate = jest.fn<() => Promise<string>>().mockResolvedValue('R U2');
 const generateStage = jest.fn<() => Promise<string>>().mockResolvedValue('U R U R\' U\'');
 const terminate = jest.fn(), postMessage = jest.fn();
 const worker = { onmessage: null as ((event: { data: GenerationEvent }) => void) | null, onerror: null as (() => void) | null, terminate, postMessage };
-await jest.unstable_mockModule('../../timer/src/Core/puzzle', () => ({
+jest.doMock('../../timer/src/Core/puzzle', () => ({
   generateScramble: generate, generateStageScramble: generateStage, sameAxis: (a: string, b: string) => ['UD', 'RL', 'FB'].some(axis => axis.includes(a[0]) && axis.includes(b[0])),
 }));
-await jest.unstable_mockModule('../../scrambler/src/cube/workerClient', () => ({ createSolverWorker: () => worker }));
-const { sessionScramble, readSessionScramblers, SESSION_SCRAMBLERS } = await import('../../timer/src/Core/scramblers');
+jest.doMock('../../scrambler/src/cube/workerClient', () => ({ createSolverWorker: () => worker }));
+let sessionScramble: (typeof import('../../timer/src/Core/scramblers'))["sessionScramble"];
+let readSessionScramblers: (typeof import('../../timer/src/Core/scramblers'))["readSessionScramblers"];
+let SESSION_SCRAMBLERS: (typeof import('../../timer/src/Core/scramblers'))["SESSION_SCRAMBLERS"];
+beforeAll(async () => {
+  ({ sessionScramble, readSessionScramblers, SESSION_SCRAMBLERS } = jest.requireActual<typeof import('../../timer/src/Core/scramblers')>('../../timer/src/Core/scramblers'));
+});
 beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); });
 test.each(['cross-solved', 'f2l-solved'] as const)('%s uses constrained random-state generation', async kind => {
   const random = () => .5;
