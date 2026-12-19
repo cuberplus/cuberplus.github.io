@@ -18,11 +18,15 @@ const updater = transformSync(readFileSync(updaterURL, 'utf8'), {
   module: { type: 'commonjs' },
 }).code;
 
-test('validation fails on both Node warnings and console warnings', () => {
+test('validation fails on Node warnings and console warnings/errors', () => {
   const guard = fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url));
   for (const script of [
     'process.emitWarning("Unexpected validation warning")',
     'console.warn("Unexpected validation warning")',
+    'console.error("Unexpected validation warning")',
+    'try { console.error("Unexpected validation warning"); } catch {} process.exitCode = 0',
+    'try { console.error("Unexpected validation warning"); } catch {} process.exit(0)',
+    'try { console.error = () => {}; } catch {} console.error("Unexpected validation warning")',
     'process.on("uncaughtException", () => {}); process.emitWarning("Unexpected validation warning")',
     'try { console.warn("Unexpected validation warning"); } catch (error) { console.error(error); }',
     'console.warn = () => {}; console.warn("Unexpected validation warning")',
@@ -55,6 +59,17 @@ test('validation fails on both Node warnings and console warnings', () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Warning suppression flags/);
   }
+  const handler = spawnSync(process.execPath, ['--require', guard, '-e', `
+    process.on('uncaughtException', () => {
+      console.error('Unexpected handler error');
+      console.log('Error handler completed');
+      process.exitCode = 0;
+    });
+    throw new Error('Failure');
+  `], { encoding: 'utf8' });
+  assert.equal(handler.status, 1, handler.stdout + handler.stderr);
+  assert.match(handler.stdout, /Error handler completed/);
+  assert.match(handler.stderr, /Unexpected handler error/);
   for (const flags of [
     ['--quiet'], ['--silent'], ['--max-warnings=10'], ['--logLevel', 'silent'],
     ['--rule', 'no-debugger:off'], ['--no-config-lookup'], ['--noCheck'],
@@ -64,6 +79,36 @@ test('validation fails on both Node warnings and console warnings', () => {
     ], { encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Diagnostic suppression option is forbidden/);
+  }
+});
+
+test('install-script review rejects new scripts, changed versions and blanket approvals', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-install-policy-'));
+  const script = fileURLToPath(new URL('../../scripts/check-install-scripts.mts', import.meta.url));
+  const manifest = join(directory, 'package.json'), lockfile = join(directory, 'package-lock.json');
+  try {
+    writeFileSync(lockfile, JSON.stringify({
+      packages: {
+        '': { hasInstallScript: true },
+        'node_modules/@fixture/native': { version: '1.2.3', hasInstallScript: true },
+        'node_modules/platform/node_modules/optional': { version: '2.0.0', hasInstallScript: true, optional: true },
+      },
+    }));
+    for (const [allowScripts, status] of [
+      [{ '@fixture/native@1.2.3': true, 'optional@2.0.0': true }, 0],
+      [{ '@fixture/native@1.2.3': true }, 1],
+      [{ '@fixture/native@1.2.2': true, 'optional@2.0.0': true }, 1],
+      [{ '@fixture/native': true, 'optional@2.0.0': true }, 1],
+    ] as const) {
+      writeFileSync(manifest, JSON.stringify({ allowScripts }));
+      const result = spawnSync(process.execPath, [script], { cwd: directory, encoding: 'utf8' });
+      assert.equal(result.status, status, result.stdout + result.stderr);
+      if (status) assert.match(result.stderr, /Unreviewed install script/);
+    }
+  } finally {
+    unlinkSync(manifest);
+    unlinkSync(lockfile);
+    rmdirSync(directory);
   }
 });
 
@@ -334,9 +379,9 @@ test('typed updater closes its browser without writing on HTTP failures', async 
   assert.deepEqual(result.writes, []);
 });
 
-test('caught Vite, Rollup and worker warnings still fail the process', () => {
+test('caught Vite, Rollup and worker diagnostics still fail the process', () => {
   const config = new URL('../../vite.config.ts', import.meta.url).href;
-  for (const hook of ['warn', 'warnOnce', 'rollup', 'worker']) {
+  for (const hook of ['warn', 'warnOnce', 'error', 'rollup', 'worker']) {
     const message = `Unexpected ${hook} build warning`;
     const runner = `
       const { default: configure } = await import(${JSON.stringify(config)});
@@ -346,6 +391,7 @@ test('caught Vite, Rollup and worker warnings still fail the process', () => {
         switch (${JSON.stringify(hook)}) {
           case 'warn': config.customLogger.warn(message); break;
           case 'warnOnce': config.customLogger.warnOnce(message); break;
+          case 'error': config.customLogger.error(message); break;
           case 'rollup': config.build.rollupOptions.onwarn({ code: 'PLUGIN_WARNING', message }, () => {}); break;
           case 'worker': (await config.worker.plugins()).find(plugin => plugin.name === 'cuberplus-solver-wasm').onLog('warn', { message }); break;
         }
@@ -406,7 +452,11 @@ test('Vite serves an isolated, synchronous classic theme asset at the original U
     assert.equal(runInContext('typeof colors + ":" + typeof theme', context), 'undefined:undefined');
     assert.deepEqual(listeners, []);
     assert.doesNotMatch(script, /\b(?:import|export|eval)\s*[(\s{]/);
-  } finally { await server.close(); }
+  } finally {
+    try {
+      await Promise.all(Object.values(server.environments).map(environment => environment.depsOptimizer?.scanProcessing));
+    } finally { await server.close(); }
+  }
 });
 
 const workerURL = new URL('../../src/pwa/service-worker.ts', import.meta.url);

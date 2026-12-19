@@ -12,6 +12,15 @@ Object.defineProperty(console, 'warn', {
   configurable: false, writable: false,
   value: (...messages: Parameters<typeof console.warn>) => fail(new Error(`Console warning: ${inspect(messages)}`)),
 });
+const reportError = console.error.bind(console);
+Object.defineProperty(console, 'error', {
+  configurable: false, writable: false,
+  value: (...messages: Parameters<typeof console.error>) => {
+    warningSeen = true;
+    process.exitCode = 1;
+    reportError(...messages);
+  },
+});
 Object.defineProperty(globalThis, 'console', { configurable: false, writable: false, value: console });
 Object.defineProperty(process, 'emitWarning', {
   configurable: false, writable: false,

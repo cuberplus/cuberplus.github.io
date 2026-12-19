@@ -35,6 +35,19 @@ and asserts exact counts and messages. Never use it to excuse warnings from
 normal successful behavior. Keep the immutable warning handlers and their
 bypass-regression tests enabled in CI.
 
+Node scripts must fail on console errors as well as warnings, even if an error
+is caught or the exit code is reset. Wait for Vite dependency scans to finish
+before closing test servers; never silence their shutdown diagnostics.
+
+Review dependency install scripts and approve only their exact versions in
+`package.json`'s `allowScripts`. Run `npm run check:install-scripts` before
+installing dependencies in CI, including optional platform-specific packages.
+Re-review scripts when their versions change; never use blanket approvals.
+Prefer compatible security patches; do not force major dependency upgrades
+or add audit/deprecation ignores merely to obtain a clean report.
+Keep the high/critical dependency-audit gate enabled in CI. It is an additional
+security check, not permission to hide remaining moderate findings.
+
 # Screenshots
 
 ## Explanatory text

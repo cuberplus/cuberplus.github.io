@@ -4,6 +4,13 @@
   "homepage": "https://cuberplus.com",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=24.11.0" },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "@swc/core@1.16.30": true,
+    "esbuild@0.25.12": true,
+    "fsevents@2.3.3": true
+  },
   "dependencies": {
     "@azure/msal-browser": "^5.28.0",
     "@cuberplus/navigation": "file:shared/navigation",
@@ -25,6 +32,9 @@
     "smartcube-web-bluetooth": "git+https://github.com/poliva/smartcube-web-bluetooth.git#2077416d6c828ec926dee424cf1bbfe4c0f25a47"
   },
   "scripts": {
+    "preinstall": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
+    "check:install-scripts": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
+    "audit:dependencies": "npm audit --audit-level=high",
     "postinstall": "node --require ./scripts/fail-on-warning.cts node_modules/patch-package/index.js --patch-dir timer/patches --error-on-fail",
     "predeploy": "npm run build",
     "deploy": "node --require ./scripts/fail-on-warning.cts node_modules/gh-pages/bin/gh-pages.js -d build",
@@ -80,7 +90,7 @@
     "patch-package": "^8.0.0",
     "ts-jest": "^29.4.5",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.46.0",
-    "vite": "^6.4.5"
+    "typescript-eslint": "^8.73.0",
+    "vite": "^6.4.6"
   }
 }

@@ -25,9 +25,10 @@ changing the site's default Aurora theme.
 
 ## Develop
 
-Use Node.js 22.12+ and Git. Run every command from the repository root:
+Use Node.js 24.11+ (24 LTS recommended) and Git. Run every command from the repository root:
 
 ```powershell
+npm run check:install-scripts
 npm ci
 npm start
 ```
@@ -42,8 +43,8 @@ npm run build
 npm run preview
 ```
 
-The build typechecks and lints application code, shared modules, maintenance
-scripts, and Vite configuration before writing `build/`. Compiler and lint
+The build typechecks and lints application code, tests, mocks, shared modules,
+maintenance scripts, and Vite configuration before writing `build/`. Compiler and lint
 rules reject implicit returns, unused declarations, implicit dictionary-property
 access, unsafe types, and redundant assertions. Preview serves that directory at
 `http://127.0.0.1:4173`. With preview running, browser checks use locally installed
@@ -55,7 +56,7 @@ node tests\browser\check-timer-data.mts
 node tests\browser\check-solve-workflows.mts
 ```
 
-Jest uses experimental VM modules for Timer because cubing.js is ESM-only.
+Jest uses CommonJS transforms without experimental VM modules.
 Tests include independent cube-model comparisons, parser fixtures, component
 behavior, and load-time/solver performance budgets. Production declarations
 must not use `any` or `unknown`. Analyzer production lines must remain flat or
@@ -66,15 +67,21 @@ ESLint also caps classic cyclomatic complexity at 130 per function.
 Maintenance scripts run with Node's TypeScript support:
 
 ```powershell
-node --experimental-strip-types scripts\capture-database.ts
-node --experimental-strip-types scripts\generate-case-images.ts
-node --experimental-strip-types scripts\update-alternatives.ts
+node scripts\capture-database.ts
+node scripts\generate-case-images.ts
+node scripts\update-alternatives.ts
 ```
 
 `npm run test:tooling` checks the scripts, early theme bootstrap, and raw grid
 stylesheet delivery; it also runs as part of `npm test`. The grid stylesheet is
 read directly from the installed dependency and emitted without CSS minification,
 which preserves its cascade layers without maintaining a duplicate copy.
+
+Node warnings and console errors fail guarded commands, including diagnostics
+logged during teardown. Dependency install scripts require exact-version
+`allowScripts` approvals, checked before CI installation and by `preinstall`.
+CI also runs `npm run audit:dependencies` to reject high/critical findings;
+remaining moderate findings stay visible and are not ignored.
 
 ## Repository layout
 

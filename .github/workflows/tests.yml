@@ -24,7 +24,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: npm run check:install-scripts
       - run: npm ci
+      - run: npm run audit:dependencies
       - run: npm run build
 
   test:
@@ -44,5 +46,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: npm run check:install-scripts
       - run: npm ci
       - run: npm run ${{ matrix.suite }}
