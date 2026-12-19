@@ -1,0 +1,1 @@
+const r=await fetch(new URL("twips-solver-xR6qHI1H.wasm",import.meta.url).href);if(!r.ok)throw new Error("Could not load solver WebAssembly: "+r.status);var a=new Uint8Array(await r.arrayBuffer());export{a as default};

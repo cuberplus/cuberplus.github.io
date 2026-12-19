@@ -1,0 +1,1 @@
+import{e}from"./puzzle-BiqiH2gj.js";e.expose&&import("./inside-JAJOK2MI-BlbVscQ-.js").then(()=>{globalThis.postMessage?globalThis.postMessage("comlink-exposed"):globalThis.process.getBuiltinModule("node:worker_threads").parentPort?.postMessage("comlink-exposed")});var s=import.meta.url;export{s as WORKER_ENTRY_FILE_URL};

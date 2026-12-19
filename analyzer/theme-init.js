@@ -9,10 +9,4 @@
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.setAttribute("data-bs-theme", theme === "light" ? "light" : "dark");
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors[theme]);
-  window.addEventListener("error", function(e) {
-    if (["ResizeObserver loop completed with undelivered notifications.", "ResizeObserver loop limit exceeded"].includes(e.message)) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-    }
-  });
 })();
