@@ -1,5 +1,6 @@
 import { expect, test } from '@jest/globals';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { residentSolves, runDataTask } from '../../shared/workers/dataTasks';
 import { markMistakes } from '../../smartcubeanalyzer/src/Analysis/MistakeAnalysis';
 import { CalculateWindowSize } from '../../smartcubeanalyzer/src/Helpers/CubeHelpers';
@@ -15,7 +16,7 @@ test('CSV workers prepare the selected session recent window while retaining oth
 });
 
 test('CSV workers classify only the recent window while retaining all recordings for native replay', async () => {
-    const csv = readFileSync('smartcubeanalyzer\\public\\demo\\cfop-small.csv', 'utf8');
+    const csv = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'), 'utf8');
     const recent = await runDataTask({ type: 'parse', csv, solveLimit: 2 });
     const all = await runDataTask({ type: 'parse', csv, solveLimit: 0 });
     if (!('solves' in recent) || !('solves' in all)) throw new Error('Expected parsed solves');
@@ -30,14 +31,14 @@ test('CSV workers classify only the recent window while retaining all recordings
 });
 
 test('CSV workers read file previews with exactly the same result as text previews', async () => {
-    const csv = readFileSync('smartcubeanalyzer\\public\\demo\\cfop-small.csv', 'utf8');
+    const csv = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'), 'utf8');
     const file = new File([csv], 'preview.csv', { type: 'text/csv' });
     const text = await runDataTask({ type: 'parse', csv, resident: true });
     const preview = await runDataTask({ type: 'parse', file, resident: true });
     expect(preview).toEqual(text);
 });
 test('resident previews defer scoring to chart preparation without changing its complete result', async () => {
-    const csv = readFileSync('smartcubeanalyzer\\public\\demo\\cfop-small.csv', 'utf8');
+    const csv = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'cfop-small.csv'), 'utf8');
     await runDataTask({ type: 'parse', csv, resident: true, solveLimit: 0 });
     const prepared = residentSolves;
     expect(prepared.every(solve => !solve.mistakeContext)).toBe(true);
