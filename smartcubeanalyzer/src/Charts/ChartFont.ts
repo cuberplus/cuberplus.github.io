@@ -12,16 +12,17 @@ export const chartFont: Plugin = {
             if (scale?.ticks) scale.ticks.font = { ...scale.ticks.font, family };
             if (scale && 'title' in scale && scale.title) scale.title.font = { ...scale.title.font, family };
         }
-        const { legend, tooltip, title, subtitle } = chart.options.plugins ?? {};
-        if (legend) {
+        // Built-in plugins have already resolved their options before this hook.
+        for (const legend of [chart.options.plugins?.legend, chart.legend?.options]) if (legend) {
             if (legend.labels) legend.labels.font = { ...legend.labels.font, family };
             if (legend.title) legend.title.font = { ...legend.title.font, family };
         }
-        if (tooltip) {
+        for (const tooltip of [chart.options.plugins?.tooltip, chart.tooltip?.options]) if (tooltip) {
             tooltip.titleFont = { ...tooltip.titleFont, family };
             tooltip.bodyFont = { ...tooltip.bodyFont, family };
             tooltip.footerFont = { ...tooltip.footerFont, family };
         }
+        const { title, subtitle } = chart.options.plugins ?? {};
         if (title) title.font = { ...title.font, family };
         if (subtitle) subtitle.font = { ...subtitle.font, family };
         if (requestedFamilies.get(chart) !== family) {

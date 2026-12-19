@@ -8,6 +8,16 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 900 
 await context.addInitScript(() => {
   localStorage.setItem('theme', 'dark');
   localStorage.setItem('show-fluency', 'true');
+  window.chartDrawnFonts = new WeakMap();
+  const { clearRect, fillText } = CanvasRenderingContext2D.prototype;
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+    window.chartDrawnFonts.set(this.canvas, []);
+    return clearRect.apply(this, args);
+  };
+  CanvasRenderingContext2D.prototype.fillText = function (...args) {
+    window.chartDrawnFonts.get(this.canvas)?.push(this.font);
+    return fillText.apply(this, args);
+  };
 });
 const page = await context.newPage(), errors = [];
 page.on('pageerror', error => errors.push(error.message));
@@ -74,6 +84,7 @@ try {
         legend: chart.options.plugins.legend.labels.font.family,
         tooltip: chart.options.plugins.tooltip.bodyFont.family,
         scales: Object.values(chart.scales).map(scale => scale.options.ticks.font.family),
+        drawn: window.chartDrawnFonts.get(chart.canvas) ?? [],
       }));
     });
   }
@@ -83,13 +94,13 @@ try {
   await page.getByRole('link', { name: 'Smartcube Analyzer', exact: true }).click();
   await expect.poll(async () => {
     const fonts = await chartFonts();
-    return fonts.length > 0 && fonts.every(chart => [chart.font, chart.legend, chart.tooltip, ...chart.scales].every(font => font.includes('m6x11plus')));
+    return fonts.length > 0 && fonts.some(chart => chart.drawn.length) && fonts.every(chart => [chart.font, chart.legend, chart.tooltip, ...chart.scales, ...chart.drawn].every(font => font.includes('m6x11plus')));
   }, { timeout: 60000 }).toBe(true);
   for (const section of ['Progress', 'Technique', 'Records']) {
     await page.getByRole('button', { name: section, exact: true }).click();
     await expect.poll(async () => {
       const fonts = await chartFonts();
-      return fonts.length > 0 && fonts.every(chart => chart.font.includes('m6x11plus') && chart.tooltip.includes('m6x11plus'));
+      return fonts.length > 0 && fonts.some(chart => chart.drawn.length) && fonts.every(chart => [chart.font, chart.tooltip, ...chart.drawn].every(font => font.includes('m6x11plus')));
     }).toBe(true);
   }
   await page.getByRole('link', { name: 'Options', exact: true }).click();
@@ -97,7 +108,7 @@ try {
   await page.getByRole('link', { name: 'Smartcube Analyzer', exact: true }).click();
   await expect.poll(async () => {
     const fonts = await chartFonts();
-    return fonts.length > 0 && fonts.every(chart => !chart.font.includes('m6x11plus') && !chart.tooltip.includes('m6x11plus'));
+    return fonts.length > 0 && fonts.every(chart => [chart.font, chart.tooltip, ...chart.drawn].every(font => !font.includes('m6x11plus')));
   }).toBe(true);
   await page.getByRole('link', { name: 'Options', exact: true }).click();
   await page.getByRole('button', { name: 'Developer options', exact: true }).click();
