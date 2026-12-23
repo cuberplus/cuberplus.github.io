@@ -11,6 +11,16 @@ import { createServer, transformWithEsbuild } from 'vite';
 import { IDBFactory } from 'fake-indexeddb';
 import { createServer as createSocketServer } from 'node:net';
 import { spawnSync } from 'node:child_process';
+import { mergeWorkerSolutions } from '../../scripts/algorithm-generation-workers.mts';
+import type { GeneratedAlgorithms } from '../../src/database/advanced';
+
+test('parallel publication merges only assigned cases and preserves the other workers progress', () => {
+  const saved: Record<string, GeneratedAlgorithms> = { 'WV-1': { shortest: 'R' }, 'WV-2': { ruPreferred: 'U' } };
+  const incoming: Record<string, GeneratedAlgorithms> = { 'WV-1': { shortest: 'F', provisional: { shortest: true } }, 'WV-2': {} };
+  assert.equal(mergeWorkerSolutions(saved, incoming, new Set(['WV-1'])), true);
+  assert.deepEqual(saved, { 'WV-1': incoming['WV-1'], 'WV-2': { ruPreferred: 'U' } });
+  assert.equal(mergeWorkerSolutions(saved, incoming, new Set(['WV-1'])), false);
+});
 
 const updaterURL = new URL('../../scripts/update-alternatives.ts', import.meta.url);
 const updater = transformSync(readFileSync(updaterURL, 'utf8'), {

@@ -67,7 +67,7 @@ export function BreakReminderOptions({ disabled = false }: { disabled?: boolean 
         <button className="btn btn-outline-secondary" onClick={() => {
           if (warning === 1) setWarning(2);
           else if (change({ ...settings, enabled: false })) dialog.current?.close();
-        }}>{warning === 2 ? 'Disable reminders' : 'Continue to final warning'}</button>
+        }}>{warning === 2 ? 'Disable reminders' : 'Continue'}</button>
         <button ref={button => { if (button) button.autofocus = true; }} className="btn btn-primary" onClick={() => dialog.current?.close()}>Keep reminders</button>
       </div>
     </dialog>

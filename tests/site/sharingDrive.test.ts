@@ -15,7 +15,7 @@ type Manifest = {
   format: 'cuberplus-share-v2'; catalogs: { id: string; resourceKey?: string }[];
   rows: { solve: string; catalog: number; trimmed: string | null }[];
 };
-type Stored = { id: string; name: string; resourceKey: string; appProperties: Record<string, string>; public: boolean; data: Catalog | Manifest | Snapshot };
+type Stored = { id: string; name: string; resourceKey: string; appProperties: Record<string, string>; public: boolean; data: Catalog | Manifest | Snapshot | string };
 let drive: typeof import('../../src/sharing/drive'), request: jest.Mock<Promise<Response>, [RequestInfo | URL, RequestInit?]>;
 let files: Map<string, Stored>, sequence: number;
 const json = (value: object, status = 200) => new Response(JSON.stringify(value), { status });
@@ -53,17 +53,34 @@ beforeEach(() => {
     }
     const file = files.get(id!);
     if (!file) return json({}, 404);
-    if (method === 'PATCH') { file.data = JSON.parse(init.body as string); return json({ id }); }
+    if (method === 'PATCH') { file.data = new Headers(init.headers).get('Content-Type')?.startsWith('text/plain') ? init.body as string : JSON.parse(init.body as string); return json({ id }); }
     if (method === 'POST' && url.pathname.endsWith('/permissions')) { file.public = true; return json({ id: 'public-permission' }); }
     if (method === 'DELETE') { files.delete(id!); return new Response(null, { status: 204 }); }
     if (url.searchParams.get('alt') === 'media') {
-      return json(file.data, (init.headers as Record<string, string>)?.['Authorization'] || file.public ? 200 : 403);
+      const status = (init.headers as Record<string, string>)?.['Authorization'] || file.public ? 200 : 403;
+      return typeof file.data === 'string' ? new Response(file.data, { status }) : json(file.data, status);
     }
     return json({ id, name: file.name, resourceKey: file.resourceKey });
   });
   globalThis.fetch = request;
   drive = jest.requireActual<typeof drive>('../../src/sharing/drive');
 });
+test('Blitz results publish as public Drive text files and appear in shared-data cleanup', async () => {
+    await drive.connectSharing();
+    const text = 'CuberPlus Blitz\n12.34s\nhttps://cuberplus.com';
+    const result = await drive.publishText(text);
+    expect(files.get(result.id)).toMatchObject({ data: text, public: true, appProperties: { cuberplusShare: 'v1' } });
+    expect((await drive.listShares()).map(file => file.id)).toEqual([result.id]);
+    await drive.deleteSharedData();
+    expect(files.size).toBe(0);
+  });
+  test('failed Drive text publication removes the unfinished file', async () => {
+    await drive.connectSharing();
+    const normal = request.getMockImplementation()!;
+    request.mockImplementation((url, init) => fetchURL(url).endsWith('/permissions') ? Promise.resolve(json({}, 403)) : normal(url, init));
+    await expect(drive.publishText('Blitz result https://cuberplus.com')).rejects.toThrow();
+    expect(files.size).toBe(0);
+  });
 test('overlapping ao1000 shares store 1001 solves, not 2000, and both resolve their original rows', async () => {
   await drive.connectSharing();
   const first = await drive.publishShare(selection(1, 1000));

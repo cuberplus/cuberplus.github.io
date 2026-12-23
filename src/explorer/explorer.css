@@ -1,0 +1,53 @@
+.cube-explorer-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.explorer-cube { position: sticky; inset-block-start: 1rem; overflow: hidden; }
+.explorer-player { block-size: min(64dvh, 60rem); min-block-size: 22rem; }
+.explorer-player twisty-player { display: grid; inline-size: 100%; block-size: 100%; }
+.explorer-editor { display: grid; gap: 1rem; min-inline-size: 0; }
+.explorer-editor textarea { font-family: var(--bs-font-monospace); resize: vertical; }
+.explorer-editor select { inline-size: 100%; }
+.explorer-editor label { min-inline-size: 0; }
+.explorer-editor button { min-block-size: 48px; }
+.explorer-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .5rem; }
+.explorer-rotation-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.explorer-edit-action { position: relative; display: inline-flex; min-inline-size: 0; }
+.explorer-edit-action > .btn { inline-size: 100%; padding-inline-end: 3.25rem; text-align: start; }
+.explorer-edit-action > .ms-2 { position: absolute; inset-inline-end: .25rem; inset-block-start: 50%; transform: translateY(-50%); }
+.explorer-rotation-grid .explorer-edit-action > .btn { display: grid; justify-items: center; gap: .25rem; padding: 1rem .5rem .5rem; font-family: var(--bs-font-monospace); font-size: 1.1rem; text-align: center; }
+.explorer-rotation-grid .explorer-edit-action > .ms-2 { inset-block-start: 0; transform: none; }
+.explorer-rotation-image { inline-size: min(100%, 7rem); block-size: 6rem; color: #f5f4ed; }
+.explorer-rotation-grid .btn:disabled { opacity: 1; color: var(--cp-muted); border-color: var(--cp-border); background: transparent; }
+@media (max-width: 360px) {
+  .explorer-rotation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.explorer-playback { display: grid; gap: .75rem; padding: 1rem; border-block-start: 1px solid var(--cp-border); background: var(--cp-panel); }
+.explorer-playback input[type="range"] { inline-size: 100%; min-block-size: 24px; accent-color: var(--cp-accent); }
+.explorer-playback output { font-variant-numeric: tabular-nums; }
+.explorer-transport { display: flex; justify-content: center; gap: .5rem; }
+.explorer-transport button { display: grid; place-items: center; min-inline-size: 44px; min-block-size: 44px; padding: .5rem; }
+.explorer-transport svg { inline-size: 20px; block-size: 20px; }
+.explorer-import { inline-size: min(68rem, calc(100% - 2rem)); }
+.explorer-import-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.explorer-case-browser, .explorer-algorithm-options { min-inline-size: 0; max-block-size: 60dvh; overflow: auto; padding: .25rem; overscroll-behavior: contain; }
+.explorer-import .trainer-case-picker { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); max-block-size: none; overflow: visible; }
+.explorer-import-preview { margin: 0; text-align: center; }
+.explorer-import-preview .database-case-image { inline-size: min(100%, 12rem); block-size: 11rem; object-fit: contain; }
+.explorer-algorithm-option { display: flex; align-items: baseline; gap: .75rem; padding: .75rem; margin-block: .75rem 0; border: 1px solid var(--cp-border); border-radius: .5rem; cursor: pointer; overflow-wrap: anywhere; }
+.explorer-algorithm-option input { flex-shrink: 0; accent-color: var(--cp-accent); }
+.explorer-algorithm-option:has(input:checked) { border-color: var(--cp-accent); background: var(--cp-subtle); }
+.explorer-algorithm-option:has(input:focus-visible) { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .explorer-import-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .explorer-case-browser { max-block-size: 40dvh; }
+  .explorer-algorithm-options { max-block-size: none; overflow: visible; }
+  .explorer-import-preview .database-case-image { inline-size: 8rem; block-size: 7rem; }
+}
+@media (max-width: 767px) {
+  .cube-explorer-layout { grid-template-columns: minmax(0, 1fr); }
+  .explorer-cube { position: static; }
+  .explorer-player { block-size: 45dvh; min-block-size: 18rem; }
+}

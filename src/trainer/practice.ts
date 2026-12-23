@@ -1,9 +1,12 @@
-import type { KPattern } from 'cubing/kpuzzle';
+import type { KPattern, KPuzzle } from 'cubing/kpuzzle';
 import { casePattern, type AlgorithmCase } from '../database/algorithms';
 import { caseKey } from './cases';
 import { inverse, isMove, type Cube } from '../../timer/src/Core/puzzle';
 import { normalized } from '../../timer/src/Analysis/cases';
 import { aufMoves, blitzOrientations, type BlitzSettings } from './blitz';
+import { isAdvancedCategory } from '../database/advanced';
+import { algorithmGoal, matchesAlgorithmGoal } from '../../shared/cube/algorithmGoals';
+import { algorithmMatcher, cubeRotations } from '../../timer/src/Analysis/algorithmMatching';
 
 export const PRACTICE_STORAGE = 'cuberplus-trainer-practice-v1';
 export const TRAININGS_STORAGE = 'cuberplus-trainer-custom-v1';
@@ -47,9 +50,13 @@ export class Practice {
   colorFrame = '';
   private preservedPairs: number[] = [];
   private readonly frames: ReturnType<typeof blitzOrientations>;
+  private readonly advancedGoals = new Map<string, KPuzzle>();
   constructor(readonly cube: Cube, readonly cases: AlgorithmCase[], readonly trainingId: string,
     readonly settings: BlitzSettings, now: number, readonly random = Math.random, readonly algorithm: string | null = null) {
     if (!cases.length) throw new Error('Choose at least one case.');
+    for (const { category } of cases) if (isAdvancedCategory(category) && !this.advancedGoals.has(category)) {
+      this.advancedGoals.set(category, algorithmGoal(cube.puzzle, category));
+    }
     this.frames = blitzOrientations(cube).filter(frame =>
       (settings.crossColor === 'Random' || frame.crossColor === settings.crossColor) &&
       (settings.frontColor === 'Random' || frame.frontColor === settings.frontColor));
@@ -63,7 +70,10 @@ export class Practice {
       const entry = this.cases[Math.floor(this.random() * this.cases.length)];
       const preAuf = entry.category !== 'Patterns' && this.settings.randomPreAuf !== false ? aufMoves[Math.floor(this.random() * 4)] : '';
       const postAuf = entry.category !== 'Patterns' && this.settings.randomPostAuf !== false ? aufMoves[Math.floor(this.random() * 4)] : '';
-      const solution = [preAuf, this.algorithm ?? entry.algorithm, postAuf].filter(Boolean).join(' ');
+      const base = this.algorithm ?? entry.algorithm;
+      const rotation = isAdvancedCategory(entry.category) ? algorithmMatcher(this.cube).outerMoves(base).rotation : null;
+      const restore = rotation ? cubeRotations.find(frame => this.cube.puzzle.algToTransformation(frame).isIdentical(rotation.invert()))! : '';
+      const solution = [preAuf, base, restore, postAuf].filter(Boolean).join(' ');
       const pattern = entry.category === 'Patterns' ? this.cube.solved() : !this.algorithm && entry.setup
         ? this.cube.solved().applyAlg(postAuf ? inverse(postAuf) : '').applyAlg(entry.setup).applyAlg(preAuf ? inverse(preAuf) : '')
         : casePattern(this.cube, solution);
@@ -97,7 +107,8 @@ export class Practice {
     const entry = this.queue[0], pattern = normalized(this.cube, this.pattern, '');
     const cross = [4, 5, 6, 7].every(i => pattern.patternData['EDGES'].pieces[i] === i && !pattern.patternData['EDGES'].orientation[i]);
     const pairs = [4, 5, 6, 7].every(pair => this.pairSolved(pattern, pair));
-    const done = entry.category === 'Patterns' ? this.cube.equals(pattern, entry.target!) :
+    const goal = this.advancedGoals.get(entry.category);
+    const done = goal ? matchesAlgorithmGoal(pattern, goal) : entry.category === 'Patterns' ? this.cube.equals(pattern, entry.target!) :
       entry.category === 'PLL' ? this.cube.isSolved(pattern) :
       entry.category === 'OLL' ? cross && pairs && this.cube.facelets(pattern).slice(0, 9) === 'UUUUUUUUU' :
       entry.category === 'F2L' ? cross && pairs :

@@ -1,33 +1,62 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Navigation, { Footer } from '@cuberplus/navigation';
 import { algorithms, categories, type Category } from './algorithms';
 import caseImages from './caseImages.json';
 import { CATALOG_CHANGED, getAlgorithms, readCustomAlgorithms, saveCustomAlgorithms } from './customAlgorithms';
 import CaseImage, { CategoryImage, usePreloadCaseImages } from './CaseImage';
-import { caseGroup, compareCases } from './caseGroups';
+import { caseGroupPath, compareCases } from './caseGroups';
+import DatabaseGroups from './DatabaseGroups';
 import { favoriteId, useAlgorithmPreferences } from './favorites';
 import { formatAlgorithm } from './formatAlgorithm';
 import { caseKeyLabel, caseLabel, caseNumber } from './caseLabels';
 import { AlgorithmNotification, DiscoverAlgorithms, type AlgorithmNotice } from './DiscoverAlgorithms';
 import './database.css';
 import { TOOLTIPS } from '../../shared/tooltips';
+import AlgorithmActions from './AlgorithmActions';
+import { InfoTip } from '../../shared/Components/InfoTip';
 
-const categoryName = (category: Category) => category === 'AF2L' ? 'Advanced F2L' : category === 'OF2L' ? 'Other F2L' : category;
+const categoryNames: Record<Category, string> = {
+  F2L: 'First Two Layers', AF2L: 'First Two Layers - Advanced', OF2L: 'First Two Layers - Other',
+  OLL: 'Orient Last Layer', PLL: 'Permute Last Layer',
+  COLL: 'Corners of Last Layer', WV: 'Winter Variation', SV: 'Summer Variation',
+  VLS: 'Valk Last Slot', ZBLL: 'Zborowski-Bruchem Last Layer', ZBLS: 'Zborowski-Bruchem Last Slot',
+  OLLCP: 'Orient Last Layer + Permute Corners', Patterns: 'Patterns',
+};
+const categoryName = (category: Category) => category === 'Patterns' ? category : `${category} (${categoryNames[category]})`;
+const categoryDescriptions: Record<Category, string> = {
+  F2L: 'Solves a first-two-layer corner/edge pair.',
+  AF2L: 'Advanced solutions for inserting an F2L corner/edge pair.',
+  OF2L: 'Additional F2L pair cases and alternative insertions.',
+  OLL: 'Orients the last layer while keeping F2L solved.',
+  PLL: 'Permutes the last layer to finish the cube.',
+  Patterns: 'Creates decorative patterns from a solved cube.',
+  COLL: 'Solves last-layer corners and preserves edge orientation; only edge permutation remains.',
+  WV: 'Inserts the final F2L pair and orients the last layer when its edges are already oriented.',
+  SV: "Inserts the final F2L pair from the R U R' case and orients the last layer, preserving edge orientation.",
+  VLS: 'Inserts the final F2L pair and orients the entire last layer.',
+  ZBLL: 'Solves the entire last layer when its edges are already oriented.',
+  ZBLS: 'Inserts the final F2L pair and orients the last-layer edges.',
+  OLLCP: 'Orients the last layer and solves its corners; only edge permutation remains.',
+};
 export default function Database({ caseKey }: { caseKey?: string } = {}) {
   usePreloadCaseImages();
+  const groupId = useId();
   const [catalog, setCatalog] = useState(getAlgorithms);
+  const currentCatalog = useRef(catalog); currentCatalog.current = catalog;
   const { favorites, unlearn, setFavorites, setUnlearn, error } = useAlgorithmPreferences();
   const [open, setOpen] = useState<Set<string>>(() => new Set([(caseKey ?? location.hash.slice(1)).split('-')[0]]));
+  const [collapsedSearchGroups, setCollapsedSearchGroups] = useState<Set<string>>(() => new Set());
   const [expandedCases, setExpandedCases] = useState<Set<string>>(() => new Set());
   const [openProperties, setOpenProperties] = useState<Set<string>>(() => {
     const key = caseKey ?? location.hash.slice(1), entry = catalog.find(entry => `${entry.category}-${entry.id}` === key);
-    return new Set(entry ? [`${entry.category}:${caseGroup(entry)}`] : []);
+    return new Set(entry ? caseGroupPath(entry).map(property => `${entry.category}:${property}`) : []);
   });
   const [linked, setLinked] = useState(() => location.hash.slice(1));
   const [adding, setAdding] = useState(false), [category, setCategory] = useState<Category>('F2L');
   const [notice, setNotice] = useState<AlgorithmNotice | null>(null);
+  const [actions, setActions] = useState<{ caseKey: string; label: string; algorithm: string } | null>(null);
   const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'F2L' | 'OLL' | 'PLL' | 'Patterns' | ''>('');
+  const [selectedCategory, setSelectedCategory] = useState<Category | ''>('');
   const [caseId, setCaseId] = useState('1'), [algorithm, setAlgorithm] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const customAlgorithms = readCustomAlgorithms();
   const entries = catalog.map(entry => ({ ...entry, ...caseImages[`${entry.category}-${entry.id}` as keyof typeof caseImages] }));
@@ -39,26 +68,27 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
     (!selectedCategory || (selectedCategory === 'F2L' ? entry.category.endsWith('F2L') : entry.category === selectedCategory)) &&
     (!pllCase || entry.category === 'PLL' && entry.id.toLowerCase().startsWith(pllCase)) &&
     (!favoritesOnly || entry.options.some(algorithm => favorites.has(favoriteId(entry, algorithm)))) &&
-    query.every(token => `${categoryName(entry.category)} ${caseLabel(entry)} ${entry.category === 'PLL' ? 'perm permutation' : ''} ${caseGroup(entry)} ${entry.options.join(' ')}`.toLowerCase().includes(token)));
+    query.every(token => `${categoryName(entry.category)} ${caseLabel(entry)} ${entry.category === 'PLL' ? 'perm permutation' : ''} ${caseGroupPath(entry).join(' ')} ${entry.options.join(' ')}`.toLowerCase().includes(token)));
   useEffect(() => {
     const refresh = () => setCatalog(getAlgorithms());
     window.addEventListener(CATALOG_CHANGED, refresh); window.addEventListener('storage', refresh);
+    refresh();
     return () => { window.removeEventListener(CATALOG_CHANGED, refresh); window.removeEventListener('storage', refresh); };
   }, []);
   useEffect(() => {
     if (caseKey) return;
     function revealCase() {
       const key = location.hash.slice(1);
-      if (!catalog.some(entry => `${entry.category}-${entry.id}` === key)) return;
+      if (!currentCatalog.current.some(entry => `${entry.category}-${entry.id}` === key)) return;
       setLinked(key); setOpen(previous => new Set([...previous, key.split('-')[0]]));
       setSearch(''); setSelectedCategory('');
-      const entry = catalog.find(entry => `${entry.category}-${entry.id}` === key)!;
-      setOpenProperties(previous => new Set([...previous, `${entry.category}:${caseGroup(entry)}`]));
+      const entry = currentCatalog.current.find(entry => `${entry.category}-${entry.id}` === key)!;
+      setOpenProperties(previous => new Set([...previous, ...caseGroupPath(entry).map(property => `${entry.category}:${property}`)]));
     }
     revealCase();
     window.addEventListener('hashchange', revealCase);
     return () => window.removeEventListener('hashchange', revealCase);
-  }, [catalog, caseKey]);
+  }, [caseKey]);
   useEffect(() => { if (!caseKey && linked) document.getElementById(linked)?.scrollIntoView({ block: 'start' }); }, [linked, open, caseKey]);
   function toggleFavorite(id: string) {
     const next = new Set(favorites);
@@ -123,7 +153,7 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
       custom[key] = [...(custom[key] ?? []), canonical];
       saveCustomAlgorithms(custom); setAlgorithm(''); setMessage('Algorithm added.');
       setOpen(previous => new Set([...previous, category])); setLinked(key);
-      setOpenProperties(previous => new Set([...previous, `${category}:${caseGroup(entry)}`]));
+      setOpenProperties(previous => new Set([...previous, ...caseGroupPath(entry).map(property => `${category}:${property}`)]));
       setExpandedCases(previous => new Set([...previous, key]));
     } catch (failure) { setMessage(failure instanceof Error ? failure.message : 'Algorithm could not be saved.'); }
     finally { setBusy(false); }
@@ -135,9 +165,11 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
         <span className="text-secondary small">{favorites.size} favorites</span>
       </div>
       <section className="database-finder" aria-label="Find algorithms">
-        <label htmlFor="algorithm-search">Search cases or algorithms<input id="algorithm-search" className="form-control" type="search" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="e.g. PLL-T, favorite, R U R'" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        <label htmlFor="algorithm-search">Search cases or algorithms<input id="algorithm-search" className="form-control" type="search" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="e.g. PLL-T, favorite, R U R'" value={search} onChange={event => {
+          setSearch(event.target.value); setCollapsedSearchGroups(new Set());
+        }} /></label>
         <div className="d-flex align-items-center gap-3">
-          <nav className="d-flex flex-wrap gap-2" aria-label="Algorithm categories">{(['F2L', 'OLL', 'PLL', 'Patterns'] as const).map(value => <button key={value} className={`btn btn-sm ${selectedCategory === value ? 'btn-primary' : 'btn-outline-secondary'}`} aria-pressed={selectedCategory === value} onClick={() => { setSelectedCategory(selectedCategory === value ? '' : value); setOpen(new Set(categories.filter(category => value === 'F2L' ? category.endsWith('F2L') : category === value))); }}>{value}</button>)}</nav>
+          <nav className="d-flex flex-wrap gap-2" aria-label="Algorithm categories">{categories.filter(value => value !== 'AF2L' && value !== 'OF2L').map(value => <button key={value} className={`btn btn-sm ${selectedCategory === value ? 'btn-primary' : 'btn-outline-secondary'}`} aria-pressed={selectedCategory === value} onClick={() => { setSelectedCategory(selectedCategory === value ? '' : value); setOpen(new Set(categories.filter(category => value === 'F2L' ? category.endsWith('F2L') : category === value))); }}>{value}</button>)}</nav>
           <p aria-live="polite" className="small text-secondary mb-0">{matches.length} matching cases{!matches.length ? '. Try another search or clear the filters.' : ''}</p>
         </div>
         {(finding || selectedCategory) && <button className="btn btn-sm btn-outline-secondary" onClick={() => { setSearch(''); setSelectedCategory(''); }}>Clear filters</button>}
@@ -178,33 +210,27 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
       </form>}
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
-      {categories.filter(category => matches.some(entry => entry.category === category)).map(category => <details className="card database-group" key={category} open={finding || open.has(category)}
-        onToggle={event => {
-          if (finding) return;
-          const expanded = event.currentTarget.open;
-          setOpen(previous => {
-            if (previous.has(category) === expanded) return previous;
-            const next = new Set(previous); if (expanded) next.add(category); else next.delete(category); return next;
-          });
-        }}>
-        <summary>
-          <CategoryImage category={category} />
-          <span>{categoryName(category)}</span><span className="database-count">{matches.filter(entry => entry.category === category).length} cases</span>
-        </summary>
-        <div className="database-group-content">
-          {(finding || open.has(category)) && [...new Set(matches.filter(entry => entry.category === category).sort(compareCases).map(caseGroup))].map(property => {
-            const propertyKey = `${category}:${property}`;
-            const cases = matches.filter(entry => entry.category === category && caseGroup(entry) === property).sort(compareCases);
-            return <details key={property} className="database-property" open={!!caseKey || finding || openProperties.has(propertyKey)} onToggle={event => {
-              if (finding) return;
-              const expanded = event.currentTarget.open;
-              setOpenProperties(previous => {
-                if (previous.has(propertyKey) === expanded) return previous;
-                const next = new Set(previous); if (expanded) next.add(propertyKey); else next.delete(propertyKey); return next;
-              });
-            }}>
-              <summary>{property || 'Other cases'}<span className="database-count">{cases.length} cases</span></summary>
-              {(caseKey || finding || openProperties.has(propertyKey)) && cases.map(entry => {
+      {categories.filter(category => matches.some(entry => entry.category === category)).map(category => {
+        const expanded = finding ? !collapsedSearchGroups.has(category) : open.has(category);
+        const titleId = `${groupId}-${category}-title`, contentId = `${groupId}-${category}-cases`;
+        return <section className={`card database-group${category === 'Patterns' ? ' database-group--section-end' : ''}`} key={category} aria-labelledby={titleId}>
+        <h2 className="database-group-heading">
+          <button type="button" className="database-group-toggle" aria-label={categoryName(category)} aria-expanded={expanded} aria-controls={contentId}
+            onClick={() => (finding ? setCollapsedSearchGroups : setOpen)(previous => {
+              const next = new Set(previous); if (next.has(category)) next.delete(category); else next.add(category); return next;
+            })}>
+            <CategoryImage category={category} />
+            <span className="database-category-title" id={titleId}>{category}{category !== 'Patterns' && <> <small>({categoryNames[category]})</small></>}</span>
+          </button>
+          <span className="database-group-help"><InfoTip>{categoryDescriptions[category]}</InfoTip></span>
+          <span className="database-count">{matches.filter(entry => entry.category === category).length} cases</span>
+        </h2>
+        <div className="database-group-content" id={contentId} hidden={!expanded}>
+          {expanded && <DatabaseGroups entries={matches.filter(entry => entry.category === category).sort(compareCases)}
+            expanded={!!caseKey || finding} open={openProperties} onToggle={(key, expanded) => setOpenProperties(previous => {
+              if (previous.has(key) === expanded) return previous;
+              const next = new Set(previous); if (expanded) next.add(key); else next.delete(key); return next;
+            })}>{entry => {
             const key = `${category}-${entry.id}`;
             const builtInOptions = algorithms.find(base => base.category === category && base.id === entry.id)!.options;
             const options = entry.options.map((algorithm, index) => ({ algorithm, index }))
@@ -217,7 +243,8 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
             return <article className={`database-case${category.endsWith('F2L') ? ' database-case--f2l' : ''}${linked === key ? ' database-case--linked' : ''}`} id={key} key={key} aria-label={label}>
               {entry.facelets ? <CaseImage {...entry} /> : <div className="database-case-image" />}
               <div className="database-algorithms">
-                <h3>{category === 'Patterns' ? label : `${categoryName(category)} ${caseNumber(entry)}`}</h3>
+                <h3>{entry.name ?? label}</h3>
+                {entry.source && Object.keys(entry.roles ?? {}).length < 3 && <p className="small text-secondary">Engine-generated choices pending</p>}
                 {options.slice(0, expandedCases.has(key) ? undefined : 3).map(({ algorithm, index }) => {
                   const id = favoriteId(entry, algorithm), favorite = favorites.has(id), featured = entry.featured?.indexOf(algorithm) ?? -1;
                   const custom = customAlgorithms[key]?.includes(algorithm) && !builtInOptions.includes(algorithm);
@@ -238,7 +265,9 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
                       onClick={() => { const next = new Set(unlearn); if (next.has(id)) next.delete(id); else next.add(id); setUnlearn(next); }}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m6 18 12-12" /></svg>
                     </button>
-                    <p>{featured >= 0 && <span className="badge text-bg-secondary me-2">{['Shortest', 'R/U preferred', 'Alternative'][featured]}</span>}{formatAlgorithm(algorithm)}</p>
+                    <p>{Object.entries(entry.roles ?? {}).filter(([, value]) => value === algorithm).map(([role]) => <span key={role} className="badge text-bg-secondary me-2">{role}</span>)}{featured >= 0 && <span className="badge text-bg-secondary me-2">{['Alternate', 'R/U Preferred', 'Alternative'][featured]}</span>}<button type="button" className="database-algorithm-choice"
+                      aria-haspopup="dialog" aria-label={`${algorithm}: ${label} algorithm ${index + 1} actions`}
+                      onClick={() => setActions({ caseKey: key, label, algorithm })}>{formatAlgorithm(algorithm)}</button></p>
                   </div>;
                 })}
                 {options.length > 3 && <button type="button" className="btn btn-outline-secondary btn-sm mt-2"
@@ -251,12 +280,12 @@ export default function Database({ caseKey }: { caseKey?: string } = {}) {
                 </button>}
               </div>
             </article>;
-              })}
-            </details>;
-          })}
+          }}</DatabaseGroups>}
         </div>
-      </details>)}
+      </section>;
+      })}
       <AlgorithmNotification notice={notice} close={() => setNotice(null)} />
+      {actions && <AlgorithmActions {...actions} close={() => setActions(null)} />}
     </main>
     {!caseKey && <Footer />}
   </div>;

@@ -47,7 +47,7 @@ export function buildChartHtml(chart: JSX.Element, title: string, tooltip: strin
 
 interface ScaleTitle { display?: boolean; text?: string; color?: string; }
 interface ScaleGrid { color?: string; }
-interface ScaleTicks { autoSkip?: boolean; maxRotation?: number; color?: string; precision?: number; callback?: (value: string | number) => string; }
+interface ScaleTicks { autoSkip?: boolean; minRotation?: number; maxRotation?: number; autoSkipPadding?: number; color?: string; precision?: number; callback?: (value: string | number) => string; }
 
 interface ScaleOptions {
     title?: ScaleTitle;
@@ -166,6 +166,7 @@ export function createOptions(chartType: ChartType, xAxis: string, yAxis: string
         y.stacked = isStacked;
     }
 
+    x.ticks = { ...x.ticks, autoSkip: true, minRotation: 55, maxRotation: 55, autoSkipPadding: 12 };
     if (useLogScale) y.type = 'logarithmic';
 
     chartOptions.scales = { x, y };

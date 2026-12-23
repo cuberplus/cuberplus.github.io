@@ -17,6 +17,7 @@ import './trainer.css';
 import { formatMilliseconds } from '../../shared/display';
 import { DrillSettings } from './DrillSettings';
 import { OrientationFlashcards } from './OrientationFlashcards';
+import { OrientationDrillImage } from './OrientationDrillImage';
 import { DrillBackButton } from './DrillBackButton';
 import { TOOLTIPS } from '../../shared/tooltips';
 import { ShareResult } from './ShareResult';
@@ -29,9 +30,10 @@ export default function Trainer() {
   useContext(SettingsContext);
   const visible = useContext(PageVisible);
   const address = useContext(PageLocation);
-  const requestedCase = new URLSearchParams((address || location.pathname + location.search).split('?')[1] ?? '').get('case') ?? '';
+  const query = new URLSearchParams((address || location.pathname + location.search).split('?')[1] ?? '');
+  const requestedCase = query.get('case') ?? '', requestedAlgorithm = query.get('alg') ?? '';
   const [mode, setMode] = useState<'single' | 'custom' | 'orientation' | null>(() => findTrainingCase(requestedCase) ? 'single' : null);
-  const [practiceCase, setPracticeCase] = useState({ key: requestedCase, revision: 0 });
+  const [practiceCase, setPracticeCase] = useState({ key: requestedCase, algorithm: requestedAlgorithm, revision: 0 });
   const [cube, setCube] = useState<Cube | null>(null);
   const [kind, setKind] = useState<BlitzKind | null>(null);
   const { connection: connected } = useCubeConnection();
@@ -54,8 +56,8 @@ export default function Trainer() {
     if (!visible || !requestedCase) return;
     if (!findTrainingCase(requestedCase)) { setError('That training case could not be found. Choose a case below.'); return; }
     drill.current = null; setKind(null); setResult(null);
-    setPracticeCase(previous => ({ key: requestedCase, revision: previous.revision + 1 })); setMode('single');
-  }, [requestedCase, address, visible]);
+    setPracticeCase(previous => ({ key: requestedCase, algorithm: requestedAlgorithm, revision: previous.revision + 1 })); setMode('single');
+  }, [requestedCase, requestedAlgorithm, address, visible]);
   const mounted = useRef(true), active = useRef(visible);
   active.current = visible;
   useEffect(() => {
@@ -137,12 +139,12 @@ export default function Trainer() {
         </div>
         {!mode && kind && <DrillSettings settings={settings} change={changeSettings} disabled={busy} hidePLL={kind === 'OLL'} />}
       </dialog>
-      {mode === 'orientation' ? <OrientationFlashcards cube={cube} optionsDialog={drillOptionsDialog} back={() => setMode(null)} /> : mode ? <CasePractice key={`${mode}:${practiceCase.revision}`} cube={cube} mode={mode} initialCase={practiceCase.key} settings={settings} changeSettings={changeSettings} optionsDialog={drillOptionsDialog} back={() => { setMode(null); setPracticeCase(previous => ({ key: '', revision: previous.revision + 1 })); }} /> : !kind ? <><div className="trainer-drills">{(['OLL', 'PLL'] as const).map(group => <button key={group} className="card trainer-drill" onClick={() => choose(group)}>
+      {mode === 'orientation' ? <OrientationFlashcards cube={cube} optionsDialog={drillOptionsDialog} back={() => setMode(null)} /> : mode ? <CasePractice key={`${mode}:${practiceCase.revision}`} cube={cube} mode={mode} initialCase={practiceCase.key} initialAlgorithm={practiceCase.algorithm} settings={settings} changeSettings={changeSettings} optionsDialog={drillOptionsDialog} back={() => { setMode(null); setPracticeCase(previous => ({ key: '', algorithm: '', revision: previous.revision + 1 })); }} /> : !kind ? <><div className="trainer-drills">{(['OLL', 'PLL'] as const).map(group => <button key={group} className="card trainer-drill" onClick={() => choose(group)}>
         <CaseImage category={group} id={group === 'OLL' ? '27' : 'T'} />
         <h3>{group} Blitz</h3>
       </button>)}<button className="card trainer-drill" onClick={() => setMode('single')}><CaseImage category="F2L" id="1" /><h3>Single-case drill</h3></button>
         <button className="card trainer-drill" onClick={() => setMode('custom')}><CaseImage category="PLL" id="T" /><h3>Make your own drill</h3></button>
-        <button className="card trainer-drill" onClick={() => setMode('orientation')}><CaseImage category="OLL" id="45" /><h3>Orientation Flashcards</h3></button></div></> : <>
+        <button className="card trainer-drill" onClick={() => setMode('orientation')}><OrientationDrillImage /><h3>Orientation Flashcards</h3></button></div></> : <>
         <div className="d-flex align-items-center gap-3 mb-3">
           <DrillBackButton disabled={busy} back={() => { drill.current = null; setKind(null); setResult(null); }} />
           <h2 className="mb-0">{kind} Blitz <InfoTip>{TOOLTIPS.trainer.blitz}</InfoTip></h2>

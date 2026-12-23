@@ -1,4 +1,6 @@
 import { casePattern, databaseCaseKeys, type AlgorithmCase } from '../../../src/database/algorithms';
+import { isAdvancedCategory } from '../../../src/database/advanced';
+import { algorithmGoal, isAlgorithmGoal } from '../../../shared/cube/algorithmGoals';
 import caseImages from '../../../src/database/caseImages.json';
 import { getAlgorithms, readCustomAlgorithms, saveCustomAlgorithms } from '../../../src/database/customAlgorithms';
 import { favoriteId, type FavoriteCategories } from '../../../src/database/favorites';
@@ -201,6 +203,11 @@ export function validateUserAlgorithm(entry: AlgorithmCase, algorithm: string, c
   if (entry.category === 'Patterns') {
     if (!cube.equals(normalized(cube, cube.solved().applyAlg(canonical), ''), cube.solved().applyAlg(entry.algorithm))) {
       throw new Error('This algorithm does not create the selected pattern.');
+    }
+  } else if (isAdvancedCategory(entry.category)) {
+    const goal = algorithmGoal(cube.puzzle, entry.category);
+    if (!isAlgorithmGoal(goal.defaultPattern().applyAlg(entry.setup ?? '').applyAlg(matcher.outerMoves(canonical).moves.join(' ')))) {
+      throw new Error('This algorithm does not solve the selected case.');
     }
   } else if (entry.pair !== undefined) {
     const image = caseImages[`${entry.category}-${entry.id}` as keyof typeof caseImages];

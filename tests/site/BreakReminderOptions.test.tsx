@@ -17,13 +17,13 @@ test('disabling requires two warnings, cancel keeps the feature and active break
   fireEvent.click(toggle);
   expect(screen.getByRole('dialog').textContent).toContain('Are you sure you want to continue?');
   expect(readBreakSettings().enabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Continue to final warning' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   expect(readBreakSettings().enabled).toBe(true);
   expect(localStorage.getItem(BREAK_ACTIVE)).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Keep reminders' }));
   expect(readBreakSettings().enabled).toBe(true);
   fireEvent.click(toggle);
-  fireEvent.click(screen.getByRole('button', { name: 'Continue to final warning' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   fireEvent.click(screen.getByRole('button', { name: 'Disable reminders' }));
   expect(readBreakSettings().enabled).toBe(false);
   expect(localStorage.getItem(BREAK_ACTIVE)).toBeNull();
@@ -37,7 +37,7 @@ test('duration and thresholds are customizable and synchronize between settings 
   expect(screen.getByRole('checkbox', { name: 'Enable break reminders' }).closest('details')).toBeNull();
   fireEvent.click(screen.getByText('Customize break reminders'));
   expect(disclosure.open).toBe(true);
-  expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Single-solve slowdown multiplier' }).value).toBe('2');
+  expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Single-solve slowdown multiplier' }).value).toBe('1.7');
   const average = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Average window (solves)' });
   expect(average.value).toBe('100');
   expect(screen.queryByLabelText('Single-solve average window')).toBeNull();

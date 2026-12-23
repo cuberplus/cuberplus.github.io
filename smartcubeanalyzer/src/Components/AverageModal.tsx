@@ -5,6 +5,7 @@ import { Solve } from '../Models/Types';
 import { useContext } from 'react';
 import { SettingsContext } from '@cuberplus/navigation';
 import { ShareButton } from '../../../src/sharing/ShareButton';
+import { snapshotText } from '../../../src/sharing/text';
 export function AverageModal({ solves, numbers, percentage, title, close, view }: {
     solves: Solve[]; numbers: number[]; percentage: number; title?: string; close: () => void; view: (solve: Solve) => void;
 }) {
@@ -15,5 +16,5 @@ export function AverageModal({ solves, numbers, percentage, title, close, view }
         solve, number: numbers[index], time: solve.dnf ? 'DNF' : solve.time, date: (solve.endDate ?? solve.date).getTime(),
         turns: solve.turns, tps: Number.isFinite(solve.tps) ? solve.tps : null, trimmed: rank < trim ? 'best' : rank >= solves.length - trim ? 'worst' : null,
     }));
-    return <AverageDialog rows={rows} time={time} precision={precision} close={close} view={view} title={title} showDate={title?.startsWith('Daily best - ')} share={<ShareButton label={title ? 'Share solves' : 'Share average'} load={() => import('../../../src/sharing/snapshot').then(({ makeSnapshot }) => makeSnapshot(rows, time, title ? 'collection' : 'average'))} />} />;
+    return <AverageDialog rows={rows} time={time} precision={precision} close={close} view={view} title={title} showDate={title?.startsWith('Daily best - ')} share={<ShareButton label={title ? 'Share solves' : 'Share average'} text={precision => snapshotText({ rows, time, kind: title ? 'collection' : 'average' }, precision)} load={() => import('../../../src/sharing/snapshot').then(({ makeSnapshot }) => makeSnapshot(rows, time, title ? 'collection' : 'average'))} />} />;
 }

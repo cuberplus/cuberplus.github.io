@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Database from '../../src/database/Database';
 import { loadCube } from '../../timer/src/Core/puzzle';
 import { discoverFavorites } from '../../timer/src/Analysis/favoriteAlgorithms';
-import { algorithms } from '../../src/database/algorithms';
+import { algorithms, categories } from '../../src/database/algorithms';
 import { readCustomAlgorithms, saveCustomAlgorithms } from '../../src/database/customAlgorithms';
+import AlgorithmActions from '../../src/database/AlgorithmActions';
 
 jest.mock('../../timer/src/Core/puzzle', () => ({ loadCube: jest.fn().mockResolvedValue({}) }));
 jest.mock('../../timer/src/Data/storage', () => ({ readSolves: jest.fn().mockResolvedValue([]) }));
@@ -22,16 +23,77 @@ jest.mock('../../src/database/algorithms', () => ({
   })),
   categories: ['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL'],
 }));
-jest.mock('../../src/database/caseImages.json', () => Object.fromEntries(['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL'].map(category => [
+jest.mock('../../src/database/caseImages.json', () => Object.fromEntries([...['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL'].map(category => [
   `${category}-1`, { facelets: 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB', visibleStickers: [] },
-])));
+]), ...['1', '2', '3', '4'].map(id => [`OLLCP-${id}`, {
+  facelets: `${Number(id) < 3 ? 'RRRRURRRR' : 'UUUUUUUUU'}RRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB`, visibleStickers: [],
+}])]));
 const scrollIntoView = jest.fn();
 beforeAll(() => Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView }));
 beforeEach(() => {
   localStorage.clear(); history.replaceState(null, '', '/database/'); scrollIntoView.mockClear();
   jest.mocked(loadCube).mockClear();
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
 });
 afterEach(cleanup);
+test('sourced cases keep pending-generation information without an algorithm-source button', () => {
+  const original = algorithms[0];
+  algorithms[0] = { ...original, source: 'https://example.com/algorithms' };
+  try {
+    render(<Database caseKey="F2L-1" />);
+    expect(screen.queryByRole('link', { name: 'Algorithm source' })).toBeNull();
+    expect(screen.getByText('Engine-generated choices pending')).toBeDefined();
+  } finally { algorithms[0] = original; }
+});
+test('clicking notation opens Explore and Train choices for that exact algorithm', async () => {
+  render(<Database caseKey="F2L-1" />);
+  expect(screen.queryByRole('link', { name: 'Explore' })).toBeNull();
+  const notation = await screen.findByRole('button', { name: "R U2 R': F2L 1 algorithm 2 actions" });
+  fireEvent.click(notation);
+  const dialog = screen.getByRole('dialog', { name: 'F2L 1 algorithm' });
+  expect(within(dialog).getAllByRole('link').map(link => link.textContent)).toEqual(['Train', 'Explore']);
+  const explore = new URL(within(dialog).getByRole('link', { name: 'Explore' }).getAttribute('href')!, location.origin);
+  const train = new URL(within(dialog).getByRole('link', { name: 'Train' }).getAttribute('href')!, location.origin);
+  expect(explore.pathname).toBe('/explorer/');
+  expect(explore.searchParams.get('alg')).toBe("R U2 R'");
+  expect(explore.searchParams.get('setup')).not.toBe('');
+  expect(train.pathname).toBe('/trainer/');
+  expect(train.searchParams.get('case')).toBe('F2L-1');
+  expect(train.searchParams.get('alg')).toBe("R U2 R'");
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close algorithm actions' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+test('exploring a pattern passes its algorithm with an explicitly empty setup', () => {
+  render(<AlgorithmActions caseKey="Patterns-1" label="Checkerboard" algorithm="M2 E2 S2" close={() => {}} />);
+  const explore = new URL(screen.getByRole('link', { name: 'Explore' }).getAttribute('href')!, location.origin);
+  expect(explore.searchParams.get('alg')).toBe('M2 E2 S2');
+  expect(explore.searchParams.get('setup')).toBe('');
+});
+test('database omits generation percentages while preserving searchable generated choices', () => {
+  const originalCount = algorithms.length, categoryCount = categories.length;
+  algorithms.push(
+    { category: 'COLL', id: '1', algorithm: 'R', options: ['R', 'U'], roles: { Recommended: 'R', Alternate: 'U' } },
+    { category: 'COLL', id: '2', algorithm: 'R', options: ['R', 'F'], roles: { Recommended: 'R', 'R/U Preferred': 'F' } },
+    { category: 'WV', id: '1', algorithm: 'R', options: ['R', '', 'U'], roles: { Recommended: 'R', Alternate: '', 'R/U Preferred': 'U' }, provisional: [''] },
+  );
+  categories.push('COLL', 'WV');
+  localStorage.setItem('cuberplus-custom-algorithms', '{"COLL-1":["F","L","D"]}');
+  try {
+    render(<Database />);
+    expect(screen.queryByRole('heading', { name: 'Generated algorithms' })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'PLL' } });
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'WV' } });
+    expect(Array.from(screen.getByRole('article').querySelectorAll('.badge')).map(badge => badge.textContent))
+      .toEqual(['Recommended', 'Alternate', 'R/U Preferred']);
+  } finally { algorithms.splice(originalCount); categories.splice(categoryCount); }
+});
+test('embedded cases do not show global algorithm generation progress', () => {
+  render(<Database caseKey="F2L-1" />);
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
 test('favorite search reveals only saved algorithms and preserves favorite storage', async () => {
   localStorage.setItem('cuberplus-database-favorites', JSON.stringify(["PLL-1:R U2 R'"]));
   render(<Database />);
@@ -48,13 +110,14 @@ test('favorite search reveals only saved algorithms and preserves favorite stora
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   fireEvent.click(screen.getByRole('button', { name: 'F2L' }));
   expect(document.querySelectorAll('.database-group')).toHaveLength(3);
-  expect(Array.from(document.querySelectorAll('.database-group > summary')).map(summary => summary.textContent)).toEqual([
-    expect.stringContaining('F2L'), expect.stringContaining('Advanced F2L'), expect.stringContaining('Other F2L'),
+  expect(Array.from(document.querySelectorAll('.database-category-title')).map(title => title.textContent)).toEqual([
+    expect.stringContaining('F2L (First Two Layers)'), expect.stringContaining('AF2L (First Two Layers - Advanced)'), expect.stringContaining('OF2L (First Two Layers - Other)'),
   ]);
 });
 test('PLL search accepts spaces, hyphens, and the perm suffix', () => {
   const originalCount = algorithms.length;
   algorithms.push(...['Ja', 'Jb'].map(id => ({ category: 'PLL' as const, id, algorithm: "R U R'", options: ["R U R'"] })));
+  localStorage.setItem('cuberplus-custom-algorithms', '{"PLL-Ja":[]}');
   try {
     render(<Database />);
     const search = screen.getByRole('searchbox');
@@ -62,7 +125,7 @@ test('PLL search accepts spaces, hyphens, and the perm suffix', () => {
       fireEvent.change(search, { target: { value } });
       expect(screen.getAllByRole('article').map(article => article.id)).toEqual(['PLL-Ja', 'PLL-Jb']);
     }
-    expect(screen.getByRole('navigation', { name: 'Algorithm categories' }).querySelectorAll('button')).toHaveLength(4);
+    expect(screen.getByRole('navigation', { name: 'Algorithm categories' }).querySelectorAll('button')).toHaveLength(3);
   } finally { algorithms.splice(originalCount); }
 });
 test('a case hash clears finding filters and reveals the linked case', async () => {
@@ -72,6 +135,14 @@ test('a case hash clears finding filters and reveals the linked case', async () 
   await act(async () => { history.replaceState(null, '', '/database/#OLL-1'); dispatchEvent(new HashChangeEvent('hashchange')); });
   expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
   expect(await screen.findByRole('article', { name: 'OLL 1' })).toBeDefined();
+});
+test('background catalog updates preserve a search made after following a case link', () => {
+  history.replaceState(null, '', '/database/#OLL-1');
+  render(<Database />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'PLL' } });
+  act(() => saveCustomAlgorithms({ 'F2L-1': ['F'] }));
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('PLL');
+  expect(screen.getAllByRole('article').map(article => article.id)).toEqual(['PLL-1']);
 });
 test('Un-Favorite All respects cancellation and preserves custom algorithms and Unlearn selections', async () => {
   const custom = { 'F2L-1': ["F R U R' U' F'"] }, unlearn = ["F2L-1:R U2 R'"];
@@ -142,12 +213,12 @@ test('an embedded case shows only that case and ignores page hashes without scro
   expect(scrollIntoView).not.toHaveBeenCalled();
 });
 async function openGroup(category = 'F2L') {
-  const group = Array.from(document.querySelectorAll('details')).find(group =>
-    group.querySelector('summary')!.textContent!.startsWith(category === 'AF2L' ? 'Advanced F2L' : category === 'OF2L' ? 'Other F2L' : category))!;
-  group.open = true; fireEvent(group, new Event('toggle'));
-  const property = await within(group).findByText(/Oriented edge|Unoriented edge|Dot|Line|Angle|Cross|corners/);
-  const subgroup = property.closest('details')!;
-  subgroup.open = true; fireEvent(subgroup, new Event('toggle'));
+  const group = Array.from(document.querySelectorAll<HTMLElement>('.database-group')).find(group =>
+    group.querySelector('.database-category-title')!.textContent!.startsWith(category))!;
+  const toggle = group.querySelector('.database-group-toggle')!;
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+  const subgroup = within(group).queryByText(/Oriented Edge|Unoriented Edge|Dot|Line|Angle|Cross|Corners/)?.closest('details');
+  if (subgroup) { subgroup.open = true; fireEvent(subgroup, new Event('toggle')); }
   await screen.findByRole('img', { name: `${category} 1 case` });
   return group;
 }
@@ -157,8 +228,8 @@ test.each(['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL'])('a direct %s link renders and r
   render(<Database />);
   const image = await screen.findByRole('img', { name: `${category} 1 case` });
   const target = image.closest('article')!;
-  expect(target.closest('details')!.open).toBe(true);
-  expect(document.querySelectorAll('details[open]')).toHaveLength(2);
+  expect(target.closest('.database-group')!.querySelector('.database-group-toggle')!.getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelectorAll('details[open]')).toHaveLength(0);
   expect(document.querySelectorAll('.database-case')).toHaveLength(1);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
   expect(target.classList.contains('database-case--linked')).toBe(true);
@@ -170,9 +241,81 @@ test('collapsed groups do not render case rows or run cube algorithms on page lo
   expect(document.querySelector<HTMLDetailsElement>('.database-tools')!.open).toBe(false);
   expect(document.querySelectorAll('.database-case')).toHaveLength(0);
   const group = await openGroup();
+  expect(group.querySelector('.database-property')).toBeNull();
+  expect(group.querySelector('.database-group-content > article')).not.toBeNull();
   expect(within(group).getByText("R U R'")).toBeDefined();
   expect(within(group).getByText("R U2 R'")).toBeDefined();
   expect(loadCube).not.toHaveBeenCalled();
+});
+test('categories with multiple subgroups keep their subgroup headings and disclosure controls', async () => {
+  const length = algorithms.length;
+  algorithms.push({ ...algorithms[0], id: '2', group: 'other' });
+  localStorage.setItem('cuberplus-custom-algorithms', '{}');
+  try {
+    render(<Database />);
+    const group = await openGroup();
+    expect(group.querySelectorAll('.database-property')).toHaveLength(2);
+    expect(within(group).getByText('Other').closest('details')!.open).toBe(false);
+  } finally { algorithms.splice(length); }
+});
+test('every algset has independent help that works while its cases are collapsed', async () => {
+  render(<Database />);
+  const groups = Array.from(document.querySelectorAll('.database-group'));
+  for (const group of groups) {
+    const help = group.querySelector('.info-tip')!;
+    expect(help).not.toBeNull();
+    expect(help.closest('.database-group-toggle')).toBeNull();
+  }
+  const toggle = groups[0].querySelector('.database-group-toggle')!;
+  fireEvent.click(groups[0].querySelector('.info-tip')!);
+  expect((await screen.findByRole('tooltip')).textContent).toBe('Solves a first-two-layer corner/edge pair.');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+});
+test('search expands groups but still allows collapsing them and reopens them for a new query', async () => {
+  render(<Database />);
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'F2L' } });
+  await screen.findByRole('img', { name: 'F2L 1 case' });
+  const toggle = document.querySelector('.database-group-toggle')!;
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('img', { name: 'F2L 1 case' })).toBeNull();
+  fireEvent.change(search, { target: { value: 'F2L 1' } });
+  await screen.findByRole('img', { name: 'F2L 1 case' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
+test('OLLCP reveals edge shapes before OLL numbers, and deep links reveal both ancestors', async () => {
+  const length = algorithms.length, categoryCount = categories.length;
+  categories.push('OLLCP');
+  for (const [index, group] of ['oll-1', 'oll-2', 'oll-21', 'oll-27'].entries()) {
+    algorithms.push({ category: 'OLLCP', id: String(index + 1), group, algorithm: 'R', options: ['R'] });
+  }
+  localStorage.setItem('cuberplus-custom-algorithms', '{"OLLCP-1":[]}');
+  try {
+    render(<Database />);
+    const group = Array.from(document.querySelectorAll<HTMLElement>('.database-group'))
+      .find(group => group.querySelector('.database-category-title')!.textContent!.startsWith('OLLCP'))!;
+    fireEvent.click(group.querySelector('.database-group-toggle')!);
+    expect(group.querySelectorAll('.database-property')).toHaveLength(2);
+    const dot = within(group).getByText('Dot').closest('details')!;
+    dot.open = true; fireEvent(dot, new Event('toggle'));
+    expect(within(dot).getByText('OLL-1')).toBeDefined();
+    expect(within(dot).getByText('OLL-2')).toBeDefined();
+    expect(screen.queryByRole('img', { name: 'OLLCP 1 case' })).toBeNull();
+    history.replaceState(null, '', '/database/#OLLCP-3');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    const image = await screen.findByRole('img', { name: 'OLLCP 3 case' });
+    const subgroup = image.closest('details')!;
+    expect(subgroup.querySelector('summary')!.textContent).toContain('OLL-21');
+    expect(subgroup.open).toBe(true);
+    expect(subgroup.parentElement!.closest('details')!.open).toBe(true);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'OLLCP Dot' } });
+    await screen.findByRole('img', { name: 'OLLCP 1 case' });
+    expect(document.querySelectorAll('.database-case')).toHaveLength(2);
+    expect(screen.queryByRole('img', { name: 'OLLCP 3 case' })).toBeNull();
+  } finally { algorithms.splice(length); categories.splice(categoryCount); }
 });
 test('hash changes reveal the requested case while unknown fragments do nothing', async () => {
   render(<Database />);
@@ -181,7 +324,7 @@ test('hash changes reveal the requested case while unknown fragments do nothing'
     fireEvent(window, new HashChangeEvent('hashchange'));
   }
   await screen.findByRole('img', { name: 'PLL 1 case' });
-  expect(document.getElementById('PLL-1')!.closest('details')!.open).toBe(true);
+  expect(document.getElementById('PLL-1')!.closest('.database-group')!.querySelector('.database-group-toggle')!.getAttribute('aria-expanded')).toBe('true');
   expect(scrollIntoView).toHaveBeenCalledTimes(1);
 });
 test('only the first three curated algorithms appear until that case is expanded', async () => {
@@ -235,10 +378,10 @@ test('featured choices stay first and keep their badges when an extra algorithm 
     render(<Database />);
     const group = await openGroup();
     const badges = () => Array.from(group.querySelectorAll('.database-algorithm .badge'), node => node.textContent);
-    expect(badges()).toEqual(['Shortest', 'R/U preferred', 'Alternative']);
+    expect(badges()).toEqual(['Alternate', 'R/U Preferred', 'Alternative']);
     expect(within(group).queryByText('R2 U R2')).toBeNull();
     fireEvent.click(within(group).getByRole('button', { name: 'Show all F2L 1 algorithms' }));
-    expect(badges()).toEqual(['Shortest', 'R/U preferred', 'Alternative']);
+    expect(badges()).toEqual(['Alternate', 'R/U Preferred', 'Alternative']);
     expect(group.querySelectorAll('.database-algorithm')[3].textContent).toBe('R2 U R2');
     expect(within(group).getByRole('button', { name: 'Unfavorite F2L 1 algorithm 4' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'favorite F2L-1' } });

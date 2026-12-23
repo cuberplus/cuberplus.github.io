@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { algorithms, algorithmAliases, type AlgorithmCase } from './algorithms';
 import { getAlgorithms, CATALOG_CHANGED } from './customAlgorithms';
+import { lowercaseWideMoves } from '../../shared/cube/notation';
 
 export const FAVORITES_KEY = 'cuberplus-database-favorites';
 export const MISTAKES_KEY = 'timer-non-favorite-mistakes';
@@ -10,7 +11,7 @@ export type FavoriteCategories = { F2L: boolean; OLL: boolean; PLL: boolean };
 type Preferences = { favorites?: Set<string>; unlearn?: Set<string>; enabled?: boolean; categories?: FavoriteCategories };
 const changed = 'cuberplus-algorithm-preferences';
 export const favoriteId = (entry: Pick<AlgorithmCase, 'category' | 'id'>, algorithm: string) => {
-  const id = `${entry.category}-${entry.id}:${algorithm}`;
+  const id = `${entry.category}-${entry.id}:${lowercaseWideMoves(algorithm)}`;
   return algorithmAliases?.[id] ?? id;
 };
 export function readFavorites(key = FAVORITES_KEY): Set<string> {
@@ -18,7 +19,8 @@ export function readFavorites(key = FAVORITES_KEY): Set<string> {
     const validFavorites = new Set(getAlgorithms().flatMap(entry => entry.options.map(algorithm => favoriteId(entry, algorithm))));
     const saved = JSON.parse(localStorage.getItem(key) ?? '[]') as string[] | null;
     return new Set((Array.isArray(saved) ? saved : []).filter(id => typeof id === 'string').flatMap(savedId => {
-      const id = algorithmAliases?.[savedId] ?? savedId;
+      const normalized = lowercaseWideMoves(savedId);
+      const id = algorithmAliases?.[normalized] ?? normalized;
       const legacy = algorithms.find(entry => `${entry.category}-${entry.id}` === id);
       return legacy ? [favoriteId(legacy, legacy.algorithm)] : validFavorites.has(id) ? [id] : [];
     }));

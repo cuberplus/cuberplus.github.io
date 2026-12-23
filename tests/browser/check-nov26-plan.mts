@@ -145,8 +145,8 @@ try {
   expect(await page.locator('.cuberplus-brand-plus').evaluate(element => getComputedStyle(element).color === getComputedStyle((element.parentElement)!).color)).toBe(true);
   await page.goto(`${base}/database/`);
   await page.getByRole('button', { name: 'Patterns', exact: true }).click();
-  await expect(page.locator('.database-group[open]')).toHaveCount(1);
-  await page.locator('.database-property > summary').filter({ hasText: 'Create from solved' }).click();
+  await expect(page.locator('.database-group-toggle[aria-expanded="true"]')).toHaveCount(1);
+  await expect(page.locator('.database-property')).toHaveCount(0);
   await expect(page.locator('.database-case')).toHaveCount(11);
   await expect(page.getByText('Pattern algorithms', { exact: true })).toHaveCount(0);
   await expect(page.locator('.database-case h3').filter({ hasText: /^Patterns / })).toHaveCount(0);

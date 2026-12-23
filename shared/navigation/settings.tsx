@@ -20,6 +20,8 @@ const savedHighlightUnsolved = () => {
   return previous !== 'false';
 };
 type Settings = {
+  sharingMode: 'upload' | 'text'; setSharingMode(value: 'upload' | 'text'): void;
+  showConjoinedCases: boolean; setShowConjoinedCases(value: boolean): void;
   theme: Theme; isDark: boolean; precision: 2 | 3; solveLimit: number; session: string; allSessions: boolean; error: string;
   setTheme(value: Theme): void; setPrecision(value: 2 | 3): void; setSolveLimit(value: number): void;
   setSession(value: string): void; setAllSessions(value: boolean): void;
@@ -30,9 +32,11 @@ type Settings = {
   showFluency: boolean; setShowFluency(value: boolean): void;
   highlightUnsolved: boolean; setHighlightUnsolved(value: boolean): void;
 };
-export const SettingsContext = createContext<Settings>({ theme: 'dark', isDark: true, precision: 2, solveLimit: DEFAULT_SOLVE_LIMIT, session: 'Default', allSessions: true, error: '', showMinutes: true, fontSize: 'normal', disabledMistakes: ['f2lChoice'], replayHighlight: 'current', highlightAura: 'black', showFluency: false, setShowFluency: () => {}, highlightUnsolved: true, setHighlightUnsolved: () => {}, setHighlightAura: () => {}, setReplayHighlight: () => {}, setShowMinutes: () => {}, setFontSize: () => {}, setDisabledMistakes: () => {}, setTheme: () => {}, setPrecision: () => {}, setSolveLimit: () => {}, setSession: () => {}, setAllSessions: () => {} });
+export const SettingsContext = createContext<Settings>({ sharingMode: 'text', setSharingMode: () => {}, showConjoinedCases: false, setShowConjoinedCases: () => {}, theme: 'dark', isDark: true, precision: 2, solveLimit: DEFAULT_SOLVE_LIMIT, session: 'Default', allSessions: true, error: '', showMinutes: true, fontSize: 'normal', disabledMistakes: ['f2lChoice'], replayHighlight: 'current', highlightAura: 'black', showFluency: false, setShowFluency: () => {}, highlightUnsolved: true, setHighlightUnsolved: () => {}, setHighlightAura: () => {}, setReplayHighlight: () => {}, setShowMinutes: () => {}, setFontSize: () => {}, setDisabledMistakes: () => {}, setTheme: () => {}, setPrecision: () => {}, setSolveLimit: () => {}, setSession: () => {}, setAllSessions: () => {} });
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  const [sharingMode, setSharingMode] = useState<'upload' | 'text'>(() => read('sharing-mode') === 'upload' ? 'upload' : 'text');
+  const [showConjoinedCases, setShowConjoinedCases] = useState(() => read('show-conjoined-cases') === 'true');
   const [theme, setTheme] = useState(savedTheme), [precision, setPrecision] = useState<2 | 3>(() => read('timer-time-precision') === '3' ? 3 : 2);
   const [solveLimit, setSolveLimit] = useState(savedSolveLimit);
   const [session, setSession] = useState(() => read('selected-session')?.trim() || 'Default');
@@ -60,6 +64,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColors[theme]);
   }, [theme]);
   return <SettingsContext.Provider value={{ theme, isDark: theme !== 'light' && theme !== '90s', precision, solveLimit, session, allSessions, error, showMinutes, fontSize, disabledMistakes, replayHighlight, highlightAura,
+    sharingMode, setSharingMode: value => { setSharingMode(value); save('sharing-mode', value); },
+    showConjoinedCases, setShowConjoinedCases: value => { setShowConjoinedCases(value); save('show-conjoined-cases', String(value)); },
     highlightUnsolved, setHighlightUnsolved: value => { setHighlightUnsolved(value); save('highlight-unsolved', String(value)); },
     showFluency, setShowFluency: value => { setShowFluency(value); save('show-fluency', String(value)); },
     setHighlightAura: value => { setHighlightAura(value); save('highlight-aura', value); },

@@ -12,12 +12,12 @@ test('the homepage footer contains copyright, shared version and social icons', 
   expect(footer.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
 });
 
-test.each(['home', 'timer', 'smartcubeanalyzer', 'scrambler', 'database', 'trainer', 'options'] as const)(
+test.each(['home', 'timer', 'smartcubeanalyzer', 'scrambler', 'database', 'trainer', 'explorer', 'options'] as const)(
   'shared navigation marks only %s as the current page',
   current => {
     render(<Navigation current={current} />);
     const links = within(screen.getByRole('navigation', { name: 'CuberPlus' })).getAllByRole('link');
-    expect(links).toHaveLength(7);
+    expect(links).toHaveLength(8);
     const active = links.filter(link => link.getAttribute('aria-current') === 'page');
     expect(active).toHaveLength(1);
     expect(active[0].getAttribute('href')).toBe(current === 'home' ? '/' : `/${current === 'smartcubeanalyzer' ? 'analyzer' : current}/`);
@@ -64,7 +64,7 @@ test('the brand and skip link remain alongside the shared navigation', () => {
   expect(links.map(link => [link.getAttribute('aria-label'), link.getAttribute('href')])).toEqual([
     ['Home', '/'], ['Timer', '/timer/'],
     ['Smartcube Analyzer', '/analyzer/'], ['Trainer', '/trainer/'], ['Scrambler', '/scrambler/'],
-    ['Database', '/database/'], ['Options', '/options/'],
+    ['Database', '/database/'], ['Explorer', '/explorer/'], ['Options', '/options/'],
   ]);
   expect(links[0].getAttribute('aria-current')).toBe('page');
   expect(links.slice(1).every(link => !link.hasAttribute('aria-current'))).toBe(true);

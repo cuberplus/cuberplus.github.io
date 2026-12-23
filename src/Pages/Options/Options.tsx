@@ -20,6 +20,7 @@ import { FluencyOptions } from './FluencyOptions';
 const themeLabel = (value: Theme) => value.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
 
 export default function Options() {
+  const { sharingMode, setSharingMode, showConjoinedCases, setShowConjoinedCases } = useContext(SettingsContext);
   const { theme, setTheme, precision, setPrecision, solveLimit, setSolveLimit, allSessions, setAllSessions, error, showMinutes, setShowMinutes, fontSize, setFontSize, disabledMistakes, setDisabledMistakes, highlightAura, setHighlightAura, highlightUnsolved, setHighlightUnsolved } = useContext(SettingsContext);
   const themes = Object.keys(themeColors) as Theme[];
   const nextTheme = (offset: number) => setTheme(themes[(themes.indexOf(theme) + offset + themes.length) % themes.length]);
@@ -58,6 +59,10 @@ export default function Options() {
       </fieldset>
       <fieldset className="options-general-group">
       <legend>History</legend>
+      <label className="d-block">Sharing<select className="form-select mt-2" value={sharingMode} onChange={event => setSharingMode(event.target.value === 'upload' ? 'upload' : 'text')}>
+        <option value="upload">Upload (Google Drive)</option><option value="text">Text Blob</option>
+      </select></label>
+      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0"><input type="checkbox" className="form-check-input" checked={showConjoinedCases} onChange={event => setShowConjoinedCases(event.target.checked)} />Show conjoined F2L cases in Analyzer</label><InfoTip>Include cases where multiple F2L pairs are solved together in the Cases charts and practice table.</InfoTip></div>
       <FluencyOptions />
       <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="highlight-unsolved"><input id="highlight-unsolved" type="checkbox" className="form-check-input" checked={highlightUnsolved} aria-describedby="highlight-unsolved-help" onChange={event => setHighlightUnsolved(event.target.checked)} />Highlight solves that end unsolved</label>
         <InfoTip id="highlight-unsolved-help">{TOOLTIPS.options.highlightUnsolved}</InfoTip></div>

@@ -10,6 +10,7 @@ jest.mock('../../src/Pages/Home/Home', () => ({ __esModule: true, default: () =>
 jest.mock('../../smartcubeanalyzer/src/Components/App', () => ({ __esModule: true, default: () => <><Navigation current="smartcubeanalyzer" /><main><h1>Analyzer</h1></main></> }));
 jest.mock('../../scrambler/src/Components/App', () => ({ __esModule: true, default: () => <Navigation current="scrambler" /> }));
 jest.mock('../../src/database/Database', () => ({ __esModule: true, default: () => <Navigation current="database" /> }));
+jest.mock('../../src/explorer/CubeExplorer', () => ({ __esModule: true, default: () => <><Navigation current="explorer" /><main><h1>Cube Explorer</h1></main></> }));
 jest.mock('../../src/trainer/Trainer', () => ({ __esModule: true, default: () => <Navigation current="trainer" /> }));
 jest.mock('../../timer/src/App', () => ({ __esModule: true, default: function Timer() {
   const [solves, setSolves] = useState(0), dialog = useRef<HTMLDialogElement>(null);
@@ -68,6 +69,7 @@ test('General groups related options in their visual and keyboard order', async 
   expect(Array.from(general.querySelectorAll('select, input[type="checkbox"]'))).toEqual([
     appearance.getByRole('combobox', { name: 'Font size' }), appearance.getByRole('combobox', { name: 'Highlight aura' }),
     time.getByRole('combobox', { name: 'Time precision' }), time.getByRole('checkbox', { name: 'Show minutes' }),
+    history.getByRole('combobox', { name: 'Sharing' }), history.getByRole('checkbox', { name: 'Show conjoined F2L cases in Analyzer' }),
     history.getByRole('checkbox', { name: 'Show Fluency' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }), history.getByRole('combobox', { name: 'Recent solves' }), history.getByRole('checkbox', { name: 'Show all sessions' }),
     app.getByRole('checkbox', { name: 'Daily streak reminders' }),
   ]);
@@ -344,7 +346,7 @@ test('database appears immediately after Scrambler in navigation and swipe order
   render(<Site />);
   const navigation = await screen.findByRole('navigation');
   expect(within(navigation).getAllByRole('link').map(link => link.getAttribute('href')))
-    .toEqual(['/', '/timer/', '/analyzer/', '/trainer/', '/scrambler/', '/database/', '/options/']);
+    .toEqual(['/', '/timer/', '/analyzer/', '/trainer/', '/scrambler/', '/database/', '/explorer/', '/options/']);
   swipe(navigation, -100);
   await screen.findByRole('link', { name: 'Database', current: 'page' });
   expect(location.pathname).toBe('/database/');

@@ -59,6 +59,8 @@ const validators = {
   'timer-time-precision': oneOf('2', '3'),
   'show-minutes': flag,
   'show-fluency': flag,
+  'sharing-mode': oneOf('upload', 'text'),
+  'show-conjoined-cases': flag,
   'highlight-unsolved': flag,
   'font-size': oneOf('small', 'normal', 'large'),
   'disabled-mistakes': json(array(oneOf(...Object.keys(MISTAKES), 'nonFavorite', 'unlearn'))),

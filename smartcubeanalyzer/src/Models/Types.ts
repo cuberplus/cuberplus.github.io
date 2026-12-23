@@ -179,7 +179,7 @@ export interface ChartPanelProps extends ChartSettings, Pick<FilterPanelProps, '
 }
 
 export interface ChartPanelState { chartData: ChartDataBundle | null; isComputing: boolean; section?: string; replayId?: string; caseKey?: string; average?: { solves: Solve[]; numbers: number[]; percentage: number; title?: string }; }
-export interface ChartTheme { isDark?: boolean; precision?: 2 | 3; showMinutes?: boolean; disabledMistakes?: import('../../../shared/mistakes').MistakeCategory[] }
+export interface ChartTheme { isDark?: boolean; precision?: 2 | 3; showMinutes?: boolean; showConjoinedCases?: boolean; disabledMistakes?: import('../../../shared/mistakes').MistakeCategory[] }
 
 export type DatedPoint = { x: Date; y: number; endIndex?: number };
 

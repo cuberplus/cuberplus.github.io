@@ -1,3 +1,5 @@
+import { lowercaseWideMoves } from '../../shared/cube/notation';
+
 const triggers = [
   "R U R' U'", "U R U' R'", "R' U' R U", "U' R' U R",
   "R' F R F'", "F R' F' R", "L' U' L U", "U' L' U L",
@@ -5,7 +7,7 @@ const triggers = [
 ].map(trigger => trigger.split(' '));
 
 export function formatAlgorithm(algorithm: string): string {
-  const moves = algorithm.trim().split(/\s+/), formatted: string[] = [];
+  const moves = lowercaseWideMoves(algorithm).trim().split(/\s+/), formatted: string[] = [];
   for (let i = 0; i < moves.length;) {
     const trigger = triggers.find(trigger => trigger.every((move, offset) => move === moves[i + offset]));
     if (trigger) {

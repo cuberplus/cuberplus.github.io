@@ -5,6 +5,7 @@ import { usedAlgorithms } from '../../timer/src/Analysis/favoriteAlgorithms';
 import { type Solve } from '../../timer/src/Core/engine';
 import { inverse, loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { backupJSON, newPersonalBests, sessionStats, validateBackup } from '../../timer/src/Data/storage';
+import { isAdvancedCategory } from '../../src/database/advanced';
 
 let cube: Cube;
 let history: Solve[];
@@ -12,7 +13,7 @@ let recordings: Solve[];
 beforeAll(async () => {
   cube = await loadCube();
   const matcher = algorithmMatcher(cube);
-  recordings = getAlgorithms().filter(entry => entry.category !== 'AF2L').filter((_, i) => i % 4 === 0)
+  recordings = getAlgorithms().filter(entry => entry.category !== 'AF2L' && !isAdvancedCategory(entry.category)).filter((_, i) => i % 4 === 0)
     .map((entry, i): Solve => {
       const moves = matcher.outerMoves(entry.options[0]).moves;
       const scramble = moves.slice().reverse().map(inverse).join(' ');

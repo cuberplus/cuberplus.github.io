@@ -11,6 +11,7 @@ const pages = {
   smartcubeanalyzer: lazy(() => import('../smartcubeanalyzer/src/Components/App')),
   scrambler: lazy(() => import('../scrambler/src/Components/App')),
   database: lazy(() => import('./database/Database')),
+  explorer: lazy(() => import('./explorer/CubeExplorer')),
   trainer: lazy(() => import('./trainer/Trainer')),
   options: lazy(() => import('./Pages/Options/Options')),
   share: lazy(() => import('./sharing/SharedPage')),

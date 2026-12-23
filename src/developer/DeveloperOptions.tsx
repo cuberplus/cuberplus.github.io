@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SettingsSection } from '../../shared/Components/SettingsSection';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { Notifications } from '../../shared/Components/Notifications';
@@ -8,6 +8,8 @@ import { developerChanged, jsonBackupEnabled, jsonBackupKey, simulationEnabled, 
 import { ExportNotification } from '../../shared/Components/ExportNotification';
 import { ImportNotification } from '../../shared/Components/ImportNotification';
 import { ShareButton } from '../sharing/ShareButton';
+import { BREAK_ACTIVE, BREAK_CHANGED, breakDefaults, readTimerBreak } from '../../timer/src/Core/breakReminder';
+import { createWaterBreakPreview } from './waterBreakPreview';
 
 async function previewPbSnapshot() {
   const [{ loadCube }, { singleSnapshot }] = await Promise.all([import('../../timer/src/Core/puzzle'), import('../sharing/snapshot')]);
@@ -29,6 +31,25 @@ export function DeveloperOptions() {
   const [jsonBackup, setJsonBackup] = useState(jsonBackupEnabled);
   const [cloud, setCloud] = useState<CloudPreview>(null), [pb, setPb] = useState(false);
   const [startedAt, setStartedAt] = useState(0), [status, setStatus] = useState('');
+  const [waterBreak, setWaterBreak] = useState(readTimerBreak);
+  useEffect(() => {
+    const refresh = () => setWaterBreak(readTimerBreak());
+    window.addEventListener(BREAK_CHANGED, refresh); window.addEventListener('storage', refresh);
+    return () => { window.removeEventListener(BREAK_CHANGED, refresh); window.removeEventListener('storage', refresh); };
+  }, []);
+  useEffect(() => {
+    if (!waterBreak) return;
+    const timeout = setTimeout(() => setWaterBreak(readTimerBreak()), Math.min(2147483647, Math.max(0, waterBreak.until - Date.now())));
+    return () => clearTimeout(timeout);
+  }, [waterBreak]);
+  function showWaterBreak(show: boolean): void {
+    try {
+      if (show) localStorage.setItem(BREAK_ACTIVE, JSON.stringify(createWaterBreakPreview()));
+      else localStorage.removeItem(BREAK_ACTIVE);
+      setWaterBreak(readTimerBreak()); setStatus('');
+      window.dispatchEvent(new Event(BREAK_CHANGED));
+    } catch { setStatus('Could not change the water-break notification.'); }
+  }
   const dismissCloud = () => setCloud(null);
   const showCloud = (kind: Exclude<CloudPreview, null>) => {
     setStartedAt(performance.now());
@@ -52,6 +73,13 @@ export function DeveloperOptions() {
           window.dispatchEvent(new Event(developerChanged));
         } catch { setStatus('Could not save the JSON backup setting for this tab.'); }
       }} />Enable JSON backup controls</label><InfoTip>Show Export JSON and Import JSON in Timer session history for this tab only. These controls export real saved solves and settings or restore them from a backup.</InfoTip></div>
+      <div className="d-flex flex-wrap align-items-center gap-2 my-3">
+        <span>Water-break notification</span><InfoTip>{`Show a ${breakDefaults.minutes}-minute Timer water break with PLL Gc practice, or close the current break. No solves are saved and reminder rules stay unchanged.`}</InfoTip>
+        <div className="btn-group" role="group" aria-label="Water-break notification">
+          <button type="button" className="btn btn-outline-primary" onClick={() => showWaterBreak(true)}>Show water break</button>
+          <button type="button" className="btn btn-outline-primary" disabled={!waterBreak} onClick={() => showWaterBreak(false)}>Force off</button>
+        </div>
+      </div>
       <div className="d-flex flex-column align-items-start gap-2">
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('working')}>Preview CSV export in progress</button><InfoTip>Preview the CSV export notification without exporting your solves.</InfoTip></div>
         <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('done')}>Preview completed CSV export</button><InfoTip>Preview a finished export. Its download link contains only a sample CSV, not your saved solves.</InfoTip></div>

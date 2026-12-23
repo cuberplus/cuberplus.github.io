@@ -64,19 +64,19 @@ try {
   await trainerSetup.getByRole('button', { name: 'Close cube setup', exact: true }).click();
   await page.goto(`${base}/database/#OF2L-1`);
   await expect(page.locator('#OF2L-1 .database-algorithm')).toHaveCount(3);
-  await expect(page.locator('#OF2L-1').getByText('R/U preferred', { exact: true })).toBeVisible();
+  await expect(page.locator('#OF2L-1').getByText('R/U Preferred', { exact: true })).toBeVisible();
   const mirrored = await page.request.get(`${base}/case-images/OF2L-12.svg`);
   expect(await mirrored.text()).toContain('data-mirrored-face="B"');
   for (const key of ['F2L-1', 'AF2L-1'] as const) {
     await page.goto(`${base}/database/#${key}`);
     const entry = page.locator(`#${key}`);
     await expect(entry.locator('.database-algorithm')).toHaveCount(3);
-    await expect(entry.locator('.badge')).toHaveText(['Shortest', 'R/U preferred', 'Alternative']);
+    await expect(entry.locator('.badge')).toHaveText(['Alternate', 'R/U Preferred', 'Alternative']);
     await entry.getByRole('button', { name: /^Show all/ }).click();
     expect(await entry.locator('.database-algorithm').count()).toBeGreaterThan(3);
     await entry.locator('.database-algorithm').nth(3).locator('.database-star').click();
     await entry.getByRole('button', { name: /^Show fewer/ }).click();
-    await expect(entry.locator('.badge')).toHaveText(['Shortest', 'R/U preferred', 'Alternative']);
+    await expect(entry.locator('.badge')).toHaveText(['Alternate', 'R/U Preferred', 'Alternative']);
   }
   await expect(page.getByText('Generated solutions', { exact: true })).toHaveCount(0);
   await page.locator('.database-tools > summary').click();

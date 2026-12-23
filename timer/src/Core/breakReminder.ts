@@ -6,7 +6,7 @@ export const BREAK_ACTIVE = 'timer-break-active';
 export const BREAK_CHANGED = 'timer-break-changed';
 export const breakDefaults = {
   enabled: false, drills: true, minutes: 2, graceEnabled: true, graceMinutes: 10,
-  singleMultiplier: 2, streakWindow: 100, streakCount: 5, streakPercent: 20,
+  singleMultiplier: 1.7, streakWindow: 100, streakCount: 5, streakPercent: 20,
 };
 export type BreakSettings = typeof breakDefaults;
 export type TimerBreak = { until: number; solveId: string; reason: string };

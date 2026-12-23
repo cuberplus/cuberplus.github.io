@@ -366,7 +366,7 @@ test('default session grace prevents a slow-solve lockout until ten minutes have
     expect(localStorage.getItem(BREAK_ACTIVE)).toBeNull();
     await act(async () => { jest.advanceTimersByTime(600000); resolveNext('R U2'); });
     await act(async () => { move('R', 4000); move('U2', 4100); move('U2', 4200); move("R'", 7200); });
-    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
+    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Take a break!');
   });
 });
 test('a slow solve starts a persistent timer lock that survives remount, ignores physical turns, and expires', async () => {
@@ -380,7 +380,7 @@ test('a slow solve starts a persistent timer lock that survives remount, ignores
     await showHistory(Array.from({ length: 100 }, (_, index) => historySolve(index + 1, 1000, 0)));
     await click('Connect cube');
     await act(async () => { move('R', 100); move('U2', 200); move('U2', 300); move("R'", 3300); });
-    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Time for a break');
+    expect(container.querySelector('#break-reminder-title')?.textContent).toBe('Take a break!');
     expect(container.querySelector<HTMLElement>('.timer-panel')?.hidden).toBe(true);
     const saved = JSON.parse(localStorage.getItem(BREAK_ACTIVE)!) as { until: number };
     expect(saved.until - Date.now()).toBe(120000);

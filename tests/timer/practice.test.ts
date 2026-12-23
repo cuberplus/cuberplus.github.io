@@ -133,6 +133,14 @@ test('a chosen alternative sets up that solution and an F2L finish must restore 
   practice.pattern = cube.solved().applyAlg("L U L'");
   expect(practice.move('U', 4100)).toBeNull();
 });
+test.each(['COLL', 'OLLCP', 'ZBLL'])('%s does not finish merely because F2L remains solved', category => {
+  const entry = algorithms.find(entry => entry.category === category)!;
+  const practice = new Practice(cube, [entry], 'single', { ...defaultBlitzSettings, randomPreAuf: false, randomPostAuf: false }, 0, () => .3, entry.algorithm);
+  practice.tick(3000);
+  expect(practice.move('U', 3100)).toBeNull();
+  practice.retry(3200);
+  expect(complete(practice, practice.solution)).toMatchObject({ caseKey: caseKey(entry), algorithm: entry.algorithm });
+});
 test('saved trainings have no count limit, malformed data is rejected, and invalid orientations fail before countdown', () => {
   const trainings = Array.from({ length: 250 }, (_, i) => ({ id: `${i}`, name: `Training ${i}`, cases: ['OLL-27', 'PLL-T'] }));
   localStorage.setItem(TRAININGS_STORAGE, JSON.stringify(trainings));

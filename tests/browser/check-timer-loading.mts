@@ -121,12 +121,12 @@ try {
   });
   await expect(page.getByRole('table', { name: 'Solve history' }).locator('tbody tr')).toHaveCount(3);
   await page.goto(`${base}/database/`);
-  const other = page.locator('.database-group').filter({ has: page.locator(':scope > summary').filter({ hasText: 'Other F2L' }) });
-  await other.locator(':scope > summary').click();
+  const other = page.locator('.database-group').filter({ has: page.locator('.database-category-title').filter({ hasText: /^OF2L/ }) });
+  await other.locator('.database-group-toggle').click();
   const summaries = other.locator('.database-property > summary');
   await expect(summaries).toHaveCount(2);
-  await expect(summaries.nth(0)).toContainText('Oriented edge');
-  await expect(summaries.nth(1)).toContainText('Unoriented edge');
+  await expect(summaries.nth(0)).toContainText('Oriented Edge');
+  await expect(summaries.nth(1)).toContainText('Unoriented Edge');
   for (const summary of await summaries.all()) await summary.click();
   await expect(other.locator('.database-case')).toHaveCount(75);
   expect(errors).toEqual([]);

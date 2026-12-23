@@ -4,6 +4,18 @@ Every commit subject must use the format `Release 1.X.YY: <changes>`.
 Replace `1.X.YY` with the actual application version and `<changes>` with a short,
 accurate summary of the changes actually made in that commit.
 
+# Links
+
+Never add underlined hyperlink text. Present navigation and external links as
+clearly styled buttons, cards, or other polished interactive objects, preserving
+semantic anchors for navigation and visible keyboard focus.
+
+# Cube notation
+
+Use lowercase letters for wide turns (`r`, `u`, `f`, `l`, `d`, `b`), never
+`Rw`-style notation in saved or generated algorithms. Accept legacy aliases
+on input and normalize them without changing the moves or user preferences.
+
 # Strong typing
 
 All new code files must be strongly typed wherever possible. Prefer TypeScript

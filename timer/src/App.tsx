@@ -11,9 +11,10 @@ import { averageDetails, cacheSessionStats, dailyStreakNotification, dailyStreak
 import { dataTask } from '../../shared/workers/dataClient';
 import { userBackupJSON, validateUserBackup } from '../../src/cloud/userBackup';
 import { restoreSettings } from '../../src/cloud/backupSettings';
-import { AverageDetails, averageSnapshot } from './Components/AverageDetails';
+import { AverageDetails, averageSnapshot, averageText } from './Components/AverageDetails';
 import { ShareButton } from '../../src/sharing/ShareButton';
 import { singleSnapshot } from '../../src/sharing/snapshot';
+import { singleText } from '../../src/sharing/text';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 import { CubeView } from './Components/CubeView';
 import { Replay } from './Components/Replay';
@@ -659,7 +660,7 @@ export default function App() {
       if (event) setBreakSettings(readBreakSettings());
       let next = readTimerBreak(now);
       if (!event && previous && previous.until > now) next = previous;
-      timerBreakRef.current = next; setTimerBreak(current => current?.until === next?.until ? current : next); setBreakNow(now);
+      timerBreakRef.current = next; setTimerBreak(current => current?.until === next?.until && current?.solveId === next?.solveId ? current : next); setBreakNow(now);
       if (next && !previous) {
         cancelPreparation();
         if (engine.current?.active) engine.current.interrupt('Timer paused for a break.');
@@ -984,14 +985,14 @@ export default function App() {
             <span className="d-block">{streak.label} streak</span>
           </span>
         </button>
-        <div className="pb-actions"><ShareButton label="Share streak" load={() => averageSnapshot({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, true)} /></div>
+        <div className="pb-actions"><ShareButton label="Share streak" text={precision => averageText({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, precision, true)} load={() => averageSnapshot({ time: 0, solves: streak.solves.map(solve => ({ solve, trimmed: null })) }, history, true)} /></div>
       </Notification>)}
       {celebrations.map(celebration => <PbNotification key={celebration.id} name={celebration.name} time={formatTime(celebration.time, precision)}
         dismiss={() => setCelebrations(current => current.filter(item => item.id !== celebration.id))}
         open={() => {
         if (celebration.average) setAverage(celebration.average);
         else setReplay(celebration.solve);
-      }} share={<ShareButton label="Share PB" load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} />} />)}</Notifications>}
+      }} share={<ShareButton label="Share PB" text={precision => celebration.average ? averageText(celebration.average, history, precision) : singleText(celebration.solve, precision)} load={() => celebration.average ? averageSnapshot(celebration.average, history) : singleSnapshot(celebration.solve)} />} />)}</Notifications>}
     </main>
     <Footer />
   </div>;

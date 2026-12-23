@@ -22,7 +22,7 @@ test('native sharing preserves Blitz totals, attempt order, DNFs and recognition
   fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
   await screen.findByText('Result shared.');
   expect(share).toHaveBeenCalledWith({ title: 'CuberPlus PLL Blitz', text:
-    'CuberPlus PLL Blitz: DNF (9.00s)\nCross: Red; front: Blue\n1. PLL T: Retry - DNF 1.00s (recognition 0.60s, execution 0.40s)\n2. PLL T: 3.00s (recognition 0.50s, execution 2.50s)\n3. PLL Ja: Skipped - DNF 5.00s' });
+    'CuberPlus PLL Blitz: DNF (9.00s)\nCross: Red; front: Blue\n1. PLL T: Retry - DNF 1.00s (recognition 0.60s, execution 0.40s)\n2. PLL T: 3.00s (recognition 0.50s, execution 2.50s)\n3. PLL Ja: Skipped - DNF 5.00s\nhttps://cuberplus.com' });
 });
 test('without native sharing, drill attempts can be copied chronologically without private identifiers', async () => {
   const writeText = jest.fn(async () => {});
@@ -35,7 +35,7 @@ test('without native sharing, drill attempts can be copied chronologically witho
   expect(screen.getByLabelText('Result to share')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Copy result' }));
   await screen.findByText('Result copied.');
-  expect(writeText).toHaveBeenCalledWith('CuberPlus Custom drill: 2 attempts\n1. OLL 27: DNF 1.00s (recognition 0.50s, execution 0.50s)\n2. PLL T: 3.00s (recognition 1.00s, execution 2.00s)');
+  expect(writeText).toHaveBeenCalledWith('CuberPlus Custom drill: 2 attempts\n1. OLL 27: DNF 1.00s (recognition 0.50s, execution 0.50s)\n2. PLL T: 3.00s (recognition 1.00s, execution 2.00s)\nhttps://cuberplus.com');
 });
 test('share failures and clipboard denial leave selectable text and announce the failure', async () => {
   Object.defineProperty(navigator, 'share', { configurable: true, value: jest.fn(async () => { throw new Error('Denied'); }) });

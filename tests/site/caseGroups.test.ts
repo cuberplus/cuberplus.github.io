@@ -1,11 +1,17 @@
 import { algorithms } from '../../src/database/algorithms';
-import { caseGroup, compareCases } from '../../src/database/caseGroups';
+import { caseGroup, caseGroupLabel, caseGroupPath, compareCases } from '../../src/database/caseGroups';
 import images from '../../src/database/caseImages.json';
 import { locations } from '../../shared/cube/cubeLocations';
 import { EDGES, EDGE_MOVES, FACES, MOVES } from '../../scrambler/src/cube/cube';
 import { caseKeyLabel, caseLabel, caseNumber } from '../../src/database/caseLabels';
 
 const entry = (category: string, id: string) => algorithms.find(item => item.category === category && item.id === id)!;
+test.each([
+  ['other', 'Other'], ['oll-3', 'OLL-3'], ['both-slot', 'Both Slot'],
+  ['anti-sune', 'Anti Sune'], ['Oriented edge', 'Oriented Edge'], ['f2l-12', 'F2L-12'],
+])('subgroup label %s displays as %s', (group, label) => {
+  expect(caseGroupLabel(group)).toBe(label);
+});
 test('OLL groups follow edge orientation rather than case number', () => {
   expect(caseGroup(entry('OLL', '1'))).toBe('Dot');
   expect(caseGroup(entry('OLL', '45'))).toBe('Line');
@@ -13,6 +19,16 @@ test('OLL groups follow edge orientation rather than case number', () => {
   expect(caseGroup(entry('OLL', '27'))).toBe('Cross');
   const sorted = [entry('OLL', '27'), entry('OLL', '44'), entry('OLL', '45'), entry('OLL', '1')].sort(compareCases);
   expect(sorted.map(item => item.id)).toEqual(['1', '45', '44', '27']);
+});
+test('all OLLCP cases group by the same edge shape as OLL, then by OLL case number', () => {
+  const entries = algorithms.filter(item => item.category === 'OLLCP').sort(compareCases);
+  expect([...new Set(entries.map(item => caseGroupPath(item)[0]))]).toEqual(['Dot', 'Line', 'Angle', 'Cross']);
+  for (const item of entries) {
+    const number = item.group?.match(/^oll-(\d+)$/)?.[1];
+    expect(caseGroupPath(item)).toEqual([number ? caseGroup(entry('OLL', number)) : 'Cross', item.group]);
+  }
+  expect([...new Set(entries.filter(item => caseGroupPath(item)[0] === 'Dot').map(item => caseGroupPath(item)[1]))])
+    .toEqual(['oll-1', 'oll-2', 'oll-3', 'oll-4', 'oll-17', 'oll-18', 'oll-19', 'oll-20']);
 });
 test('PLL sorting separates adjacent, diagonal and solved corners, with stable case names within groups', () => {
   const sorted = ['Z', 'Y', 'T', 'H', 'E', 'Aa'].map(id => entry('PLL', id)).sort(compareCases);

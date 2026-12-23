@@ -32,6 +32,8 @@
     "smartcube-web-bluetooth": "git+https://github.com/poliva/smartcube-web-bluetooth.git#2077416d6c828ec926dee424cf1bbfe4c0f25a47"
   },
   "scripts": {
+    "import:advanced-algsets": "node --require ./scripts/fail-on-warning.cts scripts/import-advanced-algsets.mts",
+    "generate:advanced-algsets": "node --require ./scripts/fail-on-warning.cts scripts/generate-advanced-algsets.mts",
     "preinstall": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
     "check:install-scripts": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
     "audit:dependencies": "npm audit --audit-level=high",
@@ -49,7 +51,7 @@
     "test:web": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects site analyzer",
     "test:timer": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
     "test:tooling": "node --require ./scripts/fail-on-warning.cts --test tests/tooling/typed-scripts.test.mts",
-    "test:site": "node --require ./scripts/fail-on-warning.cts tests/browser/check-site.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-persistent-app.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-scramble.mts"
+    "test:site": "node --require ./scripts/fail-on-warning.cts tests/browser/check-site.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-explorer.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-persistent-app.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-scramble.mts"
   },
   "browserslist": {
     "production": [

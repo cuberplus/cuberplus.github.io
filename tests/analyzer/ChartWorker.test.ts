@@ -348,10 +348,22 @@ describe('chartWorker case data', () => {
             makeStep(StepName.F2L_4, 4, { case: caseName }),
         ] }));
         const { chartData } = run({ solves: [makeSolve({ steps: [makeStep(StepName.F2L_1, 1, { case: 'old' })] }), ...solves],
-            steps: [StepName.F2L_1, StepName.F2L_4], windowSize: solves.length });
+            steps: [StepName.F2L_1, StepName.F2L_4], windowSize: solves.length, showConjoinedCases: true });
         expect(chartData.algoPracticeRows!.map(row => row.case).sort()).toEqual(cases.sort());
         expect(chartData.algoPracticeRows!.every(row => row.total === 2 && row.avgTime === '3.000')).toBe(true);
         expect(chartData.caseData!.labels).toHaveLength(20);
+    });
+    test('conjoined F2L cases are hidden by default and can be restored without hiding ordinary cases', () => {
+        const solves = ['1', 'F2L-1 + AF2L-2'].map(caseName => makeSolve({ steps: [
+            makeStep(StepName.F2L_1, 2, { case: caseName }),
+        ] }));
+        const input = { solves, steps: [StepName.F2L_1], windowSize: 10 };
+        const hidden = run(input).chartData;
+        expect(hidden.caseData!.labels).toEqual(['1']);
+        expect(hidden.algoPracticeRows!.map(row => row.case)).toEqual(['1']);
+        const shown = run({ ...input, showConjoinedCases: true }).chartData;
+        expect(shown.caseData!.labels).toContain('F2L-1 + AF2L-2');
+        expect(shown.algoPracticeRows!.map(row => row.case)).toContain('F2L-1 + AF2L-2');
     });
     test.each([false, true])('F2L recognition/execution averages each pair and preserves solve window labels (four segments: %s)', use4SegmentTiming => {
         const steps = ALL_CFOP_STEPS.filter(step => step.startsWith('F2L'));

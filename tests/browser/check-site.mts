@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 const APP_VERSION = readFileSync(new URL('../../shared/config/version.ts', import.meta.url), 'utf8').match(/APP_VERSION = '([^']+)'/)![1];
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
 const base = process.env["SITE_URL"] ?? 'http://127.0.0.1:4173';
-const routes = ['/', '/timer/', '/analyzer/', '/scrambler/', '/database/', '/trainer/', '/options/'];
-const links = [['Home', '/'], ['Timer', '/timer/'], ['Smartcube Analyzer', '/analyzer/'], ['Trainer', '/trainer/'], ['Scrambler', '/scrambler/'], ['Database', '/database/'], ['Options', '/options/']];
+const routes = ['/', '/timer/', '/analyzer/', '/scrambler/', '/database/', '/trainer/', '/explorer/', '/options/'];
+const links = [['Home', '/'], ['Timer', '/timer/'], ['Smartcube Analyzer', '/analyzer/'], ['Trainer', '/trainer/'], ['Scrambler', '/scrambler/'], ['Database', '/database/'], ['Explorer', '/explorer/'], ['Options', '/options/']];
 const errors: Array<string> = [];
 async function openGeneral(page: Page) {
   const general = page.getByRole('button', { name: 'General', exact: true });
@@ -42,7 +42,7 @@ try {
       const nav = page.getByRole('navigation', { name: 'CuberPlus', exact: true });
       if (width <= 1100) await page.getByRole('button', { name: /^Menu/ }).click();
       await expect(nav).toBeVisible();
-      await expect(nav.getByRole('link')).toHaveCount(7);
+      await expect(nav.getByRole('link')).toHaveCount(8);
       for (const [name, href] of links) {
         const link = nav.getByRole('link', { name, exact: true });
         await expect(link).toBeVisible();
@@ -148,19 +148,44 @@ try {
   }
   await page.goto(`${base}/database/`);
   const groups = page.locator('.database-group');
-  await expect(groups).toHaveCount(6);
-  for (const [i, count] of [41, 54, 75, 57, 21, 11].entries()) {
-    const group = groups.nth(i);
-    await expect(group).not.toHaveAttribute('open');
-    await group.locator(':scope > summary').click();
+  await expect(groups).toHaveCount(13);
+  expect(await groups.locator('.database-category-title').evaluateAll(titles => titles.map(title => title.firstChild!.textContent).slice(0, 7)))
+    .toEqual(['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL', 'Patterns', 'COLL']);
+  await expect(groups.locator('.database-group-help .info-tip')).toHaveCount(13);
+  const firstHelp = groups.first().locator('.info-tip');
+  await firstHelp.focus();
+  await expect(page.getByRole('tooltip')).toContainText('first-two-layer corner/edge pair');
+  await expect(groups.first().locator('.database-group-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  expect(await groups.nth(5).evaluate(group => Number.parseFloat(getComputedStyle(group).marginBlockEnd)))
+    .toBeGreaterThan(await groups.nth(4).evaluate(group => Number.parseFloat(getComputedStyle(group).marginBlockEnd)));
+  for (const [name, count] of [['F2L (First Two Layers)', 41], ['AF2L (First Two Layers - Advanced)', 54], ['OF2L (First Two Layers - Other)', 75], ['OLL (Orient Last Layer)', 57], ['PLL (Permute Last Layer)', 21], ['Patterns', 11]] as const) {
+    const group = groups.filter({ has: page.locator('.database-category-title', { hasText: name }) });
+    await expect(group.locator('.database-group-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await group.locator('.database-group-toggle').click();
     const properties = group.locator('.database-property > summary');
-    await expect(properties.first()).toBeVisible();
-    for (const summary of await properties.all()) await summary.click();
+    if (name === 'Patterns') await expect(properties).toHaveCount(0);
+    else {
+      await expect(properties.first()).toBeVisible();
+      for (const summary of await properties.all()) await summary.click();
+    }
     await expect(group.getByRole('article')).toHaveCount(count);
     await expect(group.getByRole('img')).toHaveCount(count);
     await expect(group.getByRole('img').first()).toBeVisible();
     expect(await group.getByRole('article').evaluateAll(cases => cases.every(entry => entry.querySelectorAll('.database-algorithm').length <= 3))).toBe(true);
   }
+  const ollcp = groups.filter({ has: page.locator('.database-category-title', { hasText: 'OLLCP (' }) });
+  await ollcp.locator('.database-group-toggle').click();
+  const shapes = ollcp.locator('.database-property > summary');
+  await expect(shapes).toHaveCount(4);
+  expect(await shapes.evaluateAll(items => items.map(item => item.firstChild!.textContent))).toEqual(['Dot', 'Line', 'Angle', 'Cross']);
+  await shapes.first().click();
+  const ollCases = ollcp.locator('.database-property .database-property > summary');
+  await expect(ollCases).toHaveCount(8);
+  await expect(ollCases.first()).toContainText('OLL-1');
+  await ollCases.first().click();
+  await expect(ollcp.getByRole('article')).toHaveCount(4);
   const firstCase = page.getByRole('article', { name: 'F2L 1', exact: true });
   await expect(firstCase.locator('.database-algorithm')).toHaveCount(3);
   await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
@@ -175,7 +200,7 @@ try {
   await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
   await expect(favoriteAlgorithm.getByRole('button', { name: /^Unfavorite / })).toBeVisible();
   await page.reload();
-  await groups.first().locator(':scope > summary').click();
+  await groups.first().locator('.database-group-toggle').click();
   await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
@@ -200,7 +225,7 @@ try {
   const customRow = removeCustom.locator('..');
   await customRow.getByRole('button', { name: /^Favorite / }).click();
   await page.reload();
-  await groups.first().locator(':scope > summary').click();
+  await groups.first().locator('.database-group-toggle').click();
   await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await firstCase.getByRole('button', { name: 'Show all F2L 1 algorithms', exact: true }).click();
@@ -220,7 +245,7 @@ try {
   await expect(removeCustom).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse((localStorage.getItem('cuberplus-custom-algorithms'))!)['F2L-1'])).toBeUndefined();
   await page.reload();
-  await groups.first().locator(':scope > summary').click();
+  await groups.first().locator('.database-group-toggle').click();
   await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await expect(removeCustom).toHaveCount(0);
@@ -245,7 +270,7 @@ try {
   await expect(page.getByRole('complementary', { name: 'Algorithm notification', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Favorite F2L 1 algorithm 1', exact: true }).click();
   await page.reload();
-  await groups.first().locator(':scope > summary').click();
+  await groups.first().locator('.database-group-toggle').click();
   await expect(groups.first().locator('.database-property > summary').first()).toBeVisible();
   for (const summary of await groups.first().locator('.database-property > summary').all()) await summary.click();
   await expect(page.getByRole('button', { name: 'Unfavorite F2L 1 algorithm 1', exact: true })).toHaveAttribute('aria-pressed', 'true');

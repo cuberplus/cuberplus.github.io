@@ -5,12 +5,13 @@ import alternatives from './alternatives.json';
 import otherF2l from './otherF2l.json';
 import f2lSolutions from './f2lSolutions.json';
 import { patternDefinitions } from './patterns';
+import { advancedCatalog, advancedCategories, advancedSolutions, type AdvancedCase, type AdvancedCategory, type GeneratedAlgorithms } from './advanced';
 
-export type Category = 'F2L' | 'AF2L' | 'OF2L' | 'OLL' | 'PLL' | 'Patterns';
-export interface AlgorithmCase { category: Category; id: string; algorithm: string; options: string[]; setup?: string; pair?: number; featured?: string[] }
+export type Category = 'F2L' | 'AF2L' | 'OF2L' | 'OLL' | 'PLL' | 'Patterns' | AdvancedCategory;
+export interface AlgorithmCase { category: Category; id: string; algorithm: string; options: string[]; setup?: string; pair?: number; featured?: string[]; name?: string; source?: string; group?: string; roles?: Partial<Record<'Recommended' | 'Alternate' | 'R/U Preferred', string>>; provisional?: string[] }
 type CaseDefinition = Omit<AlgorithmCase, 'options'>;
 export interface IllustratedCase extends AlgorithmCase { facelets: string; visibleStickers: number[] }
-export const categories: Category[] = ['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL', 'Patterns'];
+export const categories: Category[] = ['F2L', 'AF2L', 'OF2L', 'OLL', 'PLL', 'Patterns', ...advancedCategories];
 export const databaseCaseKey = (category: string, id: string) => /^(?:F2L|AF2L|OF2L)-/.test(id) ? id : `${category}-${id}`;
 export const databaseCaseKeys = (category: string, id: string) => id.split(' + ').map(label => databaseCaseKey(category, label));
 // Highest community-voted algorithms in SpeedCubeDB's default (front-right F2L) view, November 4, 2026.
@@ -147,13 +148,13 @@ const advancedF2l: [string, string, string, number][] = [
   ["2a", "R' F R F' L U2 L'", "L U2' L' F R' F' R", 6],
   ["3", "R U' R' U F' r U r'", "L F' L' F U' R U R'", 5],
   ["3a", "R' F R2 U' R' U F'", "r U' r' F U' F R' F' R", 5],
-  ["4", "F R' F' R U R' U2 R", "Fw R' Fw' U2' R U' R'", 7],
+  ["4", "F R' F' R U R' U2 R", "f R' f' U2' R U' R'", 7],
   ["4a", "U R U R2 U2 R", "R' U2' R2' U' R' U'", 7],
   ["5", "R U R' U L U L'", "L U' L' U' R U' R'", 6],
   ["5a", "U R U R' f' L f", "f' L' f R U' R' U'", 6],
   ["6", "R U R' F U F'", "F U' F' R U' R'", 5],
   ["6a", "U R L' U L R'", "L' U' L U R U' R' U'", 5],
-  ["7", "U' F' U' f R S'", "Fw R' Fw' U F R' F' R U", 7],
+  ["7", "U' F' U' f R S'", "f R' f' U F R' F' R U", 7],
   ["7a", "U2 R U' R' U2 R' U R", "R' U' R U2' R U R' U2'", 7],
   ["8", "U' F' U2 L U L' F", "L U' L' U2' F R' F' R U", 6],
   ["8a", "U2 R U' R' d L' U L", "f' L' f U' R U R' U2'", 6],
@@ -166,10 +167,10 @@ const advancedF2l: [string, string, string, number][] = [
   ["12", "U2 R U R' L' U L", "L' U L U2' R U' R' U", 5],
   ["12a", "U' R U' R' U2 F' r U r'", "F U2' F' R U R' U", 5],
   ["13", "U R' F R F' R' U' R", "R' U R F R' F' R U'", 7],
-  ["14", "U' F R' F' R U L U L'", "Fw' L Fw U F R' F' R U'", 6],
+  ["14", "U' F R' F' R U L U L'", "f' L f U F R' F' R U'", 6],
   ["15", "U R' F R2 U' R' U2 F'", "L' U L U2' F R' F' R U'", 5],
   ["16", "U' F' R' U' R F", "F' R' U R F U", 7],
-  ["17", "U2 R B' U' B R'", "Fw' L Fw U R U' R' U", 6],
+  ["17", "U2 R B' U' B R'", "f' L f U R U' R' U", 6],
   ["18", "U F' U2 F L' U' L", "L' U L U F' U F U", 5],
   ["19", "U' R U2 R' f R f'", "f R' f' U' R U' R' U'", 7],
   ["20", "U R U R' L U L'", "L U' L' R U' R' U'", 6],
@@ -177,23 +178,23 @@ const advancedF2l: [string, string, string, number][] = [
   ["22", "R U' R2 U R", "R' U' R2' U R'", 7],
   ["23", "L F' U F L'", "L F' U' F L'", 6],
   ["24", "R U' R' U2 L' U L", "L' R U2' R' L", 5],
-  ["25", "R' F R F' U R' U2 R", "Fw R' Fw' U R U R'", 7],
+  ["25", "R' F R F' U R' U2 R", "f R' f' U R U R'", 7],
   ["26", "L R U2 R' L'", "R L U2' L' R'", 6],
   ["27", "R' F R2 U R' F'", "r U' r' F R U' R'", 5],
   ["28", "R U' R2 U' R U' R' U' R", "R' U R2 U' R' D U' R' U R D'", 7],
-  ["29", "F' U L' U L U' L U L' F", "Fw' L Fw U R U R' U R U R'", 6],
+  ["29", "F' U L' U L U' L U L' F", "f' L f U R U R' U R U R'", 6],
   ["30", "R U' R' U' L' U L U L' U' L", "L' U L U2' R U R' U R U R'", 5],
   ["31", "R U R' U' R U' R' U R' U' R", "R' U' R U R' U R U' R U R'", 7],
-  ["32", "R U R' U' R U' R' f' L' f", "Fw' L Fw U2' L U L' U' R U' R'", 6],
+  ["32", "R U R' U' R U' R' f' L' f", "f' L f U2' L U L' U' R U' R'", 6],
   ["33", "R U' R' U' L' U' L U' L' U L", "L' U L U R U R' U R U' R'", 5],
   ["34", "F' R' U R U' R' U' R F", "F' R' U R U R' U' R F", 7],
   ["35", "R U' R' U' R U R' L U' L'", "L U' L' U L U2' L' R U2' R'", 6],
   ["36", "R' F R2 U' R' U' R U R' U2 F'", "F U' F' U F U2' F' R U' R'", 5],
-  ["37", "R U R' U2 R U' R' f R f'", "Fw R' Fw' R U R' U2' R U' R'", 7],
+  ["37", "R U R' U2 R U' R' f R f'", "f R' f' R U R' U2' R U' R'", 7],
   ["38", "R U' R' U R U2 R' L U2 L'", "L U' L' U' L U L' R U' R'", 6],
   ["39", "R U R' d' L U' L' U L U L'", "F U' F' U' F U F' U R U' R'", 5],
   ["40", "R U' R2 U2 R U R' U2 R", "R' U R2' U2' R' U' R U2' R'", 7],
-  ["41", "R U' R' d R' U2 R L' U L", "Fw' L Fw U R U2' R' U' R U2' R'", 6],
+  ["41", "R U' R' d R' U2 R L' U L", "f' L f U R U2' R' U' R U2' R'", 6],
   ["42", "R U' R' U2 L' U2 L U2 L' U L", "L U L2' U L2' U2' L' U R U2' R'", 5],
 ];
 const pairEdges = [8, 9, 11, 10];
@@ -208,11 +209,27 @@ export const baseAlgorithms: AlgorithmCase[] = [
   [entry.algorithm, ...(alternatives[`${entry.category}-${entry.id}` as keyof typeof alternatives] ?? [])] }));
 const generatedCases = f2lSolutions.cases as Record<string, { featured: string[]; options: string[]; optimalLength: number }>;
 export const algorithmAliases = f2lSolutions.aliases as Record<string, string>;
-export const algorithms: AlgorithmCase[] = baseAlgorithms.map(entry => {
+export const algorithms: AlgorithmCase[] = [...baseAlgorithms.map(entry => {
   const generated = generatedCases[`${entry.category}-${entry.id}`];
   return generated ? { ...entry, featured: generated.featured, options: generated.options } :
     entry.category === 'OF2L' ? { ...entry, featured: entry.options } : entry;
-});
+}), ...advancedCatalog.map(advancedAlgorithm)];
+
+function advancedAlgorithm(entry: AdvancedCase): AlgorithmCase {
+  const generated = advancedSolutions[`${entry.category}-${entry.id}`];
+  const roles: NonNullable<AlgorithmCase['roles']> = { Recommended: entry.algorithm };
+  if (generated?.shortest !== undefined) roles.Alternate = generated.shortest;
+  if (generated?.ruPreferred !== undefined) roles['R/U Preferred'] = generated.ruPreferred;
+  const provisional = (['shortest', 'ruPreferred'] as const).flatMap(role =>
+    generated?.provisional?.[role] && generated[role] !== undefined ? [generated[role]] : []);
+  return { ...entry, name: `${entry.category} ${entry.id}`, roles, provisional, options: [...new Set(Object.values(roles))] };
+}
+
+export function updateAdvancedAlgorithms(solutions: Record<string, GeneratedAlgorithms>): void {
+  for (const key of Object.keys(advancedSolutions)) delete advancedSolutions[key];
+  Object.assign(advancedSolutions, solutions);
+  algorithms.splice(baseAlgorithms.length, advancedCatalog.length, ...advancedCatalog.map(advancedAlgorithm));
+}
 
 export function casePattern(cube: Cube, algorithm: string): KPattern {
   const transform = cube.puzzle.algToTransformation(algorithm);

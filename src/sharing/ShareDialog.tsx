@@ -1,36 +1,48 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { usePageDialog } from '@cuberplus/navigation';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { prepareProvider } from '../cloud/providers';
-import { connectSharing, deleteShare, publishShare, shareUrl, sharingConfigured, type PublishedShare } from './drive';
+import { connectSharing, deleteShare, publishShare, publishText, shareUrl, sharingConfigured, type PublishedShare } from './drive';
 import type { Snapshot } from './snapshot';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 import { GoogleLogo } from '../../shared/Components/GoogleLogo';
+import { snapshotText } from './text';
 
-export default function ShareDialog({ load, close }: { load: () => Promise<Snapshot>; close: () => void }) {
+export default function ShareDialog({ load, close }: { load: () => Promise<Snapshot | string>; close: () => void }) {
+  const { sharingMode, precision } = useContext(SettingsContext);
   const dialog = useRef<HTMLDialogElement>(null), id = useId();
   const [source] = useState(() => load);
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [published, setPublished] = useState<PublishedShare | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | string | null>(null), [published, setPublished] = useState<PublishedShare | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('');
   usePageDialog(dialog);
   useEffect(() => {
     let active = true;
     void source().then(value => { if (active) setSnapshot(value); }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'Unable to prepare snapshot.'); });
-    if (sharingConfigured()) void prepareProvider('google').catch(() => {});
+    if (sharingMode === 'upload' && sharingConfigured()) void prepareProvider('google').catch(() => {});
     return () => { active = false; };
-  }, [source]);
+  }, [source, sharingMode]);
   const dismiss = () => { if (!busy) { dialog.current?.close(); close(); } };
-  const url = published ? shareUrl(published) : '';
+  const url = published ? typeof snapshot === 'string'
+    ? `https://drive.google.com/file/d/${encodeURIComponent(published.id)}/view${published.resourceKey ? `?resourcekey=${encodeURIComponent(published.resourceKey)}` : ''}` : shareUrl(published) : '';
+  const text = typeof snapshot === 'string' ? snapshot : snapshot ? snapshotText(snapshot, precision) : '';
   return <dialog ref={dialog} className="panel options-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); dismiss(); }}>
     <div className="d-flex justify-content-between align-items-center gap-3 mb-3">
-      <h2 id={`${id}-title`}>Share {snapshot?.kind === 'solve' ? 'solve' : 'solves'} <InfoTip>Anyone with a link can download all solves in your public Drive catalog, even after links are revoked. Personal solve details are removed; Drive may show your identity. Private backups stay private.</InfoTip></h2>
+      <h2 id={`${id}-title`}>Share {typeof snapshot === 'string' ? 'result' : snapshot?.kind === 'solve' ? 'solve' : 'solves'} <InfoTip>{sharingMode === 'text' ? 'Copy a concise text summary. No sign-in or upload is required. Long averages include a preview of solve times.' : 'Anyone with the link can view this public result. Drive may show your identity. Public solve catalogs can be downloaded even after links are revoked. Private backups stay private.'}</InfoTip></h2>
       <button ref={button => { if (button) button.autofocus = true; }} className="btn-close" aria-label="Close sharing" disabled={busy} onClick={dismiss} />
     </div>
-    {snapshot && <p>{snapshot.rows.length} {snapshot.rows.length === 1 ? 'solve' : 'solves'} selected</p>}
+    {snapshot && typeof snapshot !== 'string' && <p>{snapshot.rows.length} {snapshot.rows.length === 1 ? 'solve' : 'solves'} selected</p>}
+    {sharingMode === 'text' ? <>
+      <label htmlFor={`${id}-text`}>Result to share</label>
+      <textarea id={`${id}-text`} className="form-control mb-2" rows={6} readOnly value={text} onFocus={event => event.currentTarget.select()} />
+      <button className="btn btn-primary" disabled={!snapshot} onClick={() => {
+        if (!navigator.clipboard) { setStatus('Select and copy the result above.'); return; }
+        void navigator.clipboard.writeText(text).then(() => setStatus('Result copied.')).catch(() => setStatus('Select and copy the result above.'));
+      }}><ActionIcon action="copy" />Copy result</button>
+    </> : <>
     {!sharingConfigured() && <p role="status">Google Drive sharing is not configured on this site yet.</p>}
     {!published ? <button className="btn btn-primary" disabled={busy || !snapshot || !sharingConfigured()} onClick={() => {
       setBusy(true); setError(''); setStatus('Publishing...');
-      void connectSharing().then(() => publishShare(snapshot!)).then(file => { setPublished(file); setStatus('Snapshot published.'); })
+      void connectSharing().then(() => typeof snapshot === 'string' ? publishText(snapshot) : publishShare(snapshot!)).then(file => { setPublished(file); setStatus('Snapshot published.'); })
         .catch(failure => { setError(failure instanceof Error ? failure.message : 'Publishing failed.'); setStatus(''); }).finally(() => setBusy(false));
     }}><GoogleLogo />{busy ? 'Publishing...' : 'Publish to my Google Drive'}</button> : <>
       <label className="d-block" htmlFor={`${id}-link`}>Public snapshot link</label>
@@ -48,6 +60,7 @@ export default function ShareDialog({ load, close }: { load: () => Promise<Snaps
             .catch(failure => setError(failure instanceof Error ? failure.message : 'Unable to revoke sharing.')).finally(() => setBusy(false));
         }}><GoogleLogo /><ActionIcon action="delete" />Revoke link</button>
       </div>
+    </>}
     </>}
     {status && <p role="status" className="mt-3 mb-0">{status}</p>}
     {error && <p role="alert" className="mt-3 mb-0">{error}</p>}

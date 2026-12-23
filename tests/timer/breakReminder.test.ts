@@ -18,9 +18,9 @@ test('reminders default off and require 100 prior completed solves in the same s
   expect(breakReason(solve(100, 50000, 'Retries'), history().map(item => ({ ...item, session: 'Retries' })), settings)).toBeNull();
   expect(breakReason(solve(100, 50000), history().map(item => ({ ...item, status: 'incomplete' })), settings)).toBeNull();
 });
-test('single-solve trigger uses the shared prior-100 window, excludes the current solve, and honors the exact 2x boundary', () => {
-  expect(breakReason(solve(100, 19999), history(), settings)).toBeNull();
-  expect(breakReason(solve(100, 20000), history(), settings)).toContain('2 times your prior-100 average');
+test('single-solve trigger uses the shared prior-100 window, excludes the current solve, and honors the exact 1.7x boundary', () => {
+  expect(breakReason(solve(100, 16999), history(), settings)).toBeNull();
+  expect(breakReason(solve(100, 17000), history(), settings)).toContain('1.7 times your prior-100 average');
   const recent = [...history(88).map(item => ({ ...item, duration: 100000 })), ...history(12).map((_, index) => solve(88 + index))];
   expect(breakReason(solve(100, 20000), recent, settings)).toBeNull();
   expect(breakReason(solve(100, 20000), [...history(), solve(100, 20000)], settings)).toBeNull();

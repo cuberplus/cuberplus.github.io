@@ -231,6 +231,36 @@ async function click(text: string) {
 const groups = () => Array.from(container.querySelectorAll('[aria-label="Solution steps"] > [role="group"]'));
 const position = () => container.querySelector('[aria-label="Replay move"]')!.getAttribute('aria-valuenow');
 const facelets = () => container.querySelector('[aria-label="Replay cube"]')!.getAttribute('data-facelets');
+test.each([0, 1, 2, 3, 4, 5])('Explore beside Share preserves rotation and recorded moves for cross face %i with CFOP comments', async crossOverride => {
+  const solution = scramble.split(' ').reverse().map(inverse).join(' ');
+  const solve = { ...recording(scramble, `R U U' R' ${solution}`), crossOverride };
+  await draw(solve);
+  const link = container.querySelector<HTMLAnchorElement>('a[href^="/explorer/"]')!;
+  const query = () => new URL(link.href).searchParams;
+  expect(link.previousElementSibling!.textContent).toBe('Share');
+  expect(query().get('setup')).toBe(scramble);
+  const notation = query().get('alg')!;
+  const rotation = container.querySelector('[aria-label="Replay cube"]')!.getAttribute('data-rotation')!;
+  if (rotation) expect(notation).toContain(`// Initial rotation\n${rotation}`);
+  else expect(notation).not.toContain('// Initial rotation');
+  const frame = cfopFrame(cube, rotation);
+  expect(notation.split('\n').filter(line => !line.startsWith('//') && line.trim()).join(' '))
+    .toBe([rotation, ...solve.moves.map(turn => frame(turn.move))].filter(Boolean).join(' '));
+  for (const step of CFOP_STEPS) expect(notation).toContain(`// ${step.replace('Slot', 'Pair')}`);
+  expect(cube.isSolved(cube.solved().applyAlg(`${query().get('setup')}\n${notation}`))).toBe(true);
+  expect(close).not.toHaveBeenCalled();
+});
+
+test('Explorer preserves the scramble and initial rotation without inventing unrecorded solution turns', async () => {
+  await draw({ ...recording("Rw U Rw'", ''), crossOverride: 0 });
+  const link = container.querySelector<HTMLAnchorElement>('a[href^="/explorer/"]')!;
+  const query = new URL(link.href).searchParams;
+  expect(query.get('setup')).toBe("r U r'");
+  const rotation = container.querySelector('[aria-label="Replay cube"]')!.getAttribute('data-rotation')!;
+  expect(rotation).not.toBe('');
+  expect(query.get('alg')).toBe(`// Initial rotation\n${rotation}`);
+});
+
 test.each(['default', 'current', 'suggested', 'none'])('%s replay highlighting respects preferences, stops before OLL and PLL and has no modal setting', async mode => {
   if (mode !== 'default') localStorage.setItem('replay-highlight', mode);
   const solve = { ...recording(scramble, scramble.split(' ').reverse().map(inverse).join(' ')), crossOverride: 3 };
@@ -254,7 +284,7 @@ test('manual penalties are reversible, preserve automatic reasons, and do not ch
   const original = structuredClone(solve);
   const change = (updated: Solve) => { solve = updated; };
   await draw(solve, change);
-  expect(Array.from(container.querySelectorAll('.replay-actions button')).map(button => button.textContent)).toEqual(['Share', '+2', 'DNF', 'Delete']);
+  expect(Array.from(container.querySelectorAll('.replay-actions .btn:not(.info-tip)')).map(button => button.textContent)).toEqual(['Share', 'Explore', '+2', 'DNF', 'Delete']);
   expect(container.querySelector('.replay-header')!.textContent).not.toContain('Share');
   expect(Array.from(container.querySelectorAll('.replay-edit-actions button')).map(button => button.textContent)).toEqual(['+2', 'DNF', 'Delete']);
   const manual = () => container.querySelectorAll<HTMLButtonElement>('[aria-label="Solve penalties and deletion"] button[aria-pressed]');
@@ -385,7 +415,7 @@ test('replay prioritizes time and playback while keeping solution, analysis and 
   expect(header.querySelector('a')).toBeNull();
   expect(container.querySelector('.replay-scramble a')!.textContent).toBe('Retry');
   expect(header.querySelector('[aria-label="Solve date"]')).not.toBeNull();
-  expect(Array.from(container.querySelectorAll('[aria-label="Solve penalties and deletion"] button'), element => element.textContent)).toEqual(['Share', 'Delete']);
+  expect(Array.from(container.querySelectorAll('[aria-label="Solve penalties and deletion"] .btn:not(.info-tip)'), element => element.textContent)).toEqual(['Share', 'Explore', 'Delete']);
   expect(header.querySelector('h2')).toBeNull();
   expect(header.textContent).not.toContain('Solve replay');
   expect(header.textContent).not.toMatch(/complete|host timing|quarter turns/i);
@@ -438,7 +468,11 @@ test.each([true, false])('Delete waits for storage and disables conflicting acti
   expect(remove).toHaveBeenCalledWith(solve);
   expect(remove).toHaveBeenCalledTimes(1);
   expect(container.querySelector('dialog')!.open).toBe(true);
-  expect(Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Solve penalties and deletion"] button')).every(button => button.disabled)).toBe(true);
+  expect(Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Solve penalties and deletion"] button:not(.info-tip)')).every(button => button.disabled)).toBe(true);
+  const explore = container.querySelector<HTMLAnchorElement>('.replay-actions a')!;
+  expect(explore.getAttribute('aria-disabled')).toBe('true');
+  expect(explore.tabIndex).toBe(-1);
+  await act(async () => expect(explore.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false));
   for (const label of ['Deleting...', ...(timerRetry ? ['Retry'] : []), 'Close']) {
     expect(Array.from(container.querySelectorAll('button')).find(button => button.textContent === label || (label === 'Close' && button.getAttribute('aria-label') === 'Close replay'))!.disabled).toBe(true);
   }

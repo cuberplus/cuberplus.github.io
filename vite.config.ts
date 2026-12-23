@@ -7,9 +7,12 @@ import { createRequire } from 'node:module';
 import { createLogger, defineConfig, loadEnv, transformWithEsbuild, type Plugin as VitePlugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'postcss';
+import type { GeneratedAlgorithms } from './src/database/advanced';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const gridStyles = createRequire(import.meta.url).resolve('react-data-grid/lib/styles.css');
+const databaseChunk = (id: string) => /[/\\]database[/\\]advancedCatalog\.json$/.test(id) ? 'advanced-catalog' :
+  /[/\\]database[/\\]advancedSolutions\.json$/.test(id) ? 'advanced-solutions' : undefined;
 const logger = createLogger();
 function failBuildWarning(message: string): never {
   console.warn(message);
@@ -60,7 +63,18 @@ export default defineConfig(({ mode }) => ({
     __GOOGLE_DRIVE_API_KEY__: JSON.stringify(loadEnv(mode, root)['VITE_GOOGLE_DRIVE_API_KEY'] ?? ''),
     __MICROSOFT_CLIENT_ID__: JSON.stringify(loadEnv(mode, root)['VITE_MICROSOFT_CLIENT_ID'] ?? ''),
   },
-  plugins: [solverWasm(), react({ exclude: /[/\\](?:Helpers|cube)[/\\]/ }), {
+  plugins: [solverWasm(), {
+    name: 'cuberplus-live-algorithms',
+    async hotUpdate(context) {
+      if (resolve(context.file) !== resolve(root, 'src', 'database', 'advancedSolutions.json')) return;
+      for (const module of context.modules) this.environment.moduleGraph.invalidateModule(module);
+      if (this.environment.name === 'client') this.environment.hot.send({
+        type: 'custom', event: 'cuberplus-advanced-solutions',
+        data: JSON.parse(await context.read()) as Record<string, GeneratedAlgorithms>,
+      });
+      return [];
+    },
+  }, react({ exclude: /[/\\](?:Helpers|cube)[/\\]/ }), {
     name: 'cuberplus-pages-and-offline',
     transformIndexHtml: {
       order: 'pre',
@@ -101,7 +115,7 @@ export default defineConfig(({ mode }) => ({
       writeFileSync(resolve(output, 'analyzer', 'theme-init.js'), await classicScript('shared/config/theme-init.ts'));
       const demos = resolve(output, 'analyzer', 'demo');
       for (const file of readdirSync(demos).filter(file => file.endsWith('.csv'))) writeFileSync(resolve(demos, `${file}.gz`), gzipSync(readFileSync(resolve(demos, file)), { level: 9 }));
-      for (const page of ['timer', 'analyzer', 'scrambler', 'database', 'trainer', 'options', 'share', 'smartcubeanalyzer']) {
+      for (const page of ['timer', 'analyzer', 'scrambler', 'database', 'explorer', 'trainer', 'options', 'share', 'smartcubeanalyzer']) {
         mkdirSync(resolve(output, page), { recursive: true });
         writeFileSync(resolve(output, page, 'index.html'), shell);
       }
@@ -131,14 +145,14 @@ export default defineConfig(({ mode }) => ({
       input: { main: resolve(root, 'index.html'), auth: resolve(root, 'auth-callback.html') },
       // Keep the solver worker DOM-free and the shared preload helper independent of the cube runtime.
       output: {
-        manualChunks: id => id.includes('vite/preload-helper') ? 'preload-helper' :
+        manualChunks: id => databaseChunk(id) ?? (id.includes('vite/preload-helper') ? 'preload-helper' :
           /[/\\]cubing[/\\]dist[/\\]lib[/\\]cubing[/\\](alg|kpuzzle|puzzles|scramble|search)[/\\]index\.js$/.test(id) ? 'cubing-core' :
           /[/\\]node_modules[/\\](?:react|react-dom|scheduler)[/\\]/.test(id) ? 'react-runtime' :
           /[/\\]node_modules[/\\]three[/\\]/.test(id) ? 'three-runtime' :
           /[/\\]node_modules[/\\](?:react-datepicker|date-fns)[/\\]/.test(id) ? 'datepicker-runtime' :
-          /[/\\]node_modules[/\\](?:react-bootstrap|@restart|dom-helpers)[/\\]/.test(id) ? 'bootstrap-runtime' : undefined,
+          /[/\\]node_modules[/\\](?:react-bootstrap|@restart|dom-helpers)[/\\]/.test(id) ? 'bootstrap-runtime' : undefined),
       },
     },
   },
-  worker: { format: 'es', plugins: () => [solverWasm(true)] },
+  worker: { format: 'es', plugins: () => [solverWasm(true)], rollupOptions: { output: { manualChunks: databaseChunk } } },
 }));

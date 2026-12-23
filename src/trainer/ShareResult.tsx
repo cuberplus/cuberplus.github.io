@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { SettingsContext } from '@cuberplus/navigation';
+import { ShareButton } from '../sharing/ShareButton';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 import { InfoTip } from '../../shared/Components/InfoTip';
 import { formatMilliseconds } from '../../shared/display';
@@ -11,6 +13,7 @@ const timing = (recognition?: number, execution?: number) => recognition === und
   ` (recognition ${seconds(recognition)}, execution ${seconds(execution)})`;
 
 export function ShareResult(props: ({ run: BlitzRun; onDelete?: () => void } | { attempts: PracticeAttempt[]; title: string }) & { showInfo?: boolean }) {
+  const { sharingMode } = useContext(SettingsContext);
   const id = useId(), [expanded, setExpanded] = useState(false), [status, setStatus] = useState('');
   const resultText = useRef<HTMLTextAreaElement>(null);
   const title = 'run' in props ? `${props.run.kind} Blitz` : props.title;
@@ -18,9 +21,12 @@ export function ShareResult(props: ({ run: BlitzRun; onDelete?: () => void } | {
     `CuberPlus ${title}: ${props.run.dnf ? `DNF (${seconds(props.run.milliseconds)})` : seconds(props.run.milliseconds)}`,
     ...(props.run.settings ? [`Cross: ${props.run.settings.crossColor}; front: ${props.run.settings.frontColor}`] : []),
     ...props.run.splits.map((split, i) => `${i + 1}. ${props.run.kind} ${split.caseId}: ${split.dnf ? `${split.retry ? 'Retry' : 'Skipped'} - DNF ` : ''}${seconds(split.milliseconds)}${timing(split.recognitionMilliseconds, split.executionMilliseconds)}`),
+    'https://cuberplus.com',
   ].join('\n') : [
     `CuberPlus ${title}: ${props.attempts.length} attempts`,
-    ...props.attempts.slice().reverse().map((attempt, i) => `${i + 1}. ${caseKeyLabel(attempt.caseKey)}: ${attempt.dnf ? 'DNF ' : ''}${seconds(attempt.recognitionMilliseconds + attempt.executionMilliseconds)}${timing(attempt.recognitionMilliseconds, attempt.executionMilliseconds)}`),
+    ...props.attempts.slice().reverse().slice(0, 12).map((attempt, i) => `${i + 1}. ${caseKeyLabel(attempt.caseKey)}: ${attempt.dnf ? 'DNF ' : ''}${seconds(attempt.recognitionMilliseconds + attempt.executionMilliseconds)}${timing(attempt.recognitionMilliseconds, attempt.executionMilliseconds)}`),
+    ...(props.attempts.length > 12 ? [`... ${props.attempts.length - 12} more attempts`] : []),
+    'https://cuberplus.com',
   ].join('\n');
   async function share() {
     setExpanded(true); setStatus('');
@@ -46,8 +52,8 @@ export function ShareResult(props: ({ run: BlitzRun; onDelete?: () => void } | {
   const copyCommand = { command: '--copy', commandfor: `${id}-text` };
   return <div className="my-2">
     <div className="d-flex align-items-center flex-wrap gap-2">
-      <button type="button" className="btn btn-outline-primary" aria-expanded={expanded} aria-controls={id} onClick={() => void share()}><ActionIcon action="share" />Share result</button>
-      {props.showInfo !== false && <InfoTip>Share a text summary with case timings. No account or public upload is required. The summary excludes cube details, private training names and notes.</InfoTip>}
+      {sharingMode === 'upload' ? <ShareButton label="Share result" load={() => Promise.resolve(text)} /> : <button type="button" className="btn btn-outline-primary" aria-expanded={expanded} aria-controls={id} onClick={() => void share()}><ActionIcon action="share" />Share result</button>}
+      {props.showInfo !== false && <InfoTip>{sharingMode === 'upload' ? 'Upload your result to Google Drive and share a public link.' : 'Share a text summary with case timings. No account or public upload is required. The summary excludes cube details, private training names and notes.'}</InfoTip>}
       {'run' in props && props.onDelete && <button type="button" className="btn btn-outline-danger" aria-label="Delete blitz" onClick={() => {
         try { props.onDelete?.(); }
         catch { setStatus('Could not delete this Blitz. Your saved results have not changed.'); }

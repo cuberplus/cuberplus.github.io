@@ -15,8 +15,10 @@ const unsubscribe = jest.fn();
 jest.doMock('../../timer/src/Components/CubeView', () => ({ CubeView: ({ ready }: { ready?: () => void }) => { signalReady = ready; return null; } }));
 jest.doMock('../../shared/cube/connection', () => ({ cubeConnection: { onEvent: (listener: typeof receive) => { receive = listener; return unsubscribe; } } }));
 let OrientationFlashcards: (typeof import('../../src/trainer/OrientationFlashcards'))["OrientationFlashcards"];
+let OrientationDrillImage: (typeof import('../../src/trainer/OrientationDrillImage'))['OrientationDrillImage'];
 beforeAll(async () => {
   ({ OrientationFlashcards } = jest.requireActual<typeof import('../../src/trainer/OrientationFlashcards')>('../../src/trainer/OrientationFlashcards'));
+  ({ OrientationDrillImage } = jest.requireActual<typeof import('../../src/trainer/OrientationDrillImage')>('../../src/trainer/OrientationDrillImage'));
 });
 let cube: Awaited<ReturnType<typeof loadCube>>;
 let facelets: ReturnType<typeof cube.facelets>;
@@ -47,6 +49,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); jest.useRealTimers(); });
 const show = () => render(createElement(OrientationFlashcards, { cube, back: () => {} }));
 const cells = (table: HTMLElement, column: number) => Array.from(table.querySelectorAll('tbody tr'), row => row.children[column].textContent);
+
+test('the drill preview matches case diagrams, colors only centers and the front-right edge, and stays stable', () => {
+  const view = render(createElement(OrientationDrillImage));
+  const preview = view.container.querySelector('.trainer-orientation-preview')!;
+  const image = preview.querySelector('svg')!;
+  expect(image.classList.contains('database-case-image')).toBe(true);
+  expect(image.querySelectorAll('polygon')).toHaveLength(27);
+  expect(image.querySelector('[data-mirrored-face]')).toBeNull();
+  const colored = Array.from(image.querySelectorAll('polygon'))
+    .filter(sticker => sticker.getAttribute('fill') !== '#697384')
+    .map(sticker => Number(sticker.getAttribute('data-facelet')));
+  expect(colored.sort((a, b) => a - b)).toEqual([4, 13, 22, ...locations.EDGES[8]].sort((a, b) => a - b));
+  expect(preview.getAttribute('aria-hidden')).toBe('true');
+  const initial = image.outerHTML;
+  view.rerender(createElement(OrientationDrillImage));
+  expect(preview.querySelector('svg')!.outerHTML).toBe(initial);
+  expect(JSON.parse(localStorage.getItem(ORIENTATION_ATTEMPTS)!)).toEqual(attempts);
+});
 
 test('statistics and recent answers are expanded cards with a sortable control for every data column', async () => {
   const view = show();

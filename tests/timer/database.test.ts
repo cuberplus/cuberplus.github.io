@@ -6,6 +6,7 @@ import { applyMoves, FACES, inverseMoves, parseAlgorithm, solvedCube, stickers }
 import caseImages from '../../src/database/caseImages.json';
 import { validateUserAlgorithm } from '../../timer/src/Analysis/favoriteAlgorithms';
 import { algorithmMatcher } from '../../timer/src/Analysis/algorithmMatching';
+import { isAdvancedCategory } from '../../src/database/advanced';
 
 let cube: Cube;
 let images: ReturnType<typeof illustrateCases>;
@@ -36,7 +37,7 @@ test('database retains every recognized case and includes all advanced F2L varia
     expect(algorithms.filter(entry => entry.category === category).map(entry => entry.id).sort()).toEqual([...CASE_IDS[category]].sort());
   }
   for (const entry of algorithms) {
-    expect(entry.options.length).toBeGreaterThanOrEqual(['OF2L', 'Patterns'].includes(entry.category) ? 1 : 2);
+    expect(entry.options.length).toBeGreaterThanOrEqual(isAdvancedCategory(entry.category) || ['OF2L', 'Patterns'].includes(entry.category) ? 1 : 2);
     expect(new Set(entry.options).size).toBe(entry.options.length);
     if (entry.featured) expect(entry.options.slice(0, 3)).toEqual(entry.featured);
     else expect(entry.options[0]).toBe(entry.algorithm);

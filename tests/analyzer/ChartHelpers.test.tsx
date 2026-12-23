@@ -102,7 +102,8 @@ describe('createOptions - bar charts', () => {
     test('rotates crowded x tick labels rather than dropping the axis', () => {
         const options = createOptions(ChartType.Bar, 'Case', 'Seconds', false);
         expect(options.scales!["x"].ticks!.autoSkip).toBe(true);
-        expect(options.scales!["x"].ticks!.maxRotation).toBe(45);
+        expect(options.scales!["x"].ticks!.maxRotation).toBe(55);
+        expect(options.scales!["x"].ticks!.minRotation).toBe(55);
     });
 
     test('switches the y axis to logarithmic when requested', () => {
@@ -151,7 +152,8 @@ describe('createOptions - dark theme', () => {
 
     test('preserves existing bar tick settings while recoloring', () => {
         const options = createOptions(ChartType.Bar, 'x', 'y', false, true, false, true);
-        expect(options.scales!["x"].ticks!.maxRotation).toBe(45);
+        expect(options.scales!["x"].ticks!.maxRotation).toBe(55);
+        expect(options.scales!["x"].ticks!.minRotation).toBe(55);
         expect(options.scales!["x"].ticks!.color).toBe(DARK_AXIS_COLORS.label);
         expect(options.scales!["x"].stacked).toBe(true);
     });
@@ -159,6 +161,6 @@ describe('createOptions - dark theme', () => {
     test('leaves axes untouched in light mode', () => {
         const options = createOptions(ChartType.Line, 'x', 'y', false, true, false, false);
         expect(options.scales!["x"].grid).toBeUndefined();
-        expect(options.scales!["x"].ticks).toBeUndefined();
+        expect(options.scales!["x"].ticks?.color).toBeUndefined();
     });
 });

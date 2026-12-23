@@ -1,15 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useContext, type ReactNode } from 'react';
 import ShareDialog from '../../src/sharing/ShareDialog';
 import { ShareButton } from '../../src/sharing/ShareButton';
 import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
 import SharedPage from '../../src/sharing/SharedPage';
-import { PageLocation } from '@cuberplus/navigation';
-import { connectSharing, publishShare, readShare, deleteShare } from '../../src/sharing/drive';
+import { PageLocation, SettingsContext } from '@cuberplus/navigation';
+import { connectSharing, publishShare, publishText, readShare, deleteShare } from '../../src/sharing/drive';
+import { ShareResult } from '../../src/trainer/ShareResult';
 import type { Snapshot } from '../../src/sharing/snapshot';
 
 jest.mock('../../src/cloud/providers', () => ({ prepareProvider: async () => {} }));
 jest.mock('../../src/sharing/drive', () => ({
-  sharingConfigured: () => true, connectSharing: jest.fn(), publishShare: jest.fn(), deleteShare: jest.fn(), readShare: jest.fn(),
+  sharingConfigured: () => true, connectSharing: jest.fn(), publishShare: jest.fn(), publishText: jest.fn(), deleteShare: jest.fn(), readShare: jest.fn(),
   shareUrl: () => 'https://cuberplus.com/share/?id=public-file',
 }));
 jest.mock('../../timer/src/Core/puzzle', () => ({ loadCube: async () => ({}) }));
@@ -25,19 +27,25 @@ const snapshot: Snapshot = {
     id: 'shared-1', scramble: 'R', createdAt: '2026-01-01T00:00:00.000Z', duration: 12000, moves: [],
   } }],
 };
+function UploadSettings({ children }: { children: ReactNode }) {
+  const settings = useContext(SettingsContext);
+  return <SettingsContext.Provider value={{ ...settings, sharingMode: 'upload' }}>{children}</SettingsContext.Provider>;
+}
+const renderUpload = (children: ReactNode) => render(<UploadSettings>{children}</UploadSettings>);
 beforeEach(() => {
   jest.clearAllMocks(); localStorage.clear();
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
   jest.mocked(connectSharing).mockResolvedValue(undefined);
   jest.mocked(publishShare).mockResolvedValue({ id: 'public-file', name: 'Snapshot' });
+  jest.mocked(publishText).mockResolvedValue({ id: 'text-file', name: 'Result' });
   jest.mocked(deleteShare).mockResolvedValue(undefined);
   jest.mocked(readShare).mockResolvedValue(snapshot);
 });
 afterEach(cleanup);
 test('Share PB opens sharing outside the notification stack and closing restores the notification', async () => {
   const load = jest.fn(async () => snapshot);
-  render(<NotificationsProvider><Notifications><Notification label="Personal best" dismissLabel="Dismiss personal best" dismiss={() => {}}>
+  renderUpload(<NotificationsProvider><Notifications><Notification label="Personal best" dismissLabel="Dismiss personal best" dismiss={() => {}}>
     <ShareButton label="Share PB" load={load} />
   </Notification></Notifications></NotificationsProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Share PB' }));
@@ -55,7 +63,7 @@ test('Share PB opens sharing outside the notification stack and closing restores
 });
 test('opening sharing prepares a snapshot but requires explicit publishing, exposes copy fallback and revocation', async () => {
   const close = jest.fn();
-  render(<ShareDialog load={async () => snapshot} close={close} />);
+  renderUpload(<ShareDialog load={async () => snapshot} close={close} />);
   await screen.findByText('1 solve selected');
   expect(connectSharing).not.toHaveBeenCalled(); expect(publishShare).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Publish to my Google Drive' }));
@@ -72,13 +80,45 @@ test('opening sharing prepares a snapshot but requires explicit publishing, expo
 });
 test('publishing failures show an actionable error and permit retry without returning a link', async () => {
   jest.mocked(publishShare).mockRejectedValueOnce(new Error('Drive sharing denied.'));
-  render(<ShareDialog load={async () => snapshot} close={() => {}} />);
+  renderUpload(<ShareDialog load={async () => snapshot} close={() => {}} />);
   await screen.findByText('1 solve selected');
   fireEvent.click(screen.getByRole('button', { name: 'Publish to my Google Drive' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Drive sharing denied.');
   expect(screen.queryByLabelText('Public snapshot link')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Publish to my Google Drive' }));
   await screen.findByLabelText('Public snapshot link');
+});
+test('text sharing keeps Ao1000 concise, preserves the result, and never starts Google authentication', async () => {
+  render(<ShareDialog load={async () => ({ ...snapshot, rows: Array.from({ length: 1000 }, (_, index) => ({ ...snapshot.rows[0], number: index + 1 })) })} close={() => {}} />);
+  await screen.findByText('1000 solves selected');
+  const text = (screen.getByLabelText('Result to share') as HTMLTextAreaElement).value;
+  expect(text).toContain('Ao1000: 12.00');
+  expect(text).toContain('https://cuberplus.com');
+  expect(text).toContain('more solves');
+  expect(text.length).toBeLessThanOrEqual(1800);
+  fireEvent.click(screen.getByRole('button', { name: 'Copy result' }));
+  expect(screen.getByRole('status').textContent).toBe('Select and copy the result above.');
+  expect(connectSharing).not.toHaveBeenCalled();
+  expect(publishShare).not.toHaveBeenCalled();
+});
+test('Blitz obeys Upload mode and publishes its text result to Google Drive', async () => {
+  renderUpload(<ShareResult run={{ id: 'blitz', date: '2026-12-01', kind: 'PLL', milliseconds: 1000, splits: [{ caseId: 'T', milliseconds: 1000 }] }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
+  const publish = await screen.findByRole('button', { name: 'Publish to my Google Drive' });
+  await waitFor(() => expect(publish.hasAttribute('disabled')).toBe(false));
+  fireEvent.click(publish);
+  const input = await screen.findByLabelText('Public snapshot link') as HTMLInputElement;
+  expect(input.value).toBe('https://drive.google.com/file/d/text-file/view');
+  expect(publishText).toHaveBeenCalledWith(expect.stringContaining('https://cuberplus.com'));
+  expect(publishShare).not.toHaveBeenCalled();
+});
+test('text sharing bypasses recording retrieval and validation', async () => {
+  const load = jest.fn(async () => { throw new Error('Recording is no longer saved locally.'); });
+  render(<ShareButton load={load} text={() => 'CuberPlus Ao1000: 12.00\nhttps://cuberplus.com'} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Share solve' }));
+  await waitFor(() => expect((screen.getByLabelText('Result to share') as HTMLTextAreaElement).value).toContain('Ao1000: 12.00'));
+  expect(load).not.toHaveBeenCalled();
+  expect(connectSharing).not.toHaveBeenCalled();
 });
 test('recipients view averages and read-only replays without connecting, publishing or changing local preferences', async () => {
   localStorage.setItem('selected-session', 'Private session');

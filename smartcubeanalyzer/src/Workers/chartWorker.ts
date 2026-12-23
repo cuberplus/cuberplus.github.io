@@ -140,13 +140,13 @@ export function buildRunningEfficiencyData(
     return { labels, datasets };
 }
 
-export function buildCaseData(solves: Solve[], steps: StepName[], windowSize: number, use4SegmentTiming: boolean) {
+export function buildCaseData(solves: Solve[], steps: StepName[], windowSize: number, use4SegmentTiming: boolean, showConjoinedCases = false) {
     const category = caseCategory(steps);
     if (!category) return { labels: [], datasets: [] };
     type Totals = { label: string; count: number; recognition: number; execution: number; preAuf: number; postAuf: number };
     const totals = new Map<string, Totals>();
     for (const solve of solves.slice(-windowSize)) for (const step of caseSteps(solve, category)) {
-        if (!step.case || step.case === 'Solved') continue;
+        if (!step.case || step.case === 'Solved' || category === StepName.F2L && !showConjoinedCases && step.case.includes(' + ')) continue;
         const row = totals.get(step.case) ?? { label: step.case, count: 0, recognition: 0, execution: 0, preAuf: 0, postAuf: 0 };
         row.count++; row.recognition += step.recognitionTime;
         row.execution += Math.max(0, step.executionTime - step.preAufTime - step.postAufTime);
@@ -172,7 +172,7 @@ export function buildCaseData(solves: Solve[], steps: StepName[], windowSize: nu
     return { labels, datasets };
 }
 
-export function buildAlgorithmPracticeRows(solves: Solve[], steps: StepName[], windowSize: number, precision = 3): AlgoPracticeRow[] {
+export function buildAlgorithmPracticeRows(solves: Solve[], steps: StepName[], windowSize: number, precision = 3, showConjoinedCases = false): AlgoPracticeRow[] {
     const category = caseCategory(steps);
     if (!category) return [];
     const recentSolves = solves.slice(-windowSize), grouped = new Map<string, { time: number; wasted: number; count: number }>();
@@ -182,7 +182,7 @@ export function buildAlgorithmPracticeRows(solves: Solve[], steps: StepName[], w
         grouped.set(step.case, row);
     }
     const caseStats = computeCaseFailureStats(recentSolves, category);
-    return caseStats.map((cs: CaseStats) => {
+    return caseStats.filter(cs => category !== StepName.F2L || showConjoinedCases || !cs.caseName.includes(' + ')).map((cs: CaseStats) => {
         const { time, wasted, count } = grouped.get(cs.caseName)!;
         return {
             case: cs.caseName, total: cs.totalCount, failed: cs.failureCount,
@@ -268,8 +268,8 @@ export function computeAllChartData(input: WorkerInput): ChartDataBundle {
     if (steps.includes(StepName.OLL)) builders.ollCategory = () => paintRolling(buildOllCategoryChart(solves, windowSize, pointsPerGraph));
     if (steps.includes(StepName.PLL)) builders.pllCategory = () => paintRolling(buildPllCategoryChart(solves, windowSize, pointsPerGraph));
     if (caseCategory(steps)) {
-        builders.caseData = () => paint(buildCaseData(solves, steps, windowSize, use4SegmentTiming));
-        builders.algoPracticeRows = () => buildAlgorithmPracticeRows(solves, steps, windowSize, input.precision);
+        builders.caseData = () => paint(buildCaseData(solves, steps, windowSize, use4SegmentTiming, input.showConjoinedCases));
+        builders.algoPracticeRows = () => buildAlgorithmPracticeRows(solves, steps, windowSize, input.precision, input.showConjoinedCases);
     }
 
     if (!cached || cached.records !== input.recordSolves) {

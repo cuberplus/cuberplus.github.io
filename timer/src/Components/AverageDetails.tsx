@@ -4,6 +4,7 @@ import { averageDetails, numberedSolves, solveEndDate, turns } from '../Data/sto
 import { AverageDialog, type AverageRow } from './AverageDialog';
 import { ShareButton } from '../../../src/sharing/ShareButton';
 import { makeSnapshot } from '../../../src/sharing/snapshot';
+import { snapshotText } from '../../../src/sharing/text';
 
 export function averageRows(details: NonNullable<ReturnType<typeof averageDetails>>, history: Solve[]): AverageRow<Solve>[] {
   const numbers = new Map(numberedSolves(history).map(({ solve, number }) => [solve.id, number]));
@@ -17,6 +18,8 @@ export function averageRows(details: NonNullable<ReturnType<typeof averageDetail
 }
 export const averageSnapshot = (details: NonNullable<ReturnType<typeof averageDetails>>, history: Solve[], collection = false) =>
   makeSnapshot(averageRows(details, history), details.time === 'DNF' ? 'DNF' : details.time / 1000, collection ? 'collection' : 'average');
+export const averageText = (details: NonNullable<ReturnType<typeof averageDetails>>, history: Solve[], precision: 2 | 3, collection = false) =>
+  snapshotText({ rows: averageRows(details, history), time: details.time === 'DNF' ? 'DNF' : details.time / 1000, kind: collection ? 'collection' : 'average' }, precision);
 
 export function AverageDetails({ details, history, precision, view, close, title, showDate }: {
   details: NonNullable<ReturnType<typeof averageDetails>>;
@@ -30,5 +33,5 @@ export function AverageDetails({ details, history, precision, view, close, title
   const rows = useMemo(() => averageRows(details, history), [details, history]);
   const time = details.time === 'DNF' ? 'DNF' : details.time / 1000;
   return <AverageDialog rows={rows} time={time} precision={precision} view={view} close={close} title={title} showDate={showDate} metricContext={history}
-    share={<ShareButton label={title ? 'Share solves' : 'Share average'} load={() => makeSnapshot(rows, time, title ? 'collection' : 'average')} />} />;
+    share={<ShareButton label={title ? 'Share solves' : 'Share average'} text={precision => snapshotText({ rows, time, kind: title ? 'collection' : 'average' }, precision)} load={() => makeSnapshot(rows, time, title ? 'collection' : 'average')} />} />;
 }

@@ -4,8 +4,22 @@ import { resolve } from 'node:path';
 import CaseImage, { CategoryImage } from '../../src/database/CaseImage';
 import { algorithms, categories } from '../../src/database/algorithms';
 import { applyMoves, FACES, inverseMoves, parseAlgorithm, solvedCube, stickers } from '../../scrambler/src/cube/cube';
+import { advancedCategories } from '../../src/database/advanced';
+import savedImages from '../../src/database/caseImages.json';
 
 afterEach(cleanup);
+test('advanced category previews depict actual non-solved cases rather than a solved fallback', () => {
+  const container = document.createElement('div');
+  const colors = (name: string) => {
+    container.innerHTML = readFileSync(resolve('public', 'case-images', `${name}.svg`), 'utf8');
+    return [...container.querySelectorAll('rect, polygon')].map(tile => tile.getAttribute('fill'));
+  };
+  for (const category of advancedCategories) {
+    const example = algorithms.find(entry => entry.category === category &&
+      savedImages[`${entry.category}-${entry.id}` as keyof typeof savedImages].facelets !== 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB')!;
+    expect(colors(category)).toEqual(colors(`${category}-${example.id}`));
+  }
+});
 test('every catalog case and collapsed-category preview has a saved SVG', () => {
   expect(readdirSync(resolve('public', 'case-images')).filter(name => /^OF2L-\d+\.svg$/.test(name)).sort()).toEqual(
     algorithms.filter(entry => entry.category === 'OF2L').map(entry => `OF2L-${entry.id}.svg`).sort());

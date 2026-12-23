@@ -185,7 +185,7 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
             p.filterWork?.solveLimit ?? 0, p.filterWork?.sessionFirst ?? false, p.filterWork?.disabled.join(',') ?? '', p.resident ? this.state.section ?? 'Overview' : '',
             p.resident && p.filterWork?.autoWindowSize ? 0 : p.windowSize, p.pointsPerGraph, p.steps.join(','), p.useLogScale,
             p.resident && p.filterWork?.autoBenchmarks ? 0 : p.goodTime, p.resident && p.filterWork?.autoBenchmarks ? 0 : p.badTime,
-            p.methodName, p.use4SegmentTiming, p.chopAverages !== false, p.chopPercentage ?? 5, this._isDark(), this._precision(), (this.context as ChartTheme)?.showMinutes !== false, (this.context as ChartTheme)?.disabledMistakes?.join(',') ?? ''];
+            p.methodName, p.use4SegmentTiming, p.chopAverages !== false, p.chopPercentage ?? 5, this._isDark(), this._precision(), (this.context as ChartTheme)?.showMinutes !== false, (this.context as ChartTheme)?.disabledMistakes?.join(',') ?? '', (this.context as ChartTheme)?.showConjoinedCases === true];
     }
 
     private _propsChanged(): boolean {
@@ -214,6 +214,7 @@ export class ChartPanel extends React.Component<ChartPanelProps, ChartPanelState
             use4SegmentTiming: p.use4SegmentTiming,
             isDark: this._isDark(),
             precision: this._precision(),
+            showConjoinedCases: (this.context as ChartTheme)?.showConjoinedCases === true,
             showMinutes: (this.context as ChartTheme)?.showMinutes, disabledMistakes: (this.context as ChartTheme)?.disabledMistakes,
             chopPercentage: p.chopAverages === false ? 0 : p.chopPercentage ?? 5,
         });

@@ -4,9 +4,9 @@ import type { Cube } from '../../timer/src/Core/puzzle';
 import { CubeView } from '../../timer/src/Components/CubeView';
 import { cubeConnection, useCubeConnection } from '../../shared/cube/connection';
 import { InfoTip } from '../../shared/Components/InfoTip';
-import { categories, type AlgorithmCase } from '../database/algorithms';
-import { caseKeyLabel, caseLabel, caseNumber } from '../database/caseLabels';
-import { getAlgorithms } from '../database/customAlgorithms';
+import type { AlgorithmCase } from '../database/algorithms';
+import { caseKeyLabel, caseLabel } from '../database/caseLabels';
+import CasePicker from '../database/CasePicker';
 import CaseImage from '../database/CaseImage';
 import { DrillCaseImage } from './DrillCaseImage';
 import type { BlitzSettings } from './blitz';
@@ -25,8 +25,8 @@ import { ActionIcon } from '../../shared/Components/ActionIcon';
 import { ShareResult } from './ShareResult';
 
 const seconds = (time: number) => `${formatMilliseconds(time)}s`;
-export function CasePractice({ cube, mode, initialCase, settings, back, fixedCase = false, changeSettings, optionsDialog }: {
-  cube: Cube | null; mode: 'single' | 'custom'; initialCase: string; settings: BlitzSettings; back: () => void; fixedCase?: boolean; changeSettings?: (settings: BlitzSettings) => void; optionsDialog?: RefObject<HTMLDialogElement>;
+export function CasePractice({ cube, mode, initialCase, initialAlgorithm = '', settings, back, fixedCase = false, changeSettings, optionsDialog }: {
+  cube: Cube | null; mode: 'single' | 'custom'; initialCase: string; initialAlgorithm?: string; settings: BlitzSettings; back: () => void; fixedCase?: boolean; changeSettings?: (settings: BlitzSettings) => void; optionsDialog?: RefObject<HTMLDialogElement>;
 }) {
   const localOptions = useRef<HTMLDialogElement>(null), options = optionsDialog ?? localOptions;
   usePageDialog(options, false);
@@ -38,7 +38,7 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
   const generation = useRef<ReturnType<typeof dataTask> | null>(null);
   useEffect(() => () => generation.current?.cancel(), []);
   const id = useId();
-  const [selected, setSelected] = useState(initialCase), [algorithm, setAlgorithm] = useState('own');
+  const [selected, setSelected] = useState(initialCase), [algorithm, setAlgorithm] = useState(() => findTrainingCase(initialCase)?.options.includes(initialAlgorithm) ? initialAlgorithm : 'own');
   const heading = useRef<HTMLHeadingElement>(null);
   const [trainings, setTrainings] = useState<CustomTraining[]>([]), [trainingId, setTrainingId] = useState('');
   const [name, setName] = useState(''), [chosen, setChosen] = useState<string[]>([]), [editing, setEditing] = useState(false);
@@ -199,28 +199,6 @@ export function CasePractice({ cube, mode, initialCase, settings, back, fixedCas
       ]} />
     </section>}
   </section>;
-}
-function CasePicker({ selected, single = false, change }: { selected: string[]; single?: boolean; change: (key: string) => void }) {
-  const name = useId();
-  return <fieldset className="trainer-picker"><legend className="h6">{single ? 'Case' : 'Cases'}</legend>
-    {categories.map(category => <details className="trainer-category" key={category}>
-      <summary><CaseImage category={category} id={category === 'PLL' ? 'T' : '1'} /><span>{category} cases ({selected.filter(key => key.startsWith(`${category}-`)).length} selected)</span></summary>
-      <div className="trainer-case-picker">{getAlgorithms().filter(item => item.category === category)
-        .sort((a, b) => category === 'OF2L' ? Number(caseNumber(a)) - Number(caseNumber(b)) : 0).map(item => {
-        const key = caseKey(item);
-        if (single) return <button key={key} type="button" className="trainer-case-choice trainer-case-card" aria-label={`Practice ${caseLabel(item)}`} onClick={() => change(key)}>
-          <CaseImage category={item.category} id={item.id} /><strong>{caseLabel(item)}</strong>
-        </button>;
-        return <label key={key} htmlFor={`${name}-${key}`} className="trainer-case-choice">
-          <input id={`${name}-${key}`} type="checkbox" name={name} value={key} aria-label={caseLabel(item)}
-            checked={selected.includes(key)} onChange={() => change(key)} />
-          <span className="trainer-case-card"><CaseImage category={item.category} id={item.id} /><strong>{caseLabel(item)}</strong>
-            <svg className="trainer-case-check" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" /><path d="m12 24 8 8 16-17" /></svg>
-          </span>
-        </label>;
-      })}</div>
-    </details>)}
-  </fieldset>;
 }
 function PracticeClock({ practice, changed }: { practice: Practice | null; changed: () => void }) {
   const visible = useContext(PageVisible), [, render] = useReducer((n: number) => n + 1, 0), phase = practice?.phase;

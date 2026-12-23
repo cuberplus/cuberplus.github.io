@@ -75,6 +75,17 @@ try {
     await modal.getByRole('button', { name: 'Close algorithm case' }).click();
     await expect(replay).toBeVisible();
   }
+  const exploreSolve = replay.getByRole('link', { name: 'Explore', exact: true });
+  const explorerQuery = new URL((await exploreSolve.getAttribute('href'))!, base).searchParams;
+  expect(explorerQuery.get('setup')).toBe(await replay.locator('.replay-scramble p').textContent());
+  expect(explorerQuery.get('alg')).toContain('// Cross');
+  expect(explorerQuery.get('alg')).toContain('// PLL');
+  await exploreSolve.click();
+  await expect(page.getByLabel('Setup notation')).toHaveValue(explorerQuery.get('setup')!);
+  await expect(page.getByLabel('Move notation')).toHaveValue(explorerQuery.get('alg')!);
+  await page.getByRole('navigation', { name: 'CuberPlus', exact: true }).getByRole('link', { name: 'Timer', exact: true }).click();
+  await latest.click();
+  await expect(replay).toBeVisible();
   await replay.getByRole('button', { name: 'Close replay' }).click();
   for (const name of ['Dismiss personal best', 'Dismiss daily streak'] as const) {
     const buttons = page.getByRole('button', { name, exact: true });
@@ -214,15 +225,18 @@ try {
       await new Promise(resolve => requestAnimationFrame(resolve));
       const trail = tip.parentElement!.getBoundingClientRect(), box = tip.getBoundingClientRect();
       const expected = parseFloat(tip.style.left) / 100 * trail.width;
+      const covering = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        .find(element => getComputedStyle(element).opacity !== '0');
       samples.push({ expected, painted: box.left + box.width / 2 - trail.left,
-        visible: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === tip });
+        visible: covering === tip, covering: covering ? `${covering.tagName}.${covering.className}` : 'Outside viewport',
+        top: box.top, viewport: innerHeight });
     }
     return samples;
   });
   expect(samples.at(-1)!.expected - samples[0].expected).toBeGreaterThan(5);
   for (const sample of samples) {
     expect(Math.abs(sample.painted - sample.expected)).toBeLessThan(1);
-    expect(sample.visible).toBe(true);
+    expect(sample, JSON.stringify(sample)).toMatchObject({ visible: true });
   }
   await expect(replay.getByRole('slider')).toHaveAttribute('aria-valuenow', '1');
   await replay.getByRole('button', { name: 'Pause', exact: true }).click();

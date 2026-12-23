@@ -6,6 +6,7 @@ import { CasePractice } from '../../src/trainer/CasePractice';
 import type { BlitzRun } from '../../src/trainer/blitz';
 import { PageLocation, PageVisible } from '@cuberplus/navigation';
 import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
+import { findTrainingCase, trainingLink } from '../../src/trainer/cases';
 
 jest.mock('../../src/trainer/blitz', () => ({
   readBlitzRuns: jest.fn(),
@@ -18,6 +19,7 @@ jest.mock('../../timer/src/Analysis/cfop', () => ({}));
 jest.mock('../../timer/src/Components/CubeView', () => ({ CubeView: () => null }));
 jest.mock('../../src/database/CaseImage', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../src/trainer/BlitzCaseImage', () => ({ BlitzCaseImage: () => null }));
+jest.mock('../../src/trainer/OrientationDrillImage', () => ({ OrientationDrillImage: () => null }));
 jest.mock('../../src/trainer/SolutionProgress', () => ({ SolutionProgress: () => null }));
 jest.mock('../../shared/cube/connection', () => ({
   useCubeConnection: jest.fn(() => ({ connection: null, cubes: [], selected: '', battery: null, connecting: false, error: '' })), cubeConnection: { onEvent: jest.fn(() => () => {}) },
@@ -69,6 +71,16 @@ test('mistake deep links open single-case mode and update an already mounted tra
   view.rerender(<PageLocation.Provider value="/trainer/?case=PLL-T"><Trainer /></PageLocation.Provider>);
   expect(await screen.findByRole('heading', { name: /PLL T drill/ })).toBeDefined();
   expect(screen.getByRole('option', { name: 'Use my own solution' })).toBeDefined();
+});
+test('database links preselect the clicked solution and update a mounted drill', async () => {
+  const entry = findTrainingCase('PLL-T')!, alternative = entry.options[1];
+  const view = render(<PageLocation.Provider value={trainingLink('PLL-T', alternative)}><Trainer /></PageLocation.Provider>);
+  await screen.findByRole('heading', { name: /PLL T drill/ });
+  expect(screen.getByLabelText<HTMLSelectElement>('Solution').value).toBe(alternative);
+  view.rerender(<PageLocation.Provider value={trainingLink('PLL-T', entry.options[0])}><Trainer /></PageLocation.Provider>);
+  expect(screen.getByLabelText<HTMLSelectElement>('Solution').value).toBe(entry.options[0]);
+  view.rerender(<PageLocation.Provider value={trainingLink('PLL-T', 'not a saved algorithm')}><Trainer /></PageLocation.Provider>);
+  expect(screen.getByLabelText<HTMLSelectElement>('Solution').value).toBe('own');
 });
 test('single-case entry has no selection and collapsed groups; choosing a case immediately opens its drill', async () => {
   const view = render(<Trainer />);

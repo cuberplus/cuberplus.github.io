@@ -1,10 +1,56 @@
 import { act } from 'react';
+import { webcrypto } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NotificationsProvider } from '../../shared/Components/Notifications';
 import { DeveloperOptions } from '../../src/developer/DeveloperOptions';
 import { developerChanged, isLocalHost, simulationEnabled, simulationKey } from '../../src/developer/local';
+import { BREAK_ACTIVE, BREAK_CHANGED, BREAK_SETTINGS, breakDefaults, readTimerBreak } from '../../timer/src/Core/breakReminder';
+import { waterBreakPreviewCase } from '../../src/developer/waterBreakPreview';
 
-afterEach(() => { cleanup(); sessionStorage.clear(); });
+beforeAll(() => Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => webcrypto.randomUUID() }));
+afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.removeItem(BREAK_ACTIVE); localStorage.removeItem(BREAK_SETTINGS); });
+
+test('developer water breaks start immediately for the default duration and can be forced off without changing reminder rules', () => {
+  const settings = JSON.stringify({ ...breakDefaults, enabled: true, minutes: 9 });
+  localStorage.setItem(BREAK_SETTINGS, settings);
+  const changed = jest.fn(); window.addEventListener(BREAK_CHANGED, changed);
+  render(<DeveloperOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  const show = screen.getByRole('button', { name: 'Show water break' });
+  const off = screen.getByRole('button', { name: 'Force off' }) as HTMLButtonElement;
+  expect(off.disabled).toBe(true);
+  const before = Date.now();
+  fireEvent.click(show);
+  expect(off.disabled).toBe(false);
+  const active = readTimerBreak()!;
+  expect(waterBreakPreviewCase(active)?.id).toBe('Gc');
+  expect(active.until).toBeGreaterThanOrEqual(before + breakDefaults.minutes * 60000);
+  expect(active.until).toBeLessThanOrEqual(Date.now() + breakDefaults.minutes * 60000);
+  expect(localStorage.getItem(BREAK_SETTINGS)).toBe(settings);
+  fireEvent.click(off);
+  expect(off.disabled).toBe(true);
+  expect(readTimerBreak()).toBeNull();
+  expect(localStorage.getItem(BREAK_ACTIVE)).toBeNull();
+  expect(localStorage.getItem(BREAK_SETTINGS)).toBe(settings);
+  expect(changed).toHaveBeenCalledTimes(2);
+  window.removeEventListener(BREAK_CHANGED, changed);
+});
+
+test('developer water-break buttons follow expiration and external dismissal', () => {
+  jest.useFakeTimers();
+  try {
+    render(<DeveloperOptions />);
+    fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+    const show = screen.getByRole('button', { name: 'Show water break' });
+    const off = screen.getByRole('button', { name: 'Force off' }) as HTMLButtonElement;
+    fireEvent.click(show);
+    act(() => jest.advanceTimersByTime(breakDefaults.minutes * 60000));
+    expect(off.disabled).toBe(true);
+    fireEvent.click(show);
+    act(() => { localStorage.removeItem(BREAK_ACTIVE); window.dispatchEvent(new Event(BREAK_CHANGED)); });
+    expect(off.disabled).toBe(true);
+  } finally { jest.useRealTimers(); }
+});
 
 test('developer tools recognize only exact loopback hosts', () => {
   for (const host of ['localhost', '127.0.0.1', '[::1]']) expect(isLocalHost(host)).toBe(true);

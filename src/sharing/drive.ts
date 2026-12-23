@@ -184,3 +184,20 @@ export function publishShare(snapshot: Snapshot): Promise<PublishedShare> {
   publishing = result.then(() => {}, () => {});
   return result;
 }
+
+export async function publishText(text: string): Promise<PublishedShare> {
+  if (!text.trim() || new Blob([text]).size > MAX_SHARE_BYTES) throw new Error('Invalid shared result.');
+  const file = await (await authorized(api, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: `CuberPlus result ${new Date().toISOString()}.txt`, mimeType: 'text/plain', appProperties: { cuberplusShare: 'v1' } }),
+  })).json() as PublishedShare;
+  try {
+    await authorized(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(file.id)}?uploadType=media`,
+      { method: 'PATCH', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
+    await authorized(`${api}/${encodeURIComponent(file.id)}/permissions`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'anyone', role: 'reader', allowFileDiscovery: false }) });
+    return await (await authorized(`${api}/${encodeURIComponent(file.id)}?fields=id,name,resourceKey`)).json() as PublishedShare;
+  } catch (failure) {
+    await deleteShare(file.id);
+    throw failure;
+  }
+}

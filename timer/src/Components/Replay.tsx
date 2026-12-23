@@ -20,11 +20,13 @@ import { solvePairChoices, stepPieces } from '../Analysis/f2lSuggestions';
 import { TOOLTIPS } from '../../../shared/tooltips';
 import { ShareButton } from '../../../src/sharing/ShareButton';
 import { singleSnapshot } from '../../../src/sharing/snapshot';
+import { singleText } from '../../../src/sharing/text';
 import { ActionIcon } from '../../../shared/Components/ActionIcon';
 import { useSolveMetrics } from '../../../shared/statistics/useSolveMetrics';
 import { hasCurrentFluency } from '../../../shared/statistics/fluency';
 import { FluencyBreakdown } from './FluencyBreakdown';
 import { dataTask } from '../../../shared/workers/dataClient';
+import { replayExplorerURL } from '../Analysis/replayExplorer';
 
 export function Replay({ cube, solve, history, close, change, remove, retry, retryDisabled = false, readOnly = false, canShare = true, precision = 2, saveError, localHistory = false }: { cube: Cube; solve: Solve; history?: Solve[] | (() => Promise<Solve[]>); close: () => void; change?: (solve: Solve) => void; remove?: (solve: Solve) => Promise<void>; retry?: (solve: Solve) => void; retryDisabled?: boolean; readOnly?: boolean; canShare?: boolean; precision?: 2 | 3; saveError?: string; localHistory?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -113,6 +115,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
       const caseKeys = (name === 'PLL' || name === 'OLL' || name.startsWith('F2L Slot')) ?
         databaseCaseKeys(caseSet, caseName ?? '').filter(key => algorithms.some(entry => `${entry.category}-${entry.id}` === key)) : [];
       return {
+        start, end,
         name: name.replace('Slot', 'Pair'),
         pair: step > 0 && step < 5 ? f2lPair(pairs[step - 1], cross) : '',
         case: !caseName ? '' : caseName === 'Solved' ? 'Solved' : caseSet === 'PLL' ? `${caseName} perm` : caseKeyLabel(key),
@@ -123,6 +126,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
       };
     });
   }, [ends, cases, solve, cube, rotation, pairs, cross]);
+  const explorerURL = useMemo(() => replayExplorerURL(solve, steps, cube, rotation), [solve, steps, cube, rotation]);
   useEffect(() => {
     const pause = () => { if (document.hidden) setPlaying(false); };
     document.addEventListener('visibilitychange', pause);
@@ -225,8 +229,15 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
     </div></details><InfoTip>{TOOLTIPS.replay.reanalysis}</InfoTip></div>}
     {analysisError && <p role="alert" className="alert alert-warning">{analysisError}</p>}
     {caseKey && <CaseModal caseKey={caseKey} close={() => setCaseKey('')} />}
-    {(canShare || !readOnly) && <div className="replay-actions" role="group" aria-label="Solve penalties and deletion">
-      {canShare && <ShareButton label="Share" load={() => singleSnapshot(solve)} disabled={deleting || solve.status === 'active'} />}
+    <div className="replay-actions" role="group" aria-label="Solve penalties and deletion">
+      <div className="d-flex gap-2 align-items-center">
+        {canShare && <ShareButton label="Share" text={precision => singleText(solve, precision)} load={() => singleSnapshot(solve)} disabled={deleting || solve.status === 'active'} />}
+        <a className={`btn btn-outline-primary${deleting ? ' disabled' : ''}`} href={explorerURL}
+          aria-disabled={deleting || undefined} tabIndex={deleting ? -1 : undefined}
+          onClick={event => { if (deleting) event.preventDefault(); else dismiss(); }}>Explore</a>
+        <InfoTip>Open Explorer with this scramble as Setup and your recorded solution as Moves,
+          including the initial replay rotation and grouped by step with step and case comments.</InfoTip>
+      </div>
       {!readOnly && <div className="replay-edit-actions">
       {change && <>
         <button className={`btn ${getPenaltyReasons(solve).includes('manual') ? 'btn-warning' : 'btn-outline-warning'}`}
@@ -238,7 +249,7 @@ export function Replay({ cube, solve, history, close, change, remove, retry, ret
       </>}
       <button className="btn btn-outline-danger" disabled={deleting} onClick={removeSolve}><ActionIcon action="delete" />{deleting ? 'Deleting...' : 'Delete'}</button>
       </div>}
-    </div>}
+    </div>
     <div className="replay-disclosure-row replay-recording"><details className="replay-disclosure"><summary>Recording details</summary>
     <div className="d-grid gap-2 small text-secondary text-break mt-3">
       <span aria-label="Inspection time">Inspection: {solve.inspection === undefined ? 'Not recorded' : `${formatTime(solve.inspection, precision)}s`}</span>

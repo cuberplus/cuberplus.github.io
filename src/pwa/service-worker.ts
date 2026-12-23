@@ -6,7 +6,7 @@ declare const __PRECACHE__: string[];
 const CACHE = 'cuberplus-__CACHE_VERSION__';
 const PRECACHE = __PRECACHE__;
 const PRECACHED = new Set(PRECACHE);
-const page = /^\/(?:(?:timer|analyzer|smartcubeanalyzer|scrambler|database|trainer|options)\/?)?(?:index\.html)?$/;
+const page = /^\/(?:(?:timer|analyzer|smartcubeanalyzer|scrambler|database|explorer|trainer|options)\/?)?(?:index\.html)?$/;
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(async cache => {
     await cache.addAll(PRECACHE.filter(file => !file.startsWith('/case-images/')));

@@ -180,7 +180,7 @@ try {
     }
     if (name === 'Scrambler') await expect(offline.getByRole('button', { name: 'Print sheet' })).toBeEnabled({ timeout: 120000 });
     if (name === 'Database') {
-      await offline.locator('.database-group').first().locator('summary').click();
+      await offline.locator('.database-group').first().locator('.database-group-toggle').click();
       await offline.locator('.database-property > summary').first().click();
       await expect(offline.getByRole('img', { name: 'F2L 1 case', exact: true })).toBeVisible();
     }
