@@ -14,6 +14,34 @@ import { spawnSync } from 'node:child_process';
 import { mergeWorkerSolutions } from '../../scripts/algorithm-generation-workers.mts';
 import type { GeneratedAlgorithms } from '../../src/database/advanced';
 
+interface PublishingGit {
+  exec(...args: string[]): Promise<PublishingGit>;
+  rm(files: string | string[]): Promise<PublishingGit>;
+}
+const PublishingGit = createRequire(import.meta.url)('gh-pages/lib/git.js') as new () => PublishingGit;
+
+test('publishing removes complete asset lists in Windows-safe batches', async () => {
+  const git = new PublishingGit(), calls: string[][] = [];
+  git.exec = async (...args: string[]) => { calls.push(args); return git; };
+  const files = Array.from({ length: 5000 }, (_, index) => `assets/case ${index}-long-generated-preview.svg`);
+  assert.equal(await git.rm(files), git);
+  assert.ok(calls.length > 1);
+  assert.deepEqual(calls.flatMap(args => args.slice(5)), files);
+  for (const args of calls) {
+    assert.deepEqual(args.slice(0, 5), ['rm', '--ignore-unmatch', '-r', '-f', '--']);
+    assert.ok(JSON.stringify(args).length < 32767);
+  }
+});
+
+test('publishing stops cleanup immediately if a git removal batch fails', async () => {
+  const git = new PublishingGit();
+  let calls = 0;
+  git.exec = async () => { if (++calls === 2) throw new Error('Git removal failed'); return git; };
+  const files = Array.from({ length: 5000 }, (_, index) => `assets/case-${index}-long-generated-preview.svg`);
+  await assert.rejects(git.rm(files), /Git removal failed/);
+  assert.equal(calls, 2);
+});
+
 test('parallel publication merges only assigned cases and preserves the other workers progress', () => {
   const saved: Record<string, GeneratedAlgorithms> = { 'WV-1': { shortest: 'R' }, 'WV-2': { ruPreferred: 'U' } };
   const incoming: Record<string, GeneratedAlgorithms> = { 'WV-1': { shortest: 'F', provisional: { shortest: true } }, 'WV-2': {} };

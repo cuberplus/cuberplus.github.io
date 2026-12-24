@@ -1,0 +1,26 @@
+diff --git a/node_modules/gh-pages/lib/git.js b/node_modules/gh-pages/lib/git.js
+--- a/node_modules/gh-pages/lib/git.js
++++ b/node_modules/gh-pages/lib/git.js
+@@ -142,6 +142,21 @@
+ Git.prototype.rm = function (files) {
+   if (!Array.isArray(files)) {
+     files = [files];
+   }
+-  return this.exec('rm', '--ignore-unmatch', '-r', '-f', '--', ...files);
++  let pending = Promise.resolve(this);
++  let length = 0;
++  /** @type {string[]} */
++  let batch = [];
++  for (const file of files) {
++    const size = file.length * 2 + 3;
++    if (batch.length && length + size > 16000) {
++      const current = batch;
++      pending = pending.then(() => this.exec('rm', '--ignore-unmatch', '-r', '-f', '--', ...current));
++      batch = [];
++      length = 0;
++    }
++    batch.push(file);
++    length += size;
++  }
++  return pending.then(() => this.exec('rm', '--ignore-unmatch', '-r', '-f', '--', ...batch));
+ };
