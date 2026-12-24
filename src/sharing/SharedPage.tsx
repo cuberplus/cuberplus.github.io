@@ -5,7 +5,7 @@ import { Replay } from '../../timer/src/Components/Replay';
 import { AverageDialog } from '../../timer/src/Components/AverageDialog';
 import { solveEndDate } from '../../timer/src/Core/solveDate';
 import { readShare } from './drive';
-import type { Snapshot } from './snapshot';
+import { snapshotTitle, type Snapshot } from './snapshot';
 import type { Solve } from '../../timer/src/Core/engine';
 import '../../timer/src/CSS/AverageDialog.css';
 
@@ -26,7 +26,7 @@ export default function SharedPage() {
   const snapshot = data?.snapshot;
   const close = () => { history.pushState(null, '', '/timer/'); window.dispatchEvent(new PopStateEvent('popstate')); };
   return <div className="cuberplus-page"><header className="cuberplus-header"><Navigation current="share" /></header>
-    <main className="container py-4"><h1 className="visually-hidden">Shared {snapshot?.kind === 'solve' ? 'solve' : snapshot?.kind === 'average' ? 'average' : 'solves'}</h1>
+    <main className="container py-4"><h1 className="visually-hidden">{snapshot ? snapshotTitle(snapshot) : 'Shared solves'}</h1>
       {!data && !error && <p role="status">Loading shared snapshot...</p>}
       {error && <p role="alert">{error}</p>}
       {snapshot && <>

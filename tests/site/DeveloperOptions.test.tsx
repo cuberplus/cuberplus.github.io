@@ -6,8 +6,24 @@ import { DeveloperOptions } from '../../src/developer/DeveloperOptions';
 import { developerChanged, isLocalHost, simulationEnabled, simulationKey } from '../../src/developer/local';
 import { BREAK_ACTIVE, BREAK_CHANGED, BREAK_SETTINGS, breakDefaults, readTimerBreak } from '../../timer/src/Core/breakReminder';
 import { waterBreakPreviewCase } from '../../src/developer/waterBreakPreview';
+import { deleteBackupSession, loadBackupOverview, restoreBackupSession } from '../../src/cloud/management';
+import { backupNow, connectCloud, disconnectCloud, restoreNow } from '../../src/cloud/backup';
+import { connectSharing, deleteShare, deleteShareAndSolves, deleteSharedData, disconnectSharing, listShares } from '../../src/sharing/drive';
 
-beforeAll(() => Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => webcrypto.randomUUID() }));
+jest.mock('../../src/cloud/management', () => ({ loadBackupOverview: jest.fn(), deleteBackupSession: jest.fn(), restoreBackupSession: jest.fn() }));
+jest.mock('../../src/cloud/backup', () => ({
+  ...jest.requireActual('../../src/cloud/backup'), backupNow: jest.fn(), restoreNow: jest.fn(), connectCloud: jest.fn(), disconnectCloud: jest.fn(),
+}));
+jest.mock('../../src/sharing/drive', () => ({
+  ...jest.requireActual('../../src/sharing/drive'), connectSharing: jest.fn(), disconnectSharing: jest.fn(),
+  listShares: jest.fn(), deleteShare: jest.fn(), deleteShareAndSolves: jest.fn(), deleteSharedData: jest.fn(),
+}));
+beforeAll(() => {
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => webcrypto.randomUUID() });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
+});
+beforeEach(() => jest.clearAllMocks());
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.removeItem(BREAK_ACTIVE); localStorage.removeItem(BREAK_SETTINGS); });
 
 test('developer water breaks start immediately for the default duration and can be forced off without changing reminder rules', () => {
@@ -61,6 +77,70 @@ test('unfinished-solve highlights are not a developer-only option', () => {
   render(<DeveloperOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
   expect(screen.queryByRole('checkbox', { name: 'Highlight solves that end unsolved' })).toBeNull();
+});
+test('developer controls are grouped by purpose with preview states in workflow order', () => {
+  render(<DeveloperOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  const tools = screen.getByRole('group', { name: 'Timer tools' });
+  expect(within(tools).getByRole('checkbox', { name: 'Enable simulated cube' })).toBeDefined();
+  expect(within(tools).getByRole('checkbox', { name: 'Enable JSON backup controls' })).toBeDefined();
+  const timer = screen.getByRole('group', { name: 'Timer notifications' });
+  expect(within(timer).getByRole('button', { name: 'Preview PB' })).toBeDefined();
+  expect(within(timer).getByRole('group', { name: 'Water-break notification' })).toBeDefined();
+  const managers = screen.getByRole('group', { name: 'Management dialogs' });
+  expect(within(managers).getByRole('button', { name: 'Preview Manage Backups' })).toBeDefined();
+  expect(within(managers).getByRole('button', { name: 'Preview Manage Shared Solves' })).toBeDefined();
+  const previewLabels = (name: string) => within(screen.getByRole('group', { name }))
+    .getAllByRole('button', { name: /^Preview/ }).filter(button => !button.classList.contains('info-tip')).map(button => button.textContent);
+  expect(previewLabels('Cloud backup notifications')).toEqual(['Preview backup in progress', 'Preview completed backup', 'Preview backup failure']);
+  expect(previewLabels('Import notifications')).toEqual(['Preview import in progress', 'Preview import saving', 'Preview completed import']);
+  expect(previewLabels('CSV export notifications')).toEqual(['Preview CSV export in progress', 'Preview completed CSV export']);
+});
+test('backup-management preview supports simulated deletion and resets without touching real backups or local storage', async () => {
+  const saved = { ...localStorage };
+  render(<DeveloperOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  const open = screen.getByRole('button', { name: 'Preview Manage Backups' });
+  fireEvent.click(open);
+  const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
+  await within(manager).findByRole('heading', { name: 'Daily practice' });
+  expect(within(manager).getByText('Simulated data')).toBeDefined();
+  fireEvent.click(within(manager).getByRole('button', { name: 'Delete Daily practice' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete Daily practice?' });
+  fireEvent.click(within(confirmation).getByRole('radio', { name: 'Both' }));
+  await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete' })); });
+  expect(within(manager).queryByRole('heading', { name: 'Daily practice' })).toBeNull();
+  await act(async () => { fireEvent.click(within(manager).getByRole('button', { name: 'Back up now' })); });
+  await act(async () => { fireEvent.click(within(manager).getByRole('button', { name: 'Refresh' })); });
+  expect(within(manager).queryByRole('heading', { name: 'Daily practice' })).toBeNull();
+  fireEvent.click(within(manager).getByRole('button', { name: 'Close manage backups' }));
+  fireEvent.click(open);
+  await screen.findByRole('heading', { name: 'Daily practice' });
+  expect({ ...localStorage }).toEqual(saved);
+  for (const operation of [loadBackupOverview, deleteBackupSession, restoreBackupSession, backupNow, restoreNow, connectCloud, disconnectCloud])
+    expect(operation).not.toHaveBeenCalled();
+});
+test('shared-management preview revokes and clears only sample cards without Google sign-in', async () => {
+  const saved = { ...localStorage };
+  render(<DeveloperOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview Manage Shared Solves' }));
+  const manager = await screen.findByRole('dialog', { name: 'Shared solves and averages' });
+  await within(manager).findByRole('heading', { name: 'Ao1000 - 12.234' });
+  expect(within(manager).getByText('Simulated data')).toBeDefined();
+  expect(within(manager).getAllByRole('link').every(link => link.classList.contains('btn') && link.getAttribute('href')?.startsWith('about:blank#'))).toBe(true);
+  fireEvent.click(within(manager).getByRole('button', { name: /^Revoke link for Ao1000/ }));
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Revoke shared link?' })).getByRole('button', { name: 'Revoke link' })); });
+  expect(within(manager).queryByRole('heading', { name: 'Ao1000 - 12.234' })).toBeNull();
+  fireEvent.click(within(manager).getByRole('button', { name: /^Remove link and solve for Single/ }));
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Remove link and solve?' })).getByRole('button', { name: 'Remove link and solve' })); });
+  expect(within(manager).queryByRole('heading', { name: 'Single - 10.345' })).toBeNull();
+  fireEvent.click(within(manager).getByRole('button', { name: 'Delete all shared data' }));
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete all shared data?' })).getByRole('button', { name: 'Delete all shared data' })); });
+  await act(async () => { fireEvent.click(within(manager).getByRole('button', { name: 'Refresh' })); });
+  expect(within(manager).getByText('No published snapshots in this account.')).toBeDefined();
+  expect({ ...localStorage }).toEqual(saved);
+  for (const operation of [connectSharing, disconnectSharing, listShares, deleteShare, deleteShareAndSolves, deleteSharedData]) expect(operation).not.toHaveBeenCalled();
 });
 
 test('CSV export previews include working progress and a repeat download', async () => {

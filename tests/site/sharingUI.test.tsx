@@ -5,13 +5,15 @@ import { ShareButton } from '../../src/sharing/ShareButton';
 import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
 import SharedPage from '../../src/sharing/SharedPage';
 import { PageLocation, SettingsContext } from '@cuberplus/navigation';
-import { connectSharing, publishShare, publishText, readShare, deleteShare } from '../../src/sharing/drive';
+import { connectSharing, publishShare, publishText, readShare, deleteShare, deleteShareAndSolves, listShares, deleteSharedData } from '../../src/sharing/drive';
+import { SharedOptions } from '../../src/sharing/SharedOptions';
 import { ShareResult } from '../../src/trainer/ShareResult';
 import type { Snapshot } from '../../src/sharing/snapshot';
 
 jest.mock('../../src/cloud/providers', () => ({ prepareProvider: async () => {} }));
 jest.mock('../../src/sharing/drive', () => ({
   sharingConfigured: () => true, connectSharing: jest.fn(), publishShare: jest.fn(), publishText: jest.fn(), deleteShare: jest.fn(), readShare: jest.fn(),
+  listShares: jest.fn(), deleteShareAndSolves: jest.fn(), deleteSharedData: jest.fn(), disconnectSharing: jest.fn(),
   shareUrl: () => 'https://cuberplus.com/share/?id=public-file',
 }));
 jest.mock('../../timer/src/Core/puzzle', () => ({ loadCube: async () => ({}) }));
@@ -45,8 +47,78 @@ beforeEach(() => {
   jest.mocked(publishText).mockResolvedValue({ id: 'text-file', name: 'Result' });
   jest.mocked(deleteShare).mockResolvedValue(undefined);
   jest.mocked(readShare).mockResolvedValue(snapshot);
+  jest.mocked(listShares).mockResolvedValue([{ id: 'public-file', name: 'CuberPlus average 2026-12-24T12:00:00.000Z.json', title: 'Ao1000 - 12.234', solveCount: 1000 }]);
+  jest.mocked(deleteShareAndSolves).mockResolvedValue(undefined);
+  jest.mocked(deleteSharedData).mockResolvedValue();
 });
 afterEach(cleanup);
+test('shared solves are managed as modal cards with button-styled navigation and confirmed revocation', async () => {
+  render(<SharedOptions />);
+  expect(screen.queryByRole('link')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Manage Google Drive shared solves' }));
+  const manager = await screen.findByRole('dialog', { name: 'Shared solves and averages' });
+  await within(manager).findByRole('heading', { name: 'Ao1000 - 12.234' });
+  expect(within(manager).getByText(/^1000 solves/)).toBeDefined();
+  expect(within(manager).getByText('public-file')).toBeDefined();
+  expect(within(manager).queryByText(/CuberPlus average/)).toBeNull();
+  const link = within(manager).getByRole('link', { name: /^Open Ao1000/ });
+  expect(link.classList.contains('btn')).toBe(true);
+  expect(link.getAttribute('href')).toBe('https://cuberplus.com/share/?id=public-file');
+  fireEvent.click(within(manager).getByRole('button', { name: /^Copy link for/ }));
+  expect((within(manager).getByLabelText('Share link') as HTMLInputElement).value).toContain('/share/?id=public-file');
+  fireEvent.click(within(manager).getByRole('button', { name: /^Revoke link for/ }));
+  expect(deleteShare).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(deleteShare).not.toHaveBeenCalled();
+  fireEvent.click(within(manager).getByRole('button', { name: /^Revoke link for/ }));
+  const confirmation = screen.getByRole('dialog', { name: 'Revoke shared link?' });
+  await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Revoke link' })); });
+  expect(deleteShare).toHaveBeenCalledWith('public-file');
+  expect(within(manager).queryByRole('link')).toBeNull();
+  expect((within(manager).getByRole('button', { name: 'Delete all shared data' }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(within(manager).getByRole('button', { name: 'Delete all shared data' }));
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete all shared data?' })).getByRole('button', { name: 'Delete all shared data' })); });
+  expect(deleteSharedData).toHaveBeenCalledTimes(1);
+});
+test('remove link and solve is confirmed, retryable, and leaves local solves and private backups alone', async () => {
+  localStorage.setItem('selected-session', 'Keep my local session');
+  jest.mocked(deleteShareAndSolves).mockRejectedValueOnce(new Error('The link was removed, but cleanup must be retried.'));
+  render(<SharedOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Manage Google Drive shared solves' }));
+  const manager = await screen.findByRole('dialog', { name: 'Shared solves and averages' });
+  await within(manager).findByRole('heading', { name: 'Ao1000 - 12.234' });
+  fireEvent.change(within(manager).getByRole('searchbox'), { target: { value: 'Ao1000' } });
+  const remove = within(manager).getByRole('button', { name: /^Remove link and solve for/ });
+  fireEvent.click(remove);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(deleteShareAndSolves).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  const confirmation = screen.getByRole('dialog', { name: 'Remove link and solve?' });
+  await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Remove link and solve' })); });
+  expect(within(confirmation).getByRole('alert').textContent).toContain('cleanup must be retried');
+  expect(within(manager).getByRole('heading', { name: 'Ao1000 - 12.234' })).toBeDefined();
+  await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Remove link and solve' })); });
+  expect(deleteShareAndSolves).toHaveBeenNthCalledWith(2, 'public-file');
+  expect(within(manager).queryByRole('link')).toBeNull();
+  expect(within(manager).getByText(/Link and unused shared solves removed/)).toBeDefined();
+  expect(deleteShare).not.toHaveBeenCalled();
+  expect(deleteSharedData).not.toHaveBeenCalled();
+  expect(localStorage.getItem('selected-session')).toBe('Keep my local session');
+});
+test('shared manager retries failed authentication and opens legacy text results as Drive files', async () => {
+  jest.mocked(connectSharing).mockRejectedValueOnce(new Error('Sign-in cancelled.'));
+  jest.mocked(listShares).mockResolvedValueOnce([{ id: 'text-file', name: 'CuberPlus result 2026-12-24T12:00:00.000Z.txt', resourceKey: 'key' }]);
+  render(<SharedOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Manage Google Drive shared solves' }));
+  const manager = await screen.findByRole('dialog', { name: 'Shared solves and averages' });
+  expect((await within(manager).findByRole('alert')).textContent).toBe('Sign-in cancelled.');
+  fireEvent.click(within(manager).getByRole('button', { name: 'Refresh' }));
+  expect((await within(manager).findByRole('link', { name: /^Open Published result/ })).getAttribute('href'))
+    .toBe('https://drive.google.com/file/d/text-file/view?resourcekey=key');
+  fireEvent.change(within(manager).getByRole('searchbox', { name: 'Search shared solves' }), { target: { value: 'absent' } });
+  expect(within(manager).queryByRole('link')).toBeNull();
+  expect(within(manager).getByText('No matching shares.')).toBeDefined();
+});
 test('Share PB opens sharing outside the notification stack and closing restores the notification', async () => {
   const load = jest.fn(async () => snapshot);
   renderUpload(<NotificationsProvider><Notifications><Notification label="Personal best" dismissLabel="Dismiss personal best" dismiss={() => {}}>
@@ -129,7 +201,7 @@ test('text sharing bypasses recording retrieval and validation', async () => {
 test('recipients view averages and read-only replays without connecting, publishing or changing local preferences', async () => {
   localStorage.setItem('selected-session', 'Private session');
   const view = render(<PageLocation.Provider value="/share/?id=public-file"><SharedPage /></PageLocation.Provider>);
-  await screen.findByRole('heading', { name: 'Shared average' });
+  await screen.findByRole('heading', { name: 'Ao1 - 12.000' });
   expect(readShare).toHaveBeenCalledWith({ id: 'public-file', resourceKey: undefined }, expect.any(AbortSignal));
   expect(await screen.findByRole('heading', { name: /^Ao1:/ })).toBeDefined();
   expect(screen.getByLabelText('Average date').getAttribute('datetime')).toBe('2026-01-01T00:00:12.000Z');

@@ -15,10 +15,10 @@ type Manifest = {
   format: 'cuberplus-share-v2'; catalogs: { id: string; resourceKey?: string }[];
   rows: { solve: string; catalog: number; trimmed: string | null }[];
 };
-type Stored = { id: string; name: string; resourceKey: string; appProperties: Record<string, string>; public: boolean; data: Catalog | Manifest | Snapshot | string };
+type Stored = { id: string; name: string; resourceKey: string; mimeType?: string; appProperties: Record<string, string>; public: boolean; data: Catalog | Manifest | Snapshot | string };
 let drive: typeof import('../../src/sharing/drive'), request: jest.Mock<Promise<Response>, [RequestInfo | URL, RequestInit?]>;
 let files: Map<string, Stored>, sequence: number;
-const json = (value: object, status = 200) => new Response(JSON.stringify(value), { status });
+const json = (value: object, status = 200) => new Response(JSON.stringify(value), { status, headers: { ETag: '"current-revision"' } });
 const fetchURL = (input: RequestInfo | URL) => input instanceof Request ? input.url : input.toString();
 const selection = (first: number, count: number): Snapshot => ({
   format: 'cuberplus-share-v1', kind: count === 1 ? 'solve' : 'average', time: 12,
@@ -49,7 +49,7 @@ beforeEach(() => {
     }
     if (method === 'GET' && url.pathname.endsWith('/files')) {
       const query = url.searchParams.get('q')!;
-      return json({ files: [...files.values()].filter(file => Object.keys(file.appProperties).some(key => query.includes(key))).map(({ id, name, resourceKey }) => ({ id, name, resourceKey })) });
+      return json({ files: [...files.values()].filter(file => Object.keys(file.appProperties).some(key => query.includes(key))).map(({ id, name, resourceKey, mimeType, appProperties }) => ({ id, name, resourceKey, mimeType, appProperties })) });
     }
     const file = files.get(id!);
     if (!file) return json({}, 404);
@@ -84,6 +84,7 @@ test('Blitz results publish as public Drive text files and appear in shared-data
 test('overlapping ao1000 shares store 1001 solves, not 2000, and both resolve their original rows', async () => {
   await drive.connectSharing();
   const first = await drive.publishShare(selection(1, 1000));
+  expect(first.title).toBe('Ao1000 - 12.000');
   const secondSelection = selection(2, 1000); secondSelection.rows[0].trimmed = 'best';
   const second = await drive.publishShare(secondSelection);
   expect(catalogs().map(file => Object.keys((file.data as Catalog).solves).length)).toEqual([1000, 1]);
@@ -101,7 +102,9 @@ test('overlapping ao1000 shares store 1001 solves, not 2000, and both resolve th
 test('repeated and concurrent publications reuse catalog data; edited versions preserve older results', async () => {
   await drive.connectSharing();
   const source = selection(1, 1);
-  const [first] = await Promise.all([drive.publishShare(source), drive.publishShare(source)]);
+  const [first, duplicate] = await Promise.all([drive.publishShare(source), drive.publishShare(source)]);
+  expect(first.id).not.toBe(duplicate.id);
+  expect(drive.shareUrl(first)).not.toBe(drive.shareUrl(duplicate));
   expect(catalogs()).toHaveLength(1);
   const edited = structuredClone(source); edited.rows[0].solve.penalty = 2000; edited.rows[0].time = 14;
   const second = await drive.publishShare(edited);
@@ -114,7 +117,9 @@ test('publishing uses separate file permission and verifies manifests and catalo
   const file = await drive.publishShare(selection(1, 1));
   expect(mockOAuth.mock.calls[0][0].scope).toBe('https://www.googleapis.com/auth/drive.file');
   const creates = request.mock.calls.filter(([url, init]) => fetchURL(url).endsWith('/files') && init?.method === 'POST');
-  expect(creates.map(([, init]) => JSON.parse(init!.body as string).appProperties)).toEqual([{ cuberplusCatalog: 'v1' }, { cuberplusShare: 'v2' }]);
+  expect(creates.map(([, init]) => JSON.parse(init!.body as string).appProperties)).toEqual([{ cuberplusCatalog: 'v1' }, {
+    cuberplusShare: 'v2', cuberplusTitle: 'Single - 12.000', cuberplusCount: '1',
+  }]);
   expect(creates.every(([, init]) => !JSON.parse(init!.body as string).parents)).toBe(true);
   const anonymous = request.mock.calls.filter(([url]) => fetchURL(url).includes('key=public-api-key'));
   expect(anonymous).toHaveLength(2);
@@ -167,4 +172,128 @@ test('management lists links, not catalogs, supports pagination, and explicitly 
   expect(files.size).toBe(0);
   drive.disconnectSharing();
   await expect(drive.deleteShare('one')).rejects.toThrow('expired');
+});
+test('removing a link and solve compacts shared batches without changing remaining results', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 3));
+  const second = await drive.publishShare(selection(2, 2));
+  const before = await drive.readShare(second), original = catalogs()[0].id;
+  files.get(second.id)!.name = 'Renamed.json.txt';
+  await drive.deleteShareAndSolves(first.id);
+  expect(files.has(first.id)).toBe(false);
+  expect(files.has(original)).toBe(false);
+  expect(catalogs()).toHaveLength(1);
+  expect(Object.keys((catalogs()[0].data as Catalog).solves)).toHaveLength(2);
+  expect(await drive.readShare(second)).toEqual(before);
+  const rewrite = request.mock.calls.filter(([url, init]) => fetchURL(url).includes(`/files/${second.id}?uploadType=media`) && init?.method === 'PATCH').at(-1);
+  expect(rewrite?.[1]?.headers).toMatchObject({ 'If-Match': '"current-revision"' });
+});
+test('cleanup also removes older orphaned batches and preserves independent legacy snapshots', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 1));
+  const second = await drive.publishShare(selection(2, 1));
+  const legacy: Stored = { id: 'legacy', name: 'Old.json', resourceKey: 'key', mimeType: 'application/json',
+    appProperties: { cuberplusShare: 'v1' }, public: true, data: selection(3, 1) };
+  files.set(legacy.id, legacy);
+  await drive.deleteShare(first.id);
+  expect(catalogs()).toHaveLength(2);
+  await drive.deleteShareAndSolves(second.id);
+  expect(catalogs()).toHaveLength(0);
+  expect([...files.keys()]).toEqual(['legacy']);
+  expect(await drive.readShare(legacy)).toEqual(legacy.data);
+});
+test('removing one of identical links preserves its recordings and serializes a later publication', async () => {
+  await drive.connectSharing();
+  const source = selection(1, 1);
+  const first = await drive.publishShare(source), second = await drive.publishShare(source);
+  const original = catalogs()[0].id;
+  await drive.deleteShareAndSolves(first.id);
+  expect(catalogs()[0].id).toBe(original);
+  expect(await drive.readShare(second)).toEqual(source);
+  const [, next] = await Promise.all([drive.deleteShareAndSolves(second.id), drive.publishShare(source)]);
+  expect(files.has(original)).toBe(false);
+  expect(catalogs()).toHaveLength(1);
+  expect(await drive.readShare(next)).toEqual(source);
+});
+test('failed compaction leaves remaining links intact and cleanup can be retried after link deletion', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 3)), second = await drive.publishShare(selection(2, 2));
+  const before = await drive.readShare(second), original = catalogs()[0].id;
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation((url, init) => fetchURL(url).includes(`/files/${second.id}?uploadType=media`) && init?.method === 'PATCH'
+    ? Promise.resolve(json({}, 412)) : normal(url, init));
+  await expect(drive.deleteShareAndSolves(first.id)).rejects.toThrow('link was removed');
+  expect(files.has(first.id)).toBe(false);
+  expect(files.has(original)).toBe(true);
+  expect(await drive.readShare(second)).toEqual(before);
+  request.mockImplementation(normal);
+  await drive.deleteShareAndSolves(first.id);
+  expect(files.has(original)).toBe(false);
+  expect(catalogs()).toHaveLength(1);
+  expect(await drive.readShare(second)).toEqual(before);
+});
+test('cleanup stops on malformed remaining references rather than deleting their catalogs', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 1)), second = await drive.publishShare(selection(1, 1));
+  (files.get(second.id)!.data as Manifest).rows[0].catalog = 999;
+  await expect(drive.deleteShareAndSolves(first.id)).rejects.toThrow('Invalid shared solve references');
+  expect(catalogs()).toHaveLength(1);
+  expect(files.has(second.id)).toBe(true);
+});
+test('cleanup rejects malformed catalog IDs before removing any stored recordings', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 1)), second = await drive.publishShare(selection(1, 1));
+  (files.get(second.id)!.data as Manifest).catalogs[0].id = '';
+  await expect(drive.deleteShareAndSolves(first.id)).rejects.toThrow('Invalid shared solve references');
+  expect(catalogs()).toHaveLength(1);
+});
+test('cleanup retains old batches when a newly added link still references them', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 3)), second = await drive.publishShare(selection(2, 2));
+  const original = catalogs()[0].id, late = structuredClone(files.get(second.id)!);
+  late.id = 'late-link';
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    const response = await normal(url, init);
+    if (fetchURL(url).includes(`/files/${second.id}?uploadType=media`) && init?.method === 'PATCH') files.set(late.id, late);
+    return response;
+  });
+  await expect(drive.deleteShareAndSolves(first.id)).rejects.toThrow('Shared links changed');
+  expect(files.has(original)).toBe(true);
+  expect((await drive.readShare(second)).rows).toHaveLength(2);
+  expect((await drive.readShare(late)).rows).toHaveLength(2);
+});
+test('replacement catalogs are publicly readable before remaining manifests are changed', async () => {
+  await drive.connectSharing();
+  const first = await drive.publishShare(selection(1, 3)), second = await drive.publishShare(selection(2, 2));
+  const before = await drive.readShare(second), original = catalogs()[0].id;
+  const normal = request.getMockImplementation()!;
+  request.mockImplementation((url, init) => {
+    const address = new URL(fetchURL(url)), id = address.pathname.split('/').at(-1)!;
+    return address.searchParams.has('key') && id !== original && files.get(id)?.appProperties['cuberplusCatalog']
+      ? Promise.resolve(json({}, 403)) : normal(url, init);
+  });
+  await expect(drive.deleteShareAndSolves(first.id)).rejects.toThrow('unavailable');
+  expect(files.has(original)).toBe(true);
+  expect(await drive.readShare(second)).toEqual(before);
+});
+test('result titles use milliseconds, read legacy summaries, and keep unreadable links manageable', async () => {
+  await drive.connectSharing();
+  const single = selection(1, 1); single.time = 10.345;
+  const current = await drive.publishShare(single);
+  expect(current.title).toBe('Single - 10.345');
+  const legacy = { ...selection(2, 5), time: 12.234 };
+  files.set('legacy', { id: 'legacy', name: 'Old average.json', resourceKey: 'key',
+    appProperties: { cuberplusShare: 'v1' }, public: true, data: legacy });
+  files.set('broken', { id: 'broken', name: 'Unreadable.json', resourceKey: 'key',
+    appProperties: { cuberplusShare: 'v1' }, public: true, data: 'invalid JSON' });
+  request.mockClear();
+  const listed = await drive.listShares(true);
+  expect(listed).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: current.id, title: 'Single - 10.345', solveCount: 1 }),
+    expect.objectContaining({ id: 'legacy', title: 'Ao5 - 12.234', solveCount: 5 }),
+    expect.objectContaining({ id: 'broken', titleError: expect.any(String) }),
+  ]));
+  const reads = request.mock.calls.filter(([url]) => new URL(fetchURL(url)).searchParams.get('alt') === 'media');
+  expect(reads.map(([url]) => new URL(fetchURL(url)).pathname.split('/').at(-1))).toEqual(['legacy', 'broken']);
 });

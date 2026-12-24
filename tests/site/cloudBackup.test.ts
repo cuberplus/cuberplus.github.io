@@ -4,6 +4,8 @@ import { backupNow, cloudState, configureCloud, connectCloud, decodeCloudBackup,
 import { CloudHttpError, readRemote, writeRemote } from '../../src/cloud/providers';
 import { excludedSettings, orientationAttempt, userSettings } from '../fixtures/userSettings';
 import { settingKeys, validateSettings, type Settings } from '../../src/cloud/backupSettings';
+import { deleteBackupSession, loadBackupOverview, restoreBackupSession } from '../../src/cloud/management';
+import type { RemoteFile } from '../../src/cloud/providers';
 
 jest.mock('../../src/cloud/providers', () => ({
   ...jest.requireActual('../../src/cloud/providers'),
@@ -18,6 +20,7 @@ jest.mock('../../src/cloud/providers', () => ({
 const mockRead = jest.fn<Promise<Solve[]>, []>();
 const mockReadIds = jest.fn<Promise<string[]>, []>();
 const mockSave = jest.fn<Promise<void>, [Solve[]]>();
+const mockUpdateSession = jest.fn<Promise<void>, [string[], string | null]>();
 const mockValidate = jest.fn((data: { format: string; solves: Solve[] }) => {
   if (data.format !== 'timer-v2' || data.solves.some(solve => !solve.id || solve.duration < 0)) throw new Error('Invalid timer backup');
   return data.solves;
@@ -25,6 +28,7 @@ const mockValidate = jest.fn((data: { format: string; solves: Solve[] }) => {
 jest.mock('../../timer/src/Data/storage', () => ({
   readSolves: () => mockRead(), saveSolves: (solves: Solve[]) => mockSave(solves),
   readSolveIds: () => mockReadIds(),
+  updateSession: (ids: string[], name: string | null) => mockUpdateSession(ids, name),
   backupJSON: (solves: Solve[]) => JSON.stringify({ format: 'timer-v2', solves }),
   backupData: (solves: Solve[]) => ({ format: 'timer-v2', solves }),
   validateBackupData: (data: { format: string; solves: Solve[] }) => mockValidate(data),
@@ -35,10 +39,10 @@ const local = { id: 'local', status: 'complete', duration: 10000 } as Solve;
 const cloud = { id: 'cloud', status: 'complete', duration: 12000 } as Solve;
 const same = { id: 'shared', status: 'complete', duration: 8000 } as Solve;
 const attemptsKey = 'cuberplus-orientation-attempts-v1';
-const remote = async (solves: Solve[], settings = {}) => ({
+const remote = async (solves: Solve[], settings = {}, deletedSolveIds: string[] = []) => ({
   id: 'file', revision: 'etag', content: await encodeCloudBackup({
     format: 'cuberplus-cloud-v1', savedAt: '2026-11-05T00:00:00.000Z',
-    timer: { format: 'timer-v2', solves }, settings,
+    timer: { format: 'timer-v2', solves }, settings, deletedSolveIds,
   }),
 });
 beforeAll(() => {
@@ -53,9 +57,119 @@ beforeAll(() => {
 beforeEach(() => {
   values.clear(); jest.clearAllMocks();
   mockRead.mockResolvedValue([local, same]); mockSave.mockResolvedValue();
+  mockUpdateSession.mockResolvedValue();
   mockReadIds.mockResolvedValue(['local', 'shared']);
   jest.mocked(readRemote).mockResolvedValue(null);
   jest.mocked(writeRemote).mockResolvedValue();
+});
+const sessionSolve = (id: string, session = 'Practice'): Solve => ({ ...local, id, session, createdAt: '2026-12-24T12:00:00.000Z' });
+async function managedBackup() {
+  const state: { file: RemoteFile; local: Solve[] } = {
+    file: await remote([sessionSolve('shared'), sessionSolve('cloud-only'), sessionSolve('other-cloud', 'Other')]),
+    local: [sessionSolve('shared'), sessionSolve('local-only'), sessionSolve('other-local', 'Other')],
+  };
+  mockRead.mockImplementation(async () => state.local);
+  mockUpdateSession.mockImplementation(async ids => { state.local = state.local.filter(solve => !ids.includes(solve.id)); });
+  mockSave.mockImplementation(async solves => { state.local = dedupeById(state.local, solves); });
+  jest.mocked(readRemote).mockImplementation(async () => state.file);
+  jest.mocked(writeRemote).mockImplementation(async (_provider, content) => { state.file = { ...state.file, content }; });
+  return state;
+}
+test.each(['cloud', 'local', 'both'] as const)('session manager deletes only the selected %s copies and keeps other sessions', async target => {
+  const state = await managedBackup();
+  localStorage.setItem('timer-sessions', '["Practice","Other"]');
+  localStorage.setItem('selected-session', 'Practice');
+  localStorage.setItem('timer-session-scramblers', '{"Practice":"2-gen","Other":"random"}');
+  const summary = await deleteBackupSession('Practice', target);
+  const decoded = await decodeCloudBackup(state.file.content);
+  expect(decoded.solves.map(solve => solve.id)).toEqual(target === 'local' ? ['shared', 'cloud-only', 'other-cloud'] : ['other-cloud']);
+  expect(state.local.map(solve => solve.id)).toEqual(target === 'cloud' ? ['shared', 'local-only', 'other-local'] : ['other-local']);
+  expect(summary.sessions.find(session => session.name === 'Other')).toMatchObject({ cloudCount: 1, localCount: 1 });
+  expect(mockUpdateSession).toHaveBeenCalledTimes(target === 'cloud' ? 0 : 1);
+  expect(writeRemote).toHaveBeenCalledTimes(target === 'local' ? 0 : 1);
+  if (target !== 'cloud') {
+    expect(localStorage.getItem('timer-sessions')).toBe('["Other"]');
+    expect(localStorage.getItem('selected-session')).toBe('Default');
+    expect(localStorage.getItem('timer-session-scramblers')).toBe('{"Other":"random"}');
+  }
+});
+test('cloud deletions survive later backups from stale devices without deleting local copies or blocking new solves', async () => {
+  const state = await managedBackup();
+  await deleteBackupSession('Practice', 'cloud');
+  expect(state.local).toHaveLength(3);
+  state.local.push(sessionSolve('cloud-only'), sessionSolve('new-solve'));
+  expect(await backupNow()).toBe(true);
+  const decoded = await decodeCloudBackup(state.file.content);
+  expect(decoded.deletedSolveIds.sort()).toEqual(['cloud-only', 'local-only', 'shared']);
+  expect(decoded.solves.filter(solve => solve.session === 'Practice').map(solve => solve.id)).toEqual(['new-solve']);
+  const envelope = JSON.parse(await new Response(state.file.content.stream().pipeThrough(new DecompressionStream('gzip'))).text()) as { format: string };
+  expect(envelope.format).toBe('cuberplus-cloud-v2');
+});
+test('session restore merges only that session, leaves settings untouched, and broadcasts refreshed history', async () => {
+  const state = await managedBackup(), changed = jest.fn();
+  localStorage.setItem('theme', 'dark');
+  window.addEventListener('timer-solves-changed', changed);
+  try {
+    await restoreBackupSession('Practice');
+    expect(state.local.map(solve => solve.id)).toEqual(['shared', 'local-only', 'other-local', 'cloud-only']);
+    expect(mockSave).toHaveBeenCalledWith([sessionSolve('shared'), sessionSolve('cloud-only')]);
+    expect(localStorage.getItem('theme')).toBe('dark');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(writeRemote).not.toHaveBeenCalled();
+  } finally { window.removeEventListener('timer-solves-changed', changed); }
+});
+test('cloud deletion retries a revision conflict with a fresh backup and preserves concurrent other-session solves', async () => {
+  const state = await managedBackup();
+  jest.mocked(writeRemote).mockImplementationOnce(async () => {
+    state.file = await remote([sessionSolve('shared'), sessionSolve('concurrent', 'Other')], {}, ['older-deletion']);
+    throw new CloudHttpError(412);
+  });
+  await deleteBackupSession('Practice', 'cloud');
+  const decoded = await decodeCloudBackup(state.file.content);
+  expect(decoded.solves.map(solve => solve.id)).toEqual(['concurrent']);
+  expect(decoded.deletedSolveIds).toContain('older-deletion');
+  expect(writeRemote).toHaveBeenCalledTimes(2);
+});
+test('a failed cloud write cannot delete local copies when Both was selected', async () => {
+  const state = await managedBackup();
+  jest.mocked(writeRemote).mockRejectedValue(new Error('Offline'));
+  await expect(deleteBackupSession('Practice', 'both')).rejects.toThrow('Offline');
+  expect(mockUpdateSession).not.toHaveBeenCalled();
+  expect(state.local).toHaveLength(3);
+  expect(cloudState().busy).toBe(false);
+});
+test('a partial Both failure identifies the successful cloud deletion and permits a local-only retry', async () => {
+  const state = await managedBackup();
+  mockUpdateSession.mockRejectedValueOnce(new Error('Disk full'));
+  await expect(deleteBackupSession('Practice', 'both')).rejects.toThrow('cloud session was deleted, but local deletion did not finish');
+  expect((await decodeCloudBackup(state.file.content)).solves.map(solve => solve.id)).toEqual(['other-cloud']);
+  expect(state.local).toHaveLength(3);
+  await deleteBackupSession('Practice', 'local');
+  expect(state.local.map(solve => solve.id)).toEqual(['other-local']);
+  expect(writeRemote).toHaveBeenCalledTimes(1);
+});
+test('cloud-only deletion leaves an active solve eligible for a later backup', async () => {
+  const state = await managedBackup();
+  state.local.push({ ...sessionSolve('active'), status: 'active' });
+  await deleteBackupSession('Practice', 'cloud');
+  expect((await decodeCloudBackup(state.file.content)).deletedSolveIds).not.toContain('active');
+  expect(state.local.some(solve => solve.id === 'active')).toBe(true);
+});
+test('restoring on a new device skips deleted cloud records and rejects invalid deletion markers', async () => {
+  mockRead.mockResolvedValue([]);
+  jest.mocked(readRemote).mockResolvedValue(await remote([cloud, same], {}, [same.id]));
+  expect(await restoreNow()).toBe(true);
+  expect(mockSave).toHaveBeenCalledWith([cloud]);
+  const invalid = await remote([cloud], {}, ['']);
+  await expect(decodeCloudBackup(invalid.content)).rejects.toThrow('Not a valid CuberPlus');
+});
+test('local session deletion rejects an active solve before changing either copy', async () => {
+  const state = await managedBackup();
+  state.local.push({ ...sessionSolve('active'), status: 'active' });
+  await expect(deleteBackupSession('Practice', 'both')).rejects.toThrow('Finish or stop');
+  expect(writeRemote).not.toHaveBeenCalled();
+  expect(mockUpdateSession).not.toHaveBeenCalled();
+  expect((await loadBackupOverview()).sessions.find(session => session.name === 'Practice')?.localCount).toBe(2);
 });
 test.each(['dark', 'clown-poker'])('backup merges cloud-only solves, dedupes both inputs and lets local matching IDs win (%s theme)', async theme => {
   jest.mocked(readRemote).mockResolvedValue(await remote([cloud, { ...same, duration: 15000 }, cloud]));

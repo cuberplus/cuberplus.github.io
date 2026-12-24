@@ -5,9 +5,10 @@ import { BackupEstimate, type BackupProgress } from './backupEstimate';
 export { settingKeys } from './backupSettings';
 type Progress = { pending: string[]; pbs: string[]; lastBackup: Partial<Record<Provider, string>>; ignored?: string[] };
 type CloudBackup = {
-  format: 'cuberplus-cloud-v1'; savedAt: string;
+  format: 'cuberplus-cloud-v1' | 'cuberplus-cloud-v2'; savedAt: string;
   timer: { format: string; solves: { id: string }[] };
   settings: Settings;
+  deletedSolveIds?: string[];
 };
 const progressKey = 'cuberplus-cloud-progress';
 const providerKey = 'cuberplus-cloud-provider';
@@ -106,21 +107,26 @@ export function dedupeById<T extends { id: string }>(...groups: T[][]): T[] {
   return [...unique.values()];
 }
 export async function encodeCloudBackup(backup: CloudBackup): Promise<Blob> {
-  const stream = new Blob([JSON.stringify(backup)]).stream().pipeThrough(new CompressionStream('gzip'));
+  // Older clients must not overwrite deletion markers they do not understand.
+  const saved = { ...backup, format: backup.deletedSolveIds?.length ? 'cuberplus-cloud-v2' : backup.format };
+  const stream = new Blob([JSON.stringify(saved)]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Blob([await new Response(stream).arrayBuffer()], { type: 'application/gzip' });
 }
-export async function decodeCloudBackup(content: Blob, onCount?: (count: number) => void): Promise<{ solves: Solve[]; settings: Settings }> {
+export async function decodeCloudBackup(content: Blob, onCount?: (count: number) => void): Promise<{ solves: Solve[]; settings: Settings; savedAt: string; deletedSolveIds: string[] }> {
   if (!content.size) throw new Error('The cloud backup file is empty. Back up from a device with your solves before restoring. No local data was changed.');
   const text = await new Response(content.stream().pipeThrough(new DecompressionStream('gzip'))).text();
   const backup = JSON.parse(text) as CloudBackup;
-  if (!backup || backup.format !== 'cuberplus-cloud-v1' || !Number.isFinite(Date.parse(backup.savedAt)) ||
-      !backup.timer || !Array.isArray(backup.timer.solves) || !backup.settings || typeof backup.settings !== 'object' || Array.isArray(backup.settings)) {
+  if (!backup || !['cuberplus-cloud-v1', 'cuberplus-cloud-v2'].includes(backup.format) || !Number.isFinite(Date.parse(backup.savedAt)) ||
+      !backup.timer || !Array.isArray(backup.timer.solves) || !backup.settings || typeof backup.settings !== 'object' || Array.isArray(backup.settings) ||
+      (backup.deletedSolveIds !== undefined && (!Array.isArray(backup.deletedSolveIds) ||
+        backup.deletedSolveIds.some(id => typeof id !== 'string' || !id || id.length > 100)))) {
     throw new Error('Not a valid CuberPlus cloud backup. No local data was changed.');
   }
   const settings = validateSettings(backup.settings);
   const [{ validateBackupData }, { loadCube }] = await Promise.all([import('../../timer/src/Data/storage'), import('../../timer/src/Core/puzzle')]);
   // Older or externally edited backups may contain duplicate IDs; validate only the winning records.
-  const timer = { ...backup.timer, solves: dedupeById(backup.timer.solves) };
+  const deletedSolveIds = [...new Set(backup.deletedSolveIds ?? [])], deleted = new Set(deletedSolveIds);
+  const timer = { ...backup.timer, solves: dedupeById(backup.timer.solves).filter(solve => !deleted.has(solve.id)) };
   onCount?.(timer.solves.length);
   const cube = await loadCube(), solves: Solve[] = [];
   let deadline = performance.now() + 40;
@@ -133,7 +139,15 @@ export async function decodeCloudBackup(content: Blob, onCount?: (count: number)
       deadline = performance.now() + 40;
     }
   }
-  return { solves, settings };
+  return { solves, settings, savedAt: backup.savedAt, deletedSolveIds };
+}
+export async function manageCloud<T>(task: (provider: Provider) => Promise<T>): Promise<T> {
+  if (busy) throw new Error('Wait for the current cloud operation to finish.');
+  busy = true; backupProgress = null; message = ''; error = false; emit();
+  try {
+    const operation = () => task(selectedProvider());
+    return navigator.locks ? await navigator.locks.request('cuberplus-cloud-backup', operation) : await operation();
+  } finally { busy = false; emit(); }
 }
 function mergeFlashcardHistory(previous: Settings, incoming: Settings): Settings {
   const older = previous[flashcardsKey], newer = incoming[flashcardsKey];
@@ -154,14 +168,15 @@ async function backUp(provider: Provider): Promise<void> {
     message = attempt ? 'Cloud backup changed; checking again...' : 'Checking existing cloud backup...'; publish();
     const remote = await readRemote(provider);
     // Empty placeholders still retain their ID and revision for the conditional upload.
-    const previous = remote && (remote.size !== 0 || remote.content.size !== 0) ? await decodeCloudBackup(remote.content, count => {
+    const previous: { solves: Solve[]; settings: Settings; deletedSolveIds: string[] } = remote && (remote.size !== 0 || remote.content.size !== 0) ? await decodeCloudBackup(remote.content, count => {
       estimate.remoteCount(count); publish();
-    }) : { solves: [], settings: {} };
+    }) : { solves: [], settings: {}, deletedSolveIds: [] };
     estimate.remoteCount(previous.solves.length);
     advance('Reading local solves...');
     const observed = progress();
     const local = (await readSolves()).filter(solve => solve.status !== 'active');
-    const solves = dedupeById(previous.solves, local), savedAt = new Date().toISOString();
+    const deleted = new Set(previous.deletedSolveIds);
+    const solves = dedupeById(previous.solves, local).filter(solve => !deleted.has(solve.id)), savedAt = new Date().toISOString();
     estimate.localCount(local.length);
     estimate.mergedCount(solves.length);
     advance(`Preparing ${solves.length.toLocaleString()} solves for backup...`);
@@ -171,6 +186,7 @@ async function backUp(provider: Provider): Promise<void> {
       format: 'cuberplus-cloud-v1', savedAt,
       timer: backupData(solves),
       settings: mergeFlashcardHistory(previous.settings, settings),
+      ...(deleted.size ? { deletedSolveIds: [...deleted] } : {}),
     });
     advance(`Uploading ${solves.length.toLocaleString()} solves to ${providerNames[provider]}...`);
     try { await writeRemote(provider, content, remote); }

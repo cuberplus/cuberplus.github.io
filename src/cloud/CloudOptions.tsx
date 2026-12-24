@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { PageLocation, PageVisible } from '@cuberplus/navigation';
-import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, ignoreCloudMessage, initializeCloud, restoreNow, subscribeCloud } from './backup';
+import { backupNow, cloudState, configureCloud, connectCloud, dismissCloudMessage, ignoreCloudMessage, initializeCloud, subscribeCloud } from './backup';
 import { isConfigured, prepareProvider, providerNames } from './providers';
 import { GoogleLogo } from '../../shared/Components/GoogleLogo';
 import { InfoTip } from '../../shared/Components/InfoTip';
@@ -10,6 +10,7 @@ import { SharedOptions } from '../sharing/SharedOptions';
 import { estimatedBackupPercent, type BackupProgress } from './backupEstimate';
 import { Notification, Notifications } from '../../shared/Components/Notifications';
 import { OptionsIcon } from '../../shared/Components/PageOptionsButton';
+import { BackupManager } from './BackupManager';
 
 function useCloud() {
   const [state, setState] = useState(cloudState);
@@ -35,6 +36,7 @@ export function CloudOptions() {
   const state = useCloud();
   const address = useContext(PageLocation), visible = useContext(PageVisible);
   const [openRequest, setOpenRequest] = useState(0);
+  const [managing, setManaging] = useState(false);
   useEffect(() => {
     if (!visible) return;
     let frame = 0;
@@ -57,17 +59,15 @@ export function CloudOptions() {
     <section className="cloud-backup-panel" aria-label="Backup and connection">
     {!state.configured ? <div role="status" className="backup-status mb-3">Provider unavailable<InfoTip>{TOOLTIPS.cloudOptions.unconfigured(providerNames[state.provider])}</InfoTip></div>
       : <p className="backup-status mb-3">{state.connected ? `Connected to ${providerNames[state.provider]}` : 'Not connected'}</p>}
-    <div className="d-flex flex-wrap gap-2 mb-3">
-      {state.connected
-        ? <button className="btn btn-primary" disabled={state.busy} onClick={() => { void backupNow(); }}><GoogleLogo />Back up now</button>
-        : <button className="btn btn-primary" disabled={state.busy || !state.configured} onClick={() => { void connectCloud(); }}><GoogleLogo />Connect Google Drive</button>}
-      <button className="btn btn-outline-secondary" disabled={state.busy || !state.connected} onClick={() => {
-        void restoreNow().then(success => { if (success) window.location.reload(); });
-      }}><GoogleLogo />Restore backup</button>
-      {state.connected && <button className="btn btn-outline-secondary" disabled={state.busy || !state.configured} onClick={() => { void connectCloud(); }}><GoogleLogo />Reconnect Google Drive</button>}
-      <button className="btn btn-outline-secondary" disabled={state.busy || !state.connected} onClick={() => { void disconnectCloud(); }}><GoogleLogo />Disconnect</button>
+    <div className="cloud-connection-actions mb-3">
+      <button className="btn btn-outline-primary" disabled={state.busy || !state.configured} onClick={() => { void connectCloud(); }}>
+        <GoogleLogo />{state.connected ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>
+      <button className="btn btn-primary" disabled={state.busy || !state.connected} onClick={() => { void backupNow(); }}>
+        <GoogleLogo />Back up now</button>
+      <button className="btn btn-outline-secondary" disabled={state.busy || !state.connected} onClick={() => setManaging(true)}>
+        <GoogleLogo />Manage backups</button>
     </div>
-    <p className="backup-status mb-1">Last successful backup: {state.lastBackup ? new Date(state.lastBackup).toLocaleString() : 'Never'}<InfoTip>{TOOLTIPS.cloudOptions.restore}</InfoTip></p>
+    <p className="backup-status mb-1">Last backup: {state.lastBackup ? new Date(state.lastBackup).toLocaleString() : 'Never'}<InfoTip>{TOOLTIPS.cloudOptions.restore}</InfoTip></p>
     {state.every100 && <p className="backup-status mb-0">{state.pending} / 100 new solves since the last successful backup</p>}
     </section>
     <fieldset className="cloud-backup-panel">
@@ -79,6 +79,7 @@ export function CloudOptions() {
     </fieldset>
     <SharedOptions disabled={state.busy} />
     </div>
+    {managing && <BackupManager connected={state.connected} busy={state.busy} message={state.message} cloudError={state.error} close={() => setManaging(false)} />}
   </SettingsSection>;
 }
 export function CloudNotice() {

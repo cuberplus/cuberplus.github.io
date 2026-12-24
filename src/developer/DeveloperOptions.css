@@ -1,0 +1,9 @@
+.developer-options-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 1.25rem; }
+.developer-option-group { display: grid; align-content: start; gap: .75rem; min-inline-size: 0; margin: 0; padding: 1rem; border: 1px solid var(--cp-border); border-radius: .85rem; background: var(--cp-bg); }
+.developer-option-group > legend { float: none; inline-size: auto; margin: 0; padding-inline: .35rem; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.developer-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .35rem; }
+.developer-option-group .btn:not(.info-tip) { min-inline-size: 0; min-block-size: 3rem; justify-content: flex-start; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.developer-control > label { min-block-size: 3rem; }
+.developer-control .form-check-input { flex-shrink: 0; }
+.developer-paired-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .5rem; }
+.developer-options-section > .settings-section-content { padding-inline-start: 0; }

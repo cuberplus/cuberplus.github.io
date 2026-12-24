@@ -10,6 +10,8 @@ import { ImportNotification } from '../../shared/Components/ImportNotification';
 import { ShareButton } from '../sharing/ShareButton';
 import { BREAK_ACTIVE, BREAK_CHANGED, breakDefaults, readTimerBreak } from '../../timer/src/Core/breakReminder';
 import { createWaterBreakPreview } from './waterBreakPreview';
+import { ManagementPreview } from './ManagementPreview';
+import './DeveloperOptions.css';
 
 async function previewPbSnapshot() {
   const [{ loadCube }, { singleSnapshot }] = await Promise.all([import('../../timer/src/Core/puzzle'), import('../sharing/snapshot')]);
@@ -32,6 +34,7 @@ export function DeveloperOptions() {
   const [cloud, setCloud] = useState<CloudPreview>(null), [pb, setPb] = useState(false);
   const [startedAt, setStartedAt] = useState(0), [status, setStatus] = useState('');
   const [waterBreak, setWaterBreak] = useState(readTimerBreak);
+  const [management, setManagement] = useState<'backups' | 'shares' | null>(null);
   useEffect(() => {
     const refresh = () => setWaterBreak(readTimerBreak());
     window.addEventListener(BREAK_CHANGED, refresh); window.addEventListener('storage', refresh);
@@ -56,8 +59,11 @@ export function DeveloperOptions() {
     setCloud(kind);
   };
   return <>
-    <SettingsSection title="Developer options" help={<InfoTip>Local-only tools. Preview notifications use simulated data and do not change saved solves. Sharing a sample requires explicitly publishing it. Enabled cube and JSON backup tools appear in Timer.</InfoTip>}>
-      <div className="d-flex align-items-center my-3"><label className="d-flex align-items-center gap-2"><input type="checkbox" className="form-check-input m-0" checked={simulation} onChange={event => {
+    <SettingsSection title="Developer options" className="developer-options-section" help={<InfoTip>Local-only tools. Preview notifications use simulated data and do not change saved solves. Sharing a sample requires explicitly publishing it. Enabled cube and JSON backup tools appear in Timer.</InfoTip>}>
+      <div className="developer-options-groups">
+      <fieldset className="developer-option-group">
+        <legend>Timer tools</legend>
+      <div className="developer-control"><label className="d-flex align-items-center gap-2"><input type="checkbox" className="form-check-input m-0" checked={simulation} onChange={event => {
         try {
           sessionStorage.setItem(simulationKey, String(event.target.checked));
           setSimulation(event.target.checked);
@@ -65,7 +71,7 @@ export function DeveloperOptions() {
           window.dispatchEvent(new Event(developerChanged));
         } catch { setStatus('Could not save the simulated cube setting for this tab.'); }
       }} />Enable simulated cube</label><InfoTip>Show Try simulated cube in Timer cube setup. It enables manual cube moves and simulated solves without Bluetooth hardware for this tab only.</InfoTip></div>
-      <div className="d-flex align-items-center my-3"><label className="d-flex align-items-center gap-2"><input type="checkbox" className="form-check-input m-0" checked={jsonBackup} onChange={event => {
+      <div className="developer-control"><label className="d-flex align-items-center gap-2"><input type="checkbox" className="form-check-input m-0" checked={jsonBackup} onChange={event => {
         try {
           sessionStorage.setItem(jsonBackupKey, String(event.target.checked));
           setJsonBackup(event.target.checked);
@@ -73,26 +79,44 @@ export function DeveloperOptions() {
           window.dispatchEvent(new Event(developerChanged));
         } catch { setStatus('Could not save the JSON backup setting for this tab.'); }
       }} />Enable JSON backup controls</label><InfoTip>Show Export JSON and Import JSON in Timer session history for this tab only. These controls export real saved solves and settings or restore them from a backup.</InfoTip></div>
-      <div className="d-flex flex-wrap align-items-center gap-2 my-3">
+      </fieldset>
+      <fieldset className="developer-option-group">
+        <legend>Timer notifications</legend>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setPb(true)}>Preview PB</button><InfoTip>Show a sample Single personal-best celebration without saving a solve or record. Share PB opens the real sharing setup for the sample; nothing is uploaded unless you publish it.</InfoTip></div>
+      <div className="developer-control">
         <span>Water-break notification</span><InfoTip>{`Show a ${breakDefaults.minutes}-minute Timer water break with PLL Gc practice, or close the current break. No solves are saved and reminder rules stay unchanged.`}</InfoTip>
-        <div className="btn-group" role="group" aria-label="Water-break notification">
+      </div>
+        <div className="developer-paired-actions" role="group" aria-label="Water-break notification">
           <button type="button" className="btn btn-outline-primary" onClick={() => showWaterBreak(true)}>Show water break</button>
           <button type="button" className="btn btn-outline-primary" disabled={!waterBreak} onClick={() => showWaterBreak(false)}>Force off</button>
         </div>
-      </div>
-      <div className="d-flex flex-column align-items-start gap-2">
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('working')}>Preview CSV export in progress</button><InfoTip>Preview the CSV export notification without exporting your solves.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setCsv('done')}>Preview completed CSV export</button><InfoTip>Preview a finished export. Its download link contains only a sample CSV, not your saved solves.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('working')}>Preview import in progress</button><InfoTip>Preview CSV import progress without importing or changing saved solves.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('saving')}>Preview import saving</button><InfoTip>Preview the final saving stage with its activity animation and saved-solve count. No solves are written.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setImportPreview('done')}>Preview completed import</button><InfoTip>Preview the import completion animation without changing saved solves.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('error')}>Preview backup failure</button><InfoTip>Show a simulated cloud backup failure in the standard notification stack. Sign in starts a preview only, and Ignore or close dismisses it without changing real backup settings.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('working')}>Preview backup in progress</button><InfoTip>Show the working animation and estimated progress for a simulated 100-solve backup. No solves are uploaded; use Preview completed backup to show its finished state.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => showCloud('done')}>Preview completed backup</button><InfoTip>Show the completed backup notification with its checkmark animation and 100% progress. This replaces any cloud backup preview without performing a real backup.</InfoTip></div>
-        <div className="d-flex align-items-center"><button className="btn btn-outline-secondary" onClick={() => setPb(true)}>Preview PB</button><InfoTip>Show a sample Single personal-best celebration without saving a solve or record. Share PB opens the real sharing setup for the sample; nothing is uploaded unless you publish it.</InfoTip></div>
+      </fieldset>
+      <fieldset className="developer-option-group">
+        <legend>Management dialogs</legend>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setManagement('backups')}>Preview Manage Backups</button><InfoTip>Open the real backup manager with simulated sessions. Backup, restore, and deletion only change the preview; Google Drive and local solves are untouched.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setManagement('shares')}>Preview Manage Shared Solves</button><InfoTip>Open the real shared-solves manager with sample solves and averages. Revoking or deleting only changes the preview; no sign-in or cloud requests are made.</InfoTip></div>
+      </fieldset>
+      <fieldset className="developer-option-group">
+        <legend>Cloud backup notifications</legend>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => showCloud('working')}>Preview backup in progress</button><InfoTip>Show the working animation and estimated progress for a simulated 100-solve backup. No solves are uploaded; use Preview completed backup to show its finished state.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => showCloud('done')}>Preview completed backup</button><InfoTip>Show the completed backup notification with its checkmark animation and 100% progress. This replaces any cloud backup preview without performing a real backup.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => showCloud('error')}>Preview backup failure</button><InfoTip>Show a simulated cloud backup failure in the standard notification stack. Sign in starts a preview only, and Ignore or close dismisses it without changing real backup settings.</InfoTip></div>
+      </fieldset>
+      <fieldset className="developer-option-group">
+        <legend>Import notifications</legend>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setImportPreview('working')}>Preview import in progress</button><InfoTip>Preview CSV import progress without importing or changing saved solves.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setImportPreview('saving')}>Preview import saving</button><InfoTip>Preview the final saving stage with its activity animation and saved-solve count. No solves are written.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setImportPreview('done')}>Preview completed import</button><InfoTip>Preview the import completion animation without changing saved solves.</InfoTip></div>
+      </fieldset>
+      <fieldset className="developer-option-group">
+        <legend>CSV export notifications</legend>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setCsv('working')}>Preview CSV export in progress</button><InfoTip>Preview the CSV export notification without exporting your solves.</InfoTip></div>
+        <div className="developer-control"><button type="button" className="btn btn-outline-secondary" onClick={() => setCsv('done')}>Preview completed CSV export</button><InfoTip>Preview a finished export. Its download link contains only a sample CSV, not your saved solves.</InfoTip></div>
+      </fieldset>
       </div>
       {status && <p role="status" className="mt-2 mb-0">{status}</p>}
     </SettingsSection>
+    {management && <ManagementPreview key={management} kind={management} close={() => setManagement(null)} />}
     {csv && <ExportNotification working={csv === 'working'} url="data:text/csv;charset=utf-8,time%0A12.34%0A" filename="sample-solves.csv" dismiss={() => setCsv(null)} />}
     {importPreview && <ImportNotification working={importPreview !== 'done'} progress={{
       processed: importPreview === 'working' ? 50 : 100, total: 100, analyzed: 95, skipped: 5, failed: 0,

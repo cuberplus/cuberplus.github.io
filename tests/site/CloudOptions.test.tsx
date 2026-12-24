@@ -4,21 +4,35 @@ import { CloudNotice, CloudOptions } from '../../src/cloud/CloudOptions';
 import { backupNow, cloudState, configureCloud, connectCloud, disconnectCloud, dismissCloudMessage, ignoreCloudMessage, restoreNow } from '../../src/cloud/backup';
 import { Notification, Notifications, NotificationsProvider } from '../../shared/Components/Notifications';
 import { PageLocation, PageVisible } from '@cuberplus/navigation';
+import { deleteBackupSession, loadBackupOverview, restoreBackupSession } from '../../src/cloud/management';
+
+jest.mock('../../src/cloud/management', () => ({
+  loadBackupOverview: jest.fn(), deleteBackupSession: jest.fn(), restoreBackupSession: jest.fn(),
+}));
+const overview = { savedAt: '2026-12-24T12:00:00.000Z', bytes: 1024,
+  sessions: [{ name: 'Practice', cloudCount: 3, localCount: 2, latest: '2026-12-24T12:00:00.000Z' }] };
 
 let mockCloudChanged: () => void;
 jest.mock('../../src/cloud/backup', () => ({
   cloudState: jest.fn(), subscribeCloud: (listener: () => void) => { mockCloudChanged = listener; return () => {}; },
-  configureCloud: jest.fn(), connectCloud: jest.fn(), disconnectCloud: jest.fn(),
-  backupNow: jest.fn(), restoreNow: jest.fn(async () => false),
+  configureCloud: jest.fn(), connectCloud: jest.fn(async () => {}), disconnectCloud: jest.fn(async () => {}),
+  backupNow: jest.fn(async () => true), restoreNow: jest.fn(async () => false),
   dismissCloudMessage: jest.fn(), ignoreCloudMessage: jest.fn(), initializeCloud: jest.fn(async () => {}),
 }));
 const initial = {
   provider: 'google' as const, every100: false, onPb: false, pending: 0, lastBackup: null,
   configured: true, connected: true, busy: false, message: '', error: false, backupProgress: null,
 };
-beforeEach(() => { jest.clearAllMocks(); jest.mocked(cloudState).mockReturnValue(initial); });
+beforeEach(() => {
+  jest.clearAllMocks(); jest.mocked(cloudState).mockReturnValue(initial);
+  jest.mocked(loadBackupOverview).mockResolvedValue(overview);
+  jest.mocked(deleteBackupSession).mockResolvedValue({ ...overview, sessions: [] });
+  jest.mocked(restoreBackupSession).mockResolvedValue(overview);
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
+});
 afterEach(cleanup);
-test('cloud options provide Google actions without a provider picker and keep automatic triggers independent', () => {
+test('cloud options keep connection, manual backup and management actions above the automatic settings', async () => {
   render(<CloudOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   expect(screen.queryByRole('combobox')).toBeNull();
@@ -31,24 +45,36 @@ test('cloud options provide Google actions without a provider picker and keep au
   const cloud = screen.getByRole('region', { name: /^Cloud backup/ });
   expect(within(cloud).getByRole('button', { name: 'Manage Google Drive shared solves' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Shared solves' })).toBeNull();
-  for (const name of ['Back up now', 'Restore backup', 'Reconnect Google Drive', 'Disconnect']) {
-    expect(screen.getByRole('button', { name }).querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  const connection = screen.getByRole('region', { name: 'Backup and connection' });
+  expect(within(connection).getAllByRole('button').filter(button => !button.classList.contains('info-tip')).map(button => button.textContent))
+    .toEqual(['Reconnect Google Drive', 'Back up now', 'Manage backups']);
+  expect(connection.querySelector('.cloud-connection-actions')).not.toBeNull();
+  expect(screen.getByText('Last backup: Never')).toBeDefined();
+  await act(async () => { fireEvent.click(within(connection).getByRole('button', { name: 'Reconnect Google Drive' })); });
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
+  await within(manager).findByRole('heading', { name: 'Practice' });
+  for (const name of ['Back up now', 'Restore backup']) {
+    expect(within(manager).getByRole('button', { name }).querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   }
-  fireEvent.click(screen.getByRole('button', { name: 'Reconnect Google Drive' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Restore backup' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+  expect(within(manager).queryByRole('button', { name: 'Reconnect Google Drive' })).toBeNull();
+  expect(within(manager).queryByRole('button', { name: 'Disconnect' })).toBeNull();
+  await act(async () => { fireEvent.click(within(manager).getByRole('button', { name: 'Back up now' })); });
+  fireEvent.click(within(manager).getByRole('button', { name: 'Restore backup' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore' })); });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(manager).getByRole('button', { name: 'Close manage backups' }));
   expect(connectCloud).toHaveBeenCalledTimes(1);
   expect(backupNow).toHaveBeenCalledTimes(1);
   expect(restoreNow).toHaveBeenCalledTimes(1);
-  expect(disconnectCloud).toHaveBeenCalledTimes(1);
+  expect(disconnectCloud).not.toHaveBeenCalled();
 });
 test('missing deployment IDs disable cloud sign-in instead of presenting a broken OAuth flow', async () => {
   jest.mocked(cloudState).mockReturnValue({ ...initial, configured: false, connected: false });
   render(<CloudOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect Google Drive' }).disabled).toBe(true);
-  expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Back up now' }).disabled).toBe(true);
   const status = within(screen.getByRole('region', { name: 'Backup and connection' })).getByRole('status');
   expect(status.textContent).toContain('Provider unavailable');
   await act(async () => { fireEvent.focus(status.querySelector('button')!); });
@@ -158,13 +184,80 @@ test('dismissing an active notification stops its progress clock', () => {
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
 });
-test('backup semantics tooltip follows the last successful backup, not Disconnect', async () => {
+test('backup semantics tooltip follows Last backup', async () => {
   render(<CloudOptions />);
   fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
-  const label = screen.getByText(/Last successful backup: Never/);
+  const label = screen.getByText(/Last backup: Never/);
   const tooltip = label.querySelector('button')!;
   expect(tooltip).not.toBeNull();
   await act(async () => { fireEvent.focus(tooltip); });
   expect(screen.getByRole('tooltip').textContent).toContain('Backup keeps local versions of matching solves');
-  expect(screen.getByRole('button', { name: 'Disconnect' }).parentElement!.contains(tooltip)).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+});
+test.each(['cloud', 'local', 'both'] as const)('session deletion confirms the selected %s target inside a modal', async target => {
+  render(<CloudOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  await screen.findByRole('heading', { name: 'Practice' });
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Practice' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete Practice?' });
+  expect(deleteBackupSession).not.toHaveBeenCalled();
+  fireEvent.click(within(confirmation).getByRole('radio', { name: target === 'cloud' ? 'Cloud only' : target === 'local' ? 'This device only' : 'Both' }));
+  await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete' })); });
+  expect(deleteBackupSession).toHaveBeenCalledWith('Practice', target);
+  expect(screen.queryByRole('dialog', { name: 'Delete Practice?' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'Manage backups' })).toBeDefined();
+});
+test('a session named all restores just that session and surfaces errors inside the confirmation', async () => {
+  jest.mocked(loadBackupOverview).mockResolvedValue({ ...overview, sessions: [{ ...overview.sessions[0], name: 'all' }] });
+  jest.mocked(restoreBackupSession).mockRejectedValueOnce(new Error('Reconnect and try again.'));
+  render(<CloudOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  await screen.findByRole('heading', { name: 'all' });
+  fireEvent.click(screen.getByRole('button', { name: 'Restore all' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore' })); });
+  expect(restoreBackupSession).toHaveBeenCalledWith('all');
+  expect(restoreNow).not.toHaveBeenCalled();
+  expect(within(screen.getByRole('dialog', { name: 'Restore all?' })).getByRole('alert').textContent).toBe('Reconnect and try again.');
+});
+test('closing a running backup does not refresh an unmounted manager or clear its completion notification', async () => {
+  let finish!: (success: boolean) => void;
+  jest.mocked(backupNow).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CloudOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
+  await within(manager).findByRole('heading', { name: 'Practice' });
+  fireEvent.click(within(manager).getByRole('button', { name: 'Back up now' }));
+  fireEvent.click(within(manager).getByRole('button', { name: 'Close manage backups' }));
+  await act(async () => { finish(true); });
+  expect(loadBackupOverview).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+test('the delete-session X closes only the nested confirmation without deleting or dismissing the manager', async () => {
+  render(<CloudOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
+  await within(manager).findByRole('heading', { name: 'Practice' });
+  fireEvent.click(within(manager).getByRole('button', { name: 'Delete Practice' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete Practice?' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Close delete practice?' }));
+  expect(screen.queryByRole('dialog', { name: 'Delete Practice?' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'Manage backups' })).toBe(manager);
+  expect(deleteBackupSession).not.toHaveBeenCalled();
+});
+test('the restore-session X leaves the manager open without restoring anything', async () => {
+  render(<CloudOptions />);
+  fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
+  const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
+  await within(manager).findByRole('heading', { name: 'Practice' });
+  fireEvent.click(within(manager).getByRole('button', { name: 'Restore Practice' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Restore Practice?' })).getByRole('button', { name: 'Close restore practice?' }));
+  expect(screen.queryByRole('dialog', { name: 'Restore Practice?' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'Manage backups' })).toBe(manager);
+  expect(restoreBackupSession).not.toHaveBeenCalled();
+  expect(restoreNow).not.toHaveBeenCalled();
 });

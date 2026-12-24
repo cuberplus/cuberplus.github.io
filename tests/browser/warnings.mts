@@ -10,7 +10,7 @@ export function failOnBrowserWarnings(page: Page): void {
   watched.add(context);
   void context.addInitScript(() => {
     for (const level of ['warn', 'error'] as const) {
-      Object.defineProperty(console, level, { configurable: false, writable: false, value: console[level].bind(console) });
+      Object.defineProperty(console, level, { configurable: false, writable: false, value: console[level] });
     }
     Object.defineProperty(globalThis, 'console', { configurable: false, writable: false, value: console });
     addEventListener('error', event => { console.error(event.message); }, true);

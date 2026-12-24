@@ -304,6 +304,7 @@ test('browser contexts fail on warnings and errors without duplicating listeners
   assert.match(output.at(-1)!, /uncaught runtime failure/);
   assert.ok(initialize);
   initialize();
+  assert.doesNotThrow(initialize);
   assert.throws(() => runInContext('"use strict"; console.warn = () => {};', context), /read only|Cannot assign/);
   assert.throws(() => runInContext('"use strict"; globalThis.console = {};', context), /read only|Cannot assign/);
   errors.get('error')!({ message: 'ResizeObserver loop limit exceeded', reason: '' });

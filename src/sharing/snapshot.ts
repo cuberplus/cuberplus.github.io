@@ -1,12 +1,17 @@
 import type { Solve } from '../../timer/src/Core/engine';
 import type { Solve as AnalyzedSolve } from '../../smartcubeanalyzer/src/Models/Types';
 import type { AverageRow } from '../../timer/src/Components/AverageDialog';
+import { formatSeconds } from '../../shared/display';
 
 export type Snapshot = {
   format: 'cuberplus-share-v1'; kind: 'solve' | 'average' | 'collection';
   time: number | 'DNF'; rows: AverageRow<Solve>[];
 };
 export const MAX_SHARE_BYTES = 32 * 1024 * 1024;
+export function snapshotTitle(snapshot: Pick<Snapshot, 'kind' | 'time'> & { rows: readonly Pick<Snapshot['rows'][number], 'number'>[] }): string {
+  const label = snapshot.kind === 'solve' ? 'Single' : snapshot.kind === 'average' ? `Ao${snapshot.rows.length}` : `${snapshot.rows.length} solves`;
+  return `${label} - ${snapshot.time === 'DNF' ? 'DNF' : formatSeconds(snapshot.time, 3)}`;
+}
 // An allowlist deliberately excludes session/device names, source IDs, notes and caches.
 export function publicSolve(solve: Solve, index: number): Solve {
   const id = `shared-${index + 1}`, session = 'Shared';
