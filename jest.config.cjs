@@ -30,6 +30,8 @@ module.exports = {
     { ...common, displayName: 'analyzer', testEnvironment: 'node', testMatch: ['<rootDir>/tests/analyzer/**/*.test.ts?(x)'] },
     {
       ...common, displayName: 'timer', testEnvironment: 'node',
+      // Avoid VM global-proxy overhead in IndexedDB's hot key comparisons.
+      sandboxInjectedGlobals: ['Object', 'Array', 'Math'],
       testMatch: ['<rootDir>/tests/timer/**/*.test.ts'],
     },
   ],
