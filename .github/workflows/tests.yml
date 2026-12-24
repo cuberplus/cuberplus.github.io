@@ -5,6 +5,7 @@ on:
     branches-ignore:
       - gh-pages
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release:
+    name: Release policy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run check:release
+        env:
+          RELEASE_BASE: ${{ github.event.pull_request.base.sha }}
+          RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
+          RELEASE_TITLE: ${{ github.event.pull_request.title }}
+          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -43,6 +43,32 @@ npm run build
 npm run preview
 ```
 
+`npm run setup:hooks` installs the tracked pre-push hook for an existing clone;
+`npm ci` also installs it automatically. Every non-deletion push requires a clean
+working tree and runs `npm run check:release` and `npm run validate`: release
+naming/version policy, install-script policy, the strict build
+(typecheck and lint), every Jest and tooling suite, and the high/critical
+dependency audit. A failure stops the push before upload. Check out the commit
+being pushed first; commits remain quick. The audit requires network access.
+Existing non-CuberPlus hooks are not replaced automatically.
+
+Changes to `main` must go through a PR with successful `build`, `test:web`,
+`test:timer`, `test:tooling`, `Release policy`, and `Required owner review` checks.
+Every PR must increase `APP_VERSION` above `main`, even for tooling or docs.
+Versions use `A.BB.CC` with leading zeros, for example `1.01.00`.
+Use `npm run version:bump` to increment once: `1.01.99` rolls to `1.02.00`
+(and `1.99.99` to `2.00.00`). Only skip versions when explicitly requested:
+`npm run version:bump -- 1.02.00`. CI allows any strictly higher, correctly
+formatted version, including intentional skips.
+Use `release/<version>/<short-kebab-case-description>` branches and
+`Release <version>: <short summary>` PR titles and commit subjects.
+PRs authored by
+`mpfeifer1` do not need an additional reviewer. Other authors must get approval
+from `mpfeifer1` on the current commit; new commits or a dismissed approval require
+another approval. The review-policy workflow executes only trusted default-branch
+code, including when evaluating forks. GitHub protection is the authoritative
+gate: local hooks alone can be bypassed or missing in another clone.
+
 The build typechecks and lints application code, tests, mocks, shared modules,
 maintenance scripts, and Vite configuration before writing `build/`. Compiler and lint
 rules reject implicit returns, unused declarations, implicit dictionary-property
