@@ -114,6 +114,7 @@ beforeEach(async () => {
   localStorage.removeItem('timer-show-every-long-pb');
   localStorage.removeItem('timer-pb-notifications');
   localStorage.removeItem('timer-hide-distracting-visuals');
+  localStorage.removeItem('theme');
   localStorage.removeItem('timer-non-favorite-mistakes');
   localStorage.removeItem('timer-non-favorite-categories');
   localStorage.removeItem('cuberplus-database-favorites');
@@ -139,6 +140,8 @@ beforeEach(async () => {
     if (!alg) throw new Error('Unexpected cube state in test recovery.');
     return movesOf(alg).reverse().map(inverse);
   });
+  jest.spyOn(cube, 'route').mockImplementation(async (facelets, scramble) =>
+    simplifyMoves([...await cube.solution(facelets), ...movesOf(scramble)]));
   save.mockReset().mockResolvedValue(); statistics.mockClear(); streakStatistics.mockClear(); backup.mockClear(); erase.mockClear(); generate.mockReset(); calibrate.mockReset().mockResolvedValue();
   parseBackup.mockReset().mockImplementation(() => ({ solves: recovered, settings: {} }));
   changeSession.mockReset().mockImplementation(persistSession);
@@ -616,7 +619,7 @@ test('in-place practice suspends timer turns and resynchronizes the shared cube 
   expect(generate).toHaveBeenCalledTimes(2);
   await act(async () => resolveNext('F L2'));
   await act(async () => { move('U2', 300); move("R'", 400); });
-  expect(Array.from(container.querySelectorAll('.scramble-content .move'), node => node.textContent)).toEqual(['F', 'L2']);
+  expect(Array.from(container.querySelectorAll('.scramble-content .move:not(.done)'), node => node.textContent)).toEqual(['F', 'L2']);
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -1761,18 +1764,18 @@ test('double-turn and ready instructions stay hidden without changing first-turn
   expect(save.mock.calls.flatMap(([solves]) => solves).at(-1)?.status).toBe('complete');
 });
 
-test('scramble keeps completed green moves, replaces pending moves with red corrections, and restores them after undo', async () => {
+test('scramble puts red corrections before pending moves, hides completed moves, and restores them after undo', async () => {
   await click('Connect cube');
   const scramble = container.querySelector('[aria-label="Scramble"]')!;
   expect(scramble.closest('section')!.querySelector('h2')).toBeNull();
   await act(async () => move('R', 100));
   expect(scramble.querySelector('.done')?.textContent).toBe('R');
   await act(async () => { move('F', 200); move('L', 300); });
-  expect(Array.from(scramble.querySelectorAll('.move:not(.correction)'), element => element.textContent)).toEqual(['R']);
-  expect(scramble.querySelector('.move:not(.done):not(.correction)')).toBeNull();
+  expect(Array.from(scramble.querySelectorAll('.move:not([aria-hidden="true"])'), element => element.textContent)).toEqual(["L'", "F'", 'U2']);
+  expect(scramble.querySelector('.done')?.getAttribute('aria-hidden')).toBe('true');
   expect(Array.from(scramble.querySelectorAll('.correction')).map(move => move.textContent)).toEqual(["L'", "F'"]);
   expect(scramble.querySelector('.current')?.classList.contains('correction')).toBe(true);
-  expect(scramble.querySelector('.move:not(.correction)')!.compareDocumentPosition(scramble.querySelector('[aria-label="Correction moves"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(scramble.querySelector('[aria-label="Correction moves"]')!.compareDocumentPosition(scramble.querySelector('.move:not(.correction):not([aria-hidden="true"])')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => move("L'", 400));
   expect(scramble.querySelector('[aria-label="Correction moves"]')?.textContent).toBe("F'");
   await act(async () => move("F'", 500));
@@ -1799,8 +1802,8 @@ test('scramble highlights the first pending move while a commuting later move tu
   expect(Array.from(scramble.querySelectorAll('.done')).map(move => move.textContent)).toEqual(['L']);
   expect(scramble.querySelector('.correction')).toBeNull();
   await act(async () => move('F', 200));
-  expect(Array.from(scramble.querySelectorAll('.move:not(.correction)'), element => element.textContent)).toEqual(['L']);
-  expect(scramble.querySelector('.move:not(.done):not(.correction)')).toBeNull();
+  expect(Array.from(scramble.querySelectorAll('.move:not([aria-hidden="true"])'), element => element.textContent)).toEqual(["F'", 'R', 'U']);
+  expect(scramble.querySelector('.done')?.getAttribute('aria-hidden')).toBe('true');
   expect(scramble.querySelector('.correction')!.textContent).toBe("F'");
   await act(async () => move("F'", 300));
   expect(scramble.querySelector('.current')!.textContent).toBe('R');
@@ -1846,9 +1849,9 @@ test('the scramble refresh icon replaces a partially applied scramble with valid
   expect(solution).toHaveBeenCalledWith(initial);
   expect(button.disabled).toBe(false);
   expect(container.querySelector('[aria-label="Live 3x3 cube state"]')!.getAttribute('data-facelets')).toBe(initial);
-  expect(Array.from(container.querySelectorAll('.scramble .move'), element => element.textContent)).toEqual(["R'"]);
+  expect(Array.from(container.querySelectorAll('.scramble .move'), element => element.textContent)).toEqual(["R'", 'F', 'L2']);
   expect(container.querySelector('.scramble .done')).toBeNull();
-  expect(container.querySelector('[aria-label="Path to solved"] .current')!.textContent).toBe("R'");
+  expect(container.querySelector('[aria-label="Path to scrambled state"] .current')!.textContent).toBe("R'");
   expect(save).not.toHaveBeenCalled();
   await act(async () => { move("R'", 200); move('F', 300); move('L2', 400); });
   expect(button.disabled).toBe(false);
@@ -1904,7 +1907,7 @@ test.each(['D', "D'"])('a single %s partially highlights D2 in U2 D2 without mov
   const second = scramble.querySelector('.partial')!;
   expect(second.textContent).toBe('D2');
   expect(second.classList.contains('current')).toBe(false);
-  expect(second.getAttribute('title')).toBe('Partially complete');
+  expect(second.getAttribute('title')).toContain('Correct face');
   expect(scramble.querySelector('.done')).toBeNull();
   expect(scramble.querySelector('.correction')).toBeNull();
   await act(async () => move('U', 200));
@@ -1940,7 +1943,7 @@ test('partial highlights apply only to the current commuting block and recover a
   expect(moves[3].classList.contains('partial')).toBe(false);
   expect(moves[3].getAttribute('title')).toBeNull();
   await act(async () => move('R', 200));
-  expect(scramble.querySelector('.partial')).toBeNull();
+  expect(scramble.querySelector('.partial')?.textContent).toBe('D2');
   expect(scramble.querySelector('.current.correction')!.textContent).toBe("R'");
   await act(async () => move("R'", 300));
   expect(scramble.querySelector('.current')!.textContent).toBe('U2');
@@ -1949,74 +1952,117 @@ test('partial highlights apply only to the current commuting block and recover a
   expect(scramble.querySelector('.correction')).toBeNull();
 });
 
+test('wrong-direction U and D stay yellow while unrelated mistakes remain red', async () => {
+  generate.mockReset().mockResolvedValue('U D F');
+  await click('Connect cube');
+  const scramble = container.querySelector('[aria-label="Scramble"]')!;
+  await act(async () => { move("U'", 100); move("D'", 200); });
+  expect(Array.from(scramble.querySelectorAll('.partial'), node => node.textContent)).toEqual(['U', 'D']);
+  expect(container.textContent).not.toContain('Correct face, wrong amount or direction.');
+  await act(async () => { move('F', 300); move('R', 400); });
+  expect(container.textContent).not.toContain('Wrong face. Follow the red correction moves; yellow moves still need adjustment.');
+  expect(Array.from(scramble.querySelectorAll('.partial'), node => node.textContent)).toEqual(['U', 'D']);
+  expect(Array.from(scramble.querySelectorAll('.correction'), node => node.textContent)).toEqual(["R'", "F'"]);
+  expect(Array.from(scramble.querySelectorAll('.move'), node => node.textContent)).toEqual(["R'", "F'", 'U', 'D', 'F']);
+  expect(scramble.querySelectorAll('.partial.correction')).toHaveLength(0);
+  await act(async () => { move("R'", 500); move("F'", 600); move('U2', 700); move('D2', 800); move('F', 900); });
+  expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+});
+
+test('an unexpected parallel face stays yellow behind unrelated red corrections', async () => {
+  generate.mockReset().mockResolvedValue('F U');
+  await click('Connect cube');
+  const scramble = container.querySelector('[aria-label="Scramble"]')!;
+  await act(async () => { move("F'", 100); move('B', 200); move('R', 300); });
+  expect(Array.from(scramble.querySelectorAll('.partial'), node => node.textContent)).toEqual(["B'", 'F']);
+  expect(Array.from(scramble.querySelectorAll('.move:not([aria-hidden="true"])'), node => node.textContent)).toEqual(["R'", "B'", 'F', 'U']);
+  expect(scramble.querySelector('.current.correction')?.textContent).toBe("R'");
+  expect(scramble.querySelector('.current.correction')?.classList.contains('partial')).toBe(false);
+  await act(async () => move("R'", 400));
+  expect(scramble.querySelector('.current.partial.correction')?.textContent).toBe("B'");
+  await act(async () => { move("B'", 500); move('F2', 600); move('U', 700); });
+  expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(true);
+});
+
+test('a parallel yellow correction remains visible when every original move is completed', async () => {
+  generate.mockReset().mockResolvedValue('F');
+  await click('Connect cube');
+  await act(async () => { move("F'", 100); move('B', 200); move('F2', 300); });
+  expect(Array.from(container.querySelectorAll('.scramble .move:not([aria-hidden="true"])'), node => node.textContent)).toEqual(["B'"]);
+  expect(container.querySelector('.scramble .current.partial')?.textContent).toBe("B'");
+  await act(async () => move("B'", 400));
+  expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(true);
+});
+
 test('ten remaining corrections replace a partial scramble with fresh solver guidance, repeatedly preserving the original scramble', async () => {
   await click('Connect cube');
   const stray = movesOf("F U F' U' F U F' U' F U"), original = ['R', ...stray];
   const firstSetup = simplifyMoves([...original].reverse().map(inverse));
+  const firstRoute = simplifyMoves([...firstSetup, 'R', 'U2']);
   const secondStray = Array.from({ length: 5 }, () => ['R', 'B']).flat();
   const secondState = [...original, ...firstSetup.slice(0, 2), ...secondStray];
   const secondSetup = simplifyMoves([...secondState].reverse().map(inverse));
+  const secondRoute = simplifyMoves([...secondSetup, 'R', 'U2']);
   let resolveSetup: (moves: string[]) => void = () => {};
   const solution = jest.mocked(cube.solution).mockResolvedValueOnce(firstSetup).mockImplementationOnce(() => new Promise(resolve => { resolveSetup = resolve; }));
-  const shownPath = () => Array.from(container.querySelectorAll('[aria-label="Path to solved"] .move'), element => element.textContent);
+  const shownPath = () => Array.from(container.querySelectorAll('[aria-label="Path to scrambled state"] .move:not(.correction):not([aria-hidden="true"])'), element => element.textContent);
   let host = 100;
   const feed = (moves: string[]) => moves.forEach(notation => move(notation, host += 100));
   await act(async () => feed(['R', ...stray.slice(0, 9)]));
   expect(solution).not.toHaveBeenCalled();
   expect(container.querySelectorAll('.scramble .correction')).toHaveLength(9);
-  expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction)'), element => element.textContent)).toEqual(['R']);
-  expect(container.querySelector('.scramble .move:not(.done):not(.correction)')).toBeNull();
+  expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction):not([aria-hidden="true"])'), element => element.textContent)).toEqual(['U2']);
+  expect(container.querySelector('.scramble .done')?.getAttribute('aria-hidden')).toBe('true');
   await act(async () => feed(stray.slice(9)));
   expect(solution).toHaveBeenCalledTimes(1);
   expect(solution).toHaveBeenLastCalledWith(cube.facelets(cube.solved().applyAlg(original.join(' '))));
-  expect(shownPath()).toEqual(firstSetup);
+  expect(shownPath()).toEqual(firstRoute);
   expect(container.querySelector('[aria-label="Original scramble"]')).toBeNull();
   expect(container.querySelector('.scramble .correction')).toBeNull();
   expect(generate).toHaveBeenCalledTimes(1);
   expect(save).not.toHaveBeenCalled();
 
   await act(async () => feed(firstSetup.slice(0, 2)));
-  const remaining = firstSetup.slice(2);
-  const completed = firstSetup.slice(0, 2);
-  expect(shownPath()).toEqual(firstSetup);
-  expect(Array.from(container.querySelectorAll('[aria-label="Path to solved"] .done'), element => element.textContent)).toEqual(completed);
+  const remaining = firstRoute.slice(2);
+  const completed = firstRoute.slice(0, 2);
+  expect(shownPath()).toEqual(firstRoute);
+  expect(Array.from(container.querySelectorAll('[aria-label="Path to scrambled state"] .done'), element => element.textContent)).toEqual(completed);
   await act(async () => feed(['R']));
-  expect(shownPath()).toEqual(completed);
-  expect(container.querySelector('[aria-label="Path to solved"] .move:not(.done)')).toBeNull();
-  expect(container.querySelector('[aria-label="Path to solved"] .current')).toBeNull();
+  expect(shownPath()).toEqual(remaining);
+  expect(container.querySelector('[aria-label="Path to scrambled state"] .done')?.getAttribute('aria-hidden')).toBe('true');
+  expect(container.querySelector('[aria-label="Path to scrambled state"] .current:not(.correction)')).toBeNull();
   expect(container.querySelector('.scramble .current.correction')).not.toBeNull();
-  expect(container.querySelector('[aria-label="Path to solved"]')!.compareDocumentPosition(container.querySelector('[aria-label="Correction moves"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(container.querySelector('[aria-label="Correction moves"]')!.compareDocumentPosition(container.querySelector('[aria-label="Path to scrambled state"] .move:not(.correction):not([aria-hidden="true"])')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => feed(["R'"]));
   expect(container.querySelector('.scramble .correction')).toBeNull();
-  expect(shownPath()).toEqual(firstSetup);
-  expect(container.querySelector('[aria-label="Path to solved"] .current')?.textContent).toBe(remaining[0]);
+  expect(shownPath()).toEqual(firstRoute);
+  expect(container.querySelector('[aria-label="Path to scrambled state"] .current')?.textContent).toBe(remaining[0]);
   for (let i = 0; i < 9; i++) {
     await act(async () => feed([secondStray[i]]));
     expect(solution).toHaveBeenCalledTimes(1);
-    expect(shownPath()).toEqual(completed);
-    expect(container.querySelector('[aria-label="Path to solved"] .move:not(.done)')).toBeNull();
+    expect(shownPath()).toEqual(remaining);
+    expect(container.querySelector('[aria-label="Path to scrambled state"] .done')?.getAttribute('aria-hidden')).toBe('true');
     expect(container.querySelectorAll('.scramble .correction')).toHaveLength(i + 1);
     expect(container.querySelector('[aria-label="Original scramble"]')).toBeNull();
   }
   await act(async () => feed(secondStray.slice(9)));
   expect(solution).toHaveBeenCalledTimes(2);
   expect(solution).toHaveBeenLastCalledWith(cube.facelets(cube.solved().applyAlg(secondState.join(' '))));
-  expect(shownPath()).toEqual(completed);
+  expect(shownPath()).toEqual([]);
   expect(container.querySelector('.scramble .correction')).toBeNull();
-  expect(container.textContent).toContain('Finding moves to return the cube to solved...');
+  expect(container.textContent).not.toContain('Finding a route to the scrambled state...');
   await act(async () => resolveSetup(secondSetup));
-  expect(shownPath()).toEqual(secondSetup);
-  expect(container.querySelector('[aria-label="Path to solved"] .done')).toBeNull();
+  expect(shownPath()).toEqual(secondRoute);
+  expect(container.querySelector('[aria-label="Path to scrambled state"] .done')).toBeNull();
   expect(container.querySelector('.scramble .correction')).toBeNull();
-  await act(async () => feed(secondSetup));
-  expect(container.querySelector('[aria-label="Live 3x3 cube state"]')?.getAttribute('data-facelets')).toBe(SOLVED);
-  expect(container.querySelector('[aria-label="Path to solved"]')).toBeNull();
-  expect(container.querySelector('.scramble .current')?.textContent).toBe('R');
+  await act(async () => feed(secondRoute));
+  expect(container.querySelector('[aria-label="Live 3x3 cube state"]')?.getAttribute('data-facelets')).toBe(cube.facelets(cube.solved().applyAlg('R U2')));
+  expect(container.querySelector('.scramble .current')).toBeNull();
   expect(generate).toHaveBeenCalledTimes(1);
   expect(save).not.toHaveBeenCalled();
-  await act(async () => feed(['R', 'U2']));
   expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(true);
-  expect(Array.from(container.querySelectorAll('[aria-label="Original scramble"] .done'), element => element.textContent)).toEqual(['R', 'U2']);
+  expect(Array.from(container.querySelectorAll('[aria-label="Path to scrambled state"] .done'), element => element.textContent)).toEqual(secondRoute);
   expect(save).not.toHaveBeenCalled();
   await act(async () => feed(['U2', "R'"]));
   expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ status: 'complete', scramble: 'R U2' });
@@ -2033,7 +2079,7 @@ test('moves buffered during rerouting can trigger another fresh solution without
   const feed = (moves: string[]) => moves.forEach(notation => { serial++; move(notation, serial * 100, serial); });
   await act(async () => feed(firstState));
   expect(solution).toHaveBeenCalledTimes(1);
-  expect(container.textContent).toContain('Finding moves to return the cube to solved...');
+  expect(container.textContent).not.toContain('Finding a route to the scrambled state...');
   expect(container.querySelector('.timer-panel .move')).toBeNull();
   await act(async () => feed(queuedStray));
   expect(solution).toHaveBeenCalledTimes(1);
@@ -2044,10 +2090,11 @@ test('moves buffered during rerouting can trigger another fresh solution without
   expect(container.querySelector('[aria-label="Live 3x3 cube state"]')?.getAttribute('data-facelets')).toBe(facelets);
   await act(async () => emit({ type: 'FACELETS', timestamp: serial * 100, facelets, serial }));
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(Array.from(container.querySelectorAll('[aria-label="Path to solved"] .move'), element => element.textContent)).toEqual(finalSetup);
-  await act(async () => feed(finalSetup));
-  expect(physicalFacelets).toBe(SOLVED);
-  expect(container.querySelector('.scramble .current')?.textContent).toBe('R');
+  const finalRoute = simplifyMoves([...finalSetup, 'R', 'U2']);
+  expect(Array.from(container.querySelectorAll('[aria-label="Path to scrambled state"] .move'), element => element.textContent)).toEqual(finalRoute);
+  await act(async () => feed(finalRoute));
+  expect(physicalFacelets).toBe(cube.facelets(cube.solved().applyAlg('R U2')));
+  expect(container.querySelector('.timer-panel')?.classList.contains('ready')).toBe(true);
   expect(generate).toHaveBeenCalledTimes(1);
   expect(save).not.toHaveBeenCalled();
 });
@@ -2103,8 +2150,8 @@ test('ten corrections during DNF recovery also replan without changing the recor
     for (let i = 0; i < 9; i++) {
       await act(async () => move(stray[i], 400 + i * 100));
       expect(solution).toHaveBeenCalledTimes(1);
-      expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction)'), element => element.textContent)).toEqual(['U']);
-      expect(container.querySelector('[aria-label="Path to solved"] .move:not(.done)')).toBeNull();
+      expect(Array.from(container.querySelectorAll('.scramble .move:not(.correction):not([aria-hidden="true"])'), element => element.textContent)).toEqual(["R'"]);
+      expect(container.querySelector('[aria-label="Path to solved"] .done')?.getAttribute('aria-hidden')).toBe('true');
       expect(container.querySelector('.scramble .current:not(.correction)')).toBeNull();
     }
     await act(async () => move(stray[9], 1300));
@@ -2335,7 +2382,7 @@ test('hiding distracting visuals defaults off, persists, and does not change sol
   const setting = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-describedby="hide-visuals-help"]')!;
   expect(setting.checked).toBe(false);
   await act(async () => setting.click());
-  expect(JSON.parse(localStorage.getItem('timer-hide-distracting-visuals')!)).toEqual({ timer: true, cube: true, progressBar: true });
+  expect(JSON.parse(localStorage.getItem('timer-hide-distracting-visuals')!)).toEqual({ timer: true, cube: true, progressBar: true, marqueeLights: true });
   await click('Close options');
   await click('Connect cube');
   await act(async () => { move('R', 100); move('U2', 200); });
@@ -2364,7 +2411,7 @@ test('hiding distracting visuals defaults off, persists, and does not change sol
   const restored = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-describedby="hide-visuals-help"]')!;
   expect(restored.checked).toBe(true);
   await act(async () => restored.click());
-  expect(JSON.parse(localStorage.getItem('timer-hide-distracting-visuals')!)).toEqual({ timer: false, cube: false, progressBar: false });
+  expect(JSON.parse(localStorage.getItem('timer-hide-distracting-visuals')!)).toEqual({ timer: false, cube: false, progressBar: false, marqueeLights: false });
   await showHistory([]);
   expect(container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-describedby="hide-visuals-help"]')!.checked).toBe(false);
 });
@@ -2406,6 +2453,62 @@ test.each(['true', 'false', '{"timer":true,"cube":"true","progressBar":false}', 
   const fields = Array.from(container.querySelector('#hide-visuals-title')!.closest('details')!.querySelectorAll<HTMLInputElement>('input'));
   expect(fields.map(field => field.checked)).toEqual(stored === 'true' ? [true, true, true, true] : stored.startsWith('{"') ? [false, true, false, false] : [false, false, false, false]);
   expect(fields[0].indeterminate).toBe(stored.startsWith('{"'));
+});
+
+test('Clown Poker keeps the same unlit bulbs until ready, lights them while solving, and switches off after completion', async () => {
+  expect(container.querySelector('.timer-marquee')).toBeNull();
+  localStorage.setItem('theme', 'clown-poker');
+  await showHistory([]);
+  expect(container.textContent).not.toContain('Connect your cube to begin.');
+  const marquee = container.querySelector('.timer-marquee')!;
+  expect(container.textContent).not.toContain('Pause lights');
+  expect(container.textContent).not.toContain('Resume lights');
+  const bulbs = Array.from(marquee.children).flatMap(edge => Array.from(edge.children));
+  expect(marquee.getAttribute('aria-hidden')).toBe('true');
+  expect(bulbs.length).toBeGreaterThan(0);
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  await click('Connect cube');
+  await act(async () => move('R', 100));
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  await act(async () => move('U2', 200));
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(true);
+  await act(async () => move('U2', 300));
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(true);
+  await act(async () => move("R'", 900));
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  expect(Array.from(marquee.children).flatMap(edge => Array.from(edge.children))).toEqual(bulbs);
+  expect(container.querySelector('.timer-marquee')).toBe(marquee);
+  expect(save.mock.calls.at(-1)![0][0]).toMatchObject({ status: 'complete', duration: 600 });
+});
+
+test.each(['true', '{"timer":true,"cube":true,"progressBar":true}'])('existing hide-all preferences keep marquee lights off: %s', async stored => {
+  localStorage.setItem('theme', 'clown-poker');
+  localStorage.setItem('timer-hide-distracting-visuals', stored);
+  await showHistory([]);
+  await click('Connect cube');
+  await act(async () => { move('R', 100); move('U2', 200); });
+  const marquee = container.querySelector('.timer-marquee')!;
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  await click('Options');
+  const submenu = container.querySelector('#hide-visuals-title')!.closest('details')!;
+  const lights = Array.from(submenu.querySelectorAll('label')).find(label => label.textContent === 'Marquee lights')!.querySelector<HTMLInputElement>('input')!;
+  expect(lights.checked).toBe(true);
+  await act(async () => lights.click());
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(true);
+  const master = submenu.querySelector<HTMLInputElement>('input[aria-describedby="hide-visuals-help"]')!;
+  expect(master.indeterminate).toBe(true);
+  await act(async () => master.click());
+  expect(lights.checked).toBe(true);
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  await act(async () => lights.click());
+  await click('Close options');
+  await act(async () => move('U2', 300));
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(true);
+  await click('Options');
+  await act(async () => lights.click());
+  await click('Close options');
+  expect(marquee.classList.contains('timer-marquee--on')).toBe(false);
+  expect(marquee.children.length).toBeGreaterThan(0);
 });
 
 test('hide all can be toggled during a solve, including a mixed selection, and abort restores the visuals', async () => {

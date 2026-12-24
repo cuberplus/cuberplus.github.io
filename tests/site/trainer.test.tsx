@@ -4,7 +4,7 @@ import { Blitz, deleteBlitzRun, readBlitzRuns, readBlitzSettings, saveBlitzRun }
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { CasePractice } from '../../src/trainer/CasePractice';
 import type { BlitzRun } from '../../src/trainer/blitz';
-import { PageLocation, PageVisible } from '@cuberplus/navigation';
+import { PageLocation, PageVisible, SettingsProvider } from '@cuberplus/navigation';
 import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
 import { findTrainingCase, trainingLink } from '../../src/trainer/cases';
 
@@ -229,7 +229,8 @@ test.each([
     tick() {}, elapsed: () => 0, result: () => completed,
   };
   jest.mocked(Blitz).mockImplementation(() => drill as unknown as Blitz);
-  const view = render(<Trainer />);
+  localStorage.setItem('sharing-mode', 'text');
+  const view = render(<SettingsProvider><Trainer /></SettingsProvider>);
   fireEvent.click(await screen.findByRole('button', { name: `${kind} Blitz` }));
   fireEvent.click(screen.getByRole('button', { name: 'Start Blitz' }));
   act(() => receive({ type: 'MOVE', timestamp: 1, move: 'R', face: 1, direction: 0, localTimestamp: 1, cubeTimestamp: null }));

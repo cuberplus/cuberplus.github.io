@@ -6,7 +6,7 @@ import { connectSharing, deleteShare, publishShare, publishText, shareUrl, shari
 import type { Snapshot } from './snapshot';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 import { GoogleLogo } from '../../shared/Components/GoogleLogo';
-import { snapshotText } from './text';
+import { singleText, snapshotText } from './text';
 
 export default function ShareDialog({ load, close }: { load: () => Promise<Snapshot | string>; close: () => void }) {
   const { sharingMode, precision } = useContext(SettingsContext);
@@ -17,10 +17,12 @@ export default function ShareDialog({ load, close }: { load: () => Promise<Snaps
   usePageDialog(dialog);
   useEffect(() => {
     let active = true;
-    void source().then(value => { if (active) setSnapshot(value); }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'Unable to prepare snapshot.'); });
+    void source().then(async value => sharingMode === 'text' && typeof value !== 'string' && value.kind === 'solve'
+      ? singleText(value.rows[0].solve, precision) : value)
+      .then(value => { if (active) setSnapshot(value); }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'Unable to prepare snapshot.'); });
     if (sharingMode === 'upload' && sharingConfigured()) void prepareProvider('google').catch(() => {});
     return () => { active = false; };
-  }, [source, sharingMode]);
+  }, [source, sharingMode, precision]);
   const dismiss = () => { if (!busy) { dialog.current?.close(); close(); } };
   const url = published ? typeof snapshot === 'string'
     ? `https://drive.google.com/file/d/${encodeURIComponent(published.id)}/view${published.resourceKey ? `?resourcekey=${encodeURIComponent(published.resourceKey)}` : ''}` : shareUrl(published) : '';

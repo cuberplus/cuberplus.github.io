@@ -7,6 +7,7 @@ const browser = await chromium.launch({ channel: process.platform === 'win32' ? 
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
   localStorage.setItem('theme', 'dark');
+  localStorage.setItem('sharing-mode', 'text');
   Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: {} });
   window.wakeRequests = 0;
   Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {

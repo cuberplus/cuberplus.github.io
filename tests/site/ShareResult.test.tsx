@@ -1,6 +1,14 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ShareResult } from '../../src/trainer/ShareResult';
 import type { BlitzRun } from '../../src/trainer/blitz';
+import { useContext, type ReactNode } from 'react';
+import { SettingsContext } from '@cuberplus/navigation';
+
+function TextSettings({ children }: { children: ReactNode }) {
+  const settings = useContext(SettingsContext);
+  return <SettingsContext.Provider value={{ ...settings, sharingMode: 'text' }}>{children}</SettingsContext.Provider>;
+}
+const renderText = (children: ReactNode) => render(<TextSettings>{children}</TextSettings>);
 
 const run: BlitzRun = { id: 'one', kind: 'PLL', date: '2026-11-28T12:00:00Z', milliseconds: 9000, dnf: true,
   splits: [
@@ -18,7 +26,7 @@ afterEach(() => {
 test('native sharing preserves Blitz totals, attempt order, DNFs and recognition/execution', async () => {
   const share = jest.fn(async () => {});
   Object.defineProperty(navigator, 'share', { configurable: true, value: share });
-  render(<ShareResult run={run} />);
+  renderText(<ShareResult run={run} />);
   fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
   await screen.findByText('Result shared.');
   expect(share).toHaveBeenCalledWith({ title: 'CuberPlus PLL Blitz', text:
@@ -27,7 +35,7 @@ test('native sharing preserves Blitz totals, attempt order, DNFs and recognition
 test('without native sharing, drill attempts can be copied chronologically without private identifiers', async () => {
   const writeText = jest.fn(async () => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  render(<ShareResult title="Custom drill" attempts={[
+  renderText(<ShareResult title="Custom drill" attempts={[
     { id: 'new', date: run.date, trainingId: 'private-name', caseKey: 'PLL-T', algorithm: null, recognitionMilliseconds: 1000, executionMilliseconds: 2000 },
     { id: 'old', date: run.date, trainingId: 'private-name', caseKey: 'OLL-27', algorithm: null, recognitionMilliseconds: 500, executionMilliseconds: 500, dnf: true },
   ]} />);
@@ -40,7 +48,7 @@ test('without native sharing, drill attempts can be copied chronologically witho
 test('share failures and clipboard denial leave selectable text and announce the failure', async () => {
   Object.defineProperty(navigator, 'share', { configurable: true, value: jest.fn(async () => { throw new Error('Denied'); }) });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn(async () => { throw new Error('Denied'); }) } });
-  render(<ShareResult run={run} />);
+  renderText(<ShareResult run={run} />);
   fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
   await screen.findByText('Sharing failed. Copy the result below instead.');
   fireEvent.click(screen.getByRole('button', { name: 'Copy result' }));
@@ -49,13 +57,13 @@ test('share failures and clipboard denial leave selectable text and announce the
 });
 test('cancelling the native share sheet is not reported as a failure', async () => {
   Object.defineProperty(navigator, 'share', { configurable: true, value: jest.fn(async () => { throw new DOMException('Cancelled', 'AbortError'); }) });
-  render(<ShareResult run={run} />);
+  renderText(<ShareResult run={run} />);
   fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
   await screen.findByLabelText('Result to share');
   expect(screen.getByRole('status').textContent).toBe('');
 });
 test('a failed delete keeps the result visible and explains that it has not changed', () => {
-  render(<ShareResult run={run} onDelete={() => { throw new Error('Storage blocked'); }} />);
+  renderText(<ShareResult run={run} onDelete={() => { throw new Error('Storage blocked'); }} />);
   fireEvent.click(screen.getByRole('button', { name: 'Share result' }));
   fireEvent.click(screen.getByRole('button', { name: 'Delete blitz' }));
   expect(screen.getByRole('status').textContent).toBe('Could not delete this Blitz. Your saved results have not changed.');

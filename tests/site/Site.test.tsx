@@ -63,17 +63,26 @@ test('General groups related options in their visual and keyboard order', async 
   await visit('Options');
   const general = screen.getByRole('region', { name: 'General' });
   const groups = within(general).getAllByRole('group').filter(group => group.tagName === 'FIELDSET');
-  expect(groups.map(group => group.querySelector('legend')?.textContent)).toEqual(['Appearance', 'Time display', 'History', 'App & reminders']);
-  const [appearance, time, history, app] = groups.map(group => within(group));
+  expect(groups.map(group => group.querySelector('legend')?.textContent)).toEqual(['Appearance', 'Time display', 'History', 'Analysis & replay', 'Sharing', 'App & reminders']);
+  const [appearance, time, history, analysis, sharing, app] = groups.map(group => within(group));
   expect(appearance.getByRole('region', { name: 'Theme picker' })).toBeDefined();
   expect(Array.from(general.querySelectorAll('select, input[type="checkbox"]'))).toEqual([
-    appearance.getByRole('combobox', { name: 'Font size' }), appearance.getByRole('combobox', { name: 'Highlight aura' }),
+    appearance.getByRole('combobox', { name: 'Font size' }),
     time.getByRole('combobox', { name: 'Time precision' }), time.getByRole('checkbox', { name: 'Show minutes' }),
-    history.getByRole('combobox', { name: 'Sharing' }), history.getByRole('checkbox', { name: 'Show conjoined F2L cases in Analyzer' }),
-    history.getByRole('checkbox', { name: 'Show Fluency' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }), history.getByRole('combobox', { name: 'Recent solves' }), history.getByRole('checkbox', { name: 'Show all sessions' }),
+    history.getByRole('combobox', { name: 'Recent solves' }), history.getByRole('checkbox', { name: 'Show all sessions' }), history.getByRole('checkbox', { name: 'Highlight solves that end unsolved' }),
+    analysis.getByRole('combobox', { name: 'Highlight aura' }), analysis.getByRole('checkbox', { name: 'Show conjoined F2L cases in Analyzer' }), analysis.getByRole('checkbox', { name: 'Show Fluency' }),
+    sharing.getByRole('combobox', { name: 'Sharing' }),
     app.getByRole('checkbox', { name: 'Daily streak reminders' }),
   ]);
   expect(app.getByRole('button', { name: 'Install app' }).compareDocumentPosition(app.getByRole('checkbox', { name: 'Daily streak reminders' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+});
+
+test.each([null, 'text', 'upload'] as const)('sharing defaults to Google Drive and retains an explicit %s preference', async saved => {
+  if (saved) localStorage.setItem('sharing-mode', saved);
+  render(<Site />);
+  await screen.findByRole('heading', { name: 'Home' });
+  await visit('Options');
+  expect((screen.getByRole('combobox', { name: 'Sharing' }) as HTMLSelectElement).value).toBe(saved ?? 'upload');
 });
 
 test('the site-wide recent-solve setting updates retained tools and survives a reload', async () => {

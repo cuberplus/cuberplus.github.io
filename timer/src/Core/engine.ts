@@ -75,8 +75,8 @@ export class TimerEngine {
   minimumInspection = 0;
   canStart = () => true;
   lastSerial: number | undefined;
-  private checkpoints: KPattern[] = []; private partial: string[] = [];
-  private guidanceStart = 0; private partialAllowed = false;
+  private checkpoints: KPattern[] = []; private partial: string[] = []; private offTrack: string[] = [];
+  private guidanceStart = 0;
   private started = 0; private pendingResult = false;
   private finishedAt: number | null = null;
   private inspectionStarted: number | null = null;
@@ -110,19 +110,24 @@ export class TimerEngine {
   }
   get facelets(): string { return this.cube.facelets(this.pattern); }
   get recovery(): string[] {
-    return this.partialAllowed ? [] : simplifyMoves([...this.partial].reverse().map(inverse));
+    return simplifyMoves([...this.offTrack].reverse().map(inverse));
   }
-  get nextMove(): string { return this.recovery[0] ?? this.partial[0] ?? this.instructions[this.progress] ?? ''; }
+  get parallelCorrections(): string[] {
+    const block = this.instructions.slice(this.guidanceStart, this.guidanceEnd);
+    return this.partial.filter(move => !block.some(expected => expected[0] === move[0])).reverse().map(inverse);
+  }
+  get nextMove(): string {
+    const partial = this.partial[0], expected = this.instructions.slice(this.guidanceStart, this.guidanceEnd).find(move => move[0] === partial?.[0]);
+    return this.recovery[0] ?? this.parallelCorrections[0] ?? (partial && expected ? simplifyMoves([inverse(partial), expected])[0] : undefined) ?? this.instructions[this.progress] ?? '';
+  }
   get isPartialTurn(): boolean { return this.isPartialMove(this.progress); }
   isPartialMove(index: number): boolean {
-    return (this.phase === 'scrambling' || this.phase === 'recovering') && this.partialAllowed && index >= this.guidanceStart && index < this.guidanceEnd &&
+    return (this.phase === 'scrambling' || this.phase === 'recovering') && index >= this.guidanceStart && index < this.guidanceEnd &&
       this.partial.some(move => move[0] === this.instructions[index][0]);
   }
   private get guidanceEnd(): number {
-    const setupCount = this.instructions.length - movesOf(this.scramble).length;
-    const limit = this.guidanceStart < setupCount ? setupCount : this.instructions.length;
     let end = this.guidanceStart;
-    while (end < limit && sameAxis(this.instructions[this.guidanceStart], this.instructions[end])) end++;
+    while (end < this.instructions.length && sameAxis(this.instructions[this.guidanceStart], this.instructions[end])) end++;
     return end;
   }
   connect(device: string): void {
@@ -140,19 +145,20 @@ export class TimerEngine {
     console.info('[Timer diagnostics] State synchronized', { device: this.device, facelets, serial });
     this.setPhase('synchronizing', 'State synchronized. Preparing scramble guidance.');
   }
-  prepare(scramble: string, setup: string[] = []): void {
+  prepare(scramble: string, route?: string[]): void {
     const raw = movesOf(scramble);
-    if (!raw.length || [...setup, ...raw].some(move => !isMove(move))) throw new Error('Invalid scramble or setup moves.');
-    const moves = simplifyMoves(raw), setupMoves = simplifyMoves(setup);
+    if (!raw.length || [...(route ?? []), ...raw].some(move => !isMove(move))) throw new Error('Invalid scramble or route moves.');
+    const moves = simplifyMoves(raw), guidance = route === undefined ? moves : simplifyMoves(route);
     if (!moves.length) throw new Error('Invalid scramble or setup moves.');
     if (this.phase === 'disconnected' || this.phase === 'solving') throw new Error('Cannot prepare a scramble in this state.');
     const checkpoints = [this.pattern];
-    [...setupMoves, ...moves].forEach(move => checkpoints.push(checkpoints[checkpoints.length - 1].applyMove(move)));
-    if (!this.cube.equals(checkpoints[setupMoves.length], this.cube.solved())) throw new Error('Setup does not solve the current cube.');
-    this.scramble = moves.join(' '); this.instructions = [...setupMoves, ...moves]; this.checkpoints = checkpoints;
-    this.progress = 0; this.guidanceStart = 0; this.partial = []; this.partialAllowed = false;
+    guidance.forEach(move => checkpoints.push(checkpoints[checkpoints.length - 1].applyMove(move)));
+    if (!this.cube.equals(checkpoints.at(-1)!, this.cube.solved().applyAlg(moves.join(' ')))) throw new Error('Route does not reach the scrambled state.');
+    this.scramble = moves.join(' '); this.instructions = guidance; this.checkpoints = checkpoints;
+    this.progress = 0; this.guidanceStart = 0; this.partial = []; this.offTrack = [];
     this.completed = this.instructions.map(() => false);
-    this.setPhase('scrambling', setupMoves.length ? 'Follow setup moves to solve the cube, then scramble.' : 'Follow the highlighted scramble move.');
+    this.setPhase(guidance.length ? 'scrambling' : 'ready', guidance.length ? 'Follow the highlighted scramble move.' : 'Scramble complete. Your next face turn starts the timer.');
+    if (!guidance.length) this.inspectionStarted = performance.now();
   }
   prepareRecovery(setup: string[]): void {
     if (!['recovery', 'synchronizing', 'recovering'].includes(this.phase) || this.active) throw new Error('Cannot prepare recovery in this state.');
@@ -161,14 +167,14 @@ export class TimerEngine {
     moves.forEach(move => checkpoints.push(checkpoints[checkpoints.length - 1].applyMove(move)));
     if (!this.cube.isSolved(checkpoints.at(-1)!)) throw new Error('Recovery moves do not solve the current cube.');
     this.scramble = ''; this.instructions = moves; this.checkpoints = checkpoints;
-    this.progress = 0; this.guidanceStart = 0; this.partial = []; this.partialAllowed = false;
+    this.progress = 0; this.guidanceStart = 0; this.partial = []; this.offTrack = [];
     this.completed = moves.map(() => false); this.pendingResult = false; this.finishedAt = null;
     this.setPhase(this.cube.isSolved(this.pattern) ? 'finished' : 'recovering',
       this.cube.isSolved(this.pattern) ? 'Cube solved. Preparing a new scramble.' : 'Return the cube to solved. Follow these moves or solve it your own way.');
   }
   snapshot(facelets: string, serial?: number): void {
     const isNewEvent = this.remember({ type: 'FACELETS', facelets, serial });
-    this.cube.parse(facelets);
+    const snapshot = this.cube.parse(facelets);
     if (this.phase === 'synchronizing') { this.synchronize(facelets, serial); return; }
     // GAN firmware can report snapshot counter 0 at move 255 without a turn.
     const counterQuirk = this.lastSerial === 255 && serial === 0 && facelets === this.facelets;
@@ -180,6 +186,13 @@ export class TimerEngine {
     const distance = !counterQuirk && serial !== undefined && this.lastSerial !== undefined ? serialDistance(serial, this.lastSerial) : 0;
     if (distance >= 240) {
       console.info('[Timer diagnostics] Ignored stale cube snapshot', { serial, lastSerial: this.lastSerial, distance });
+      return;
+    }
+    if (this.phase === 'scrambling' && this.cube.isSolved(snapshot)) {
+      this.pattern = snapshot;
+      if (!counterQuirk) this.lastSerial = serial;
+      this.visualizationMoves = [];
+      this.prepare(this.scramble);
       return;
     }
     if ((this.phase === 'recovery' && this.result?.status === 'incomplete') ||
@@ -256,10 +269,14 @@ export class TimerEngine {
     }
   }
   private guide(move: string, hostTime: number): void {
+    if (this.phase === 'scrambling' && this.cube.isSolved(this.pattern)) {
+      this.prepare(this.scramble);
+      return;
+    }
     const target = this.checkpoints[this.checkpoints.length - 1];
     if (this.cube.equals(this.pattern, target)) {
-      this.progress = this.instructions.length; this.partial = [];
-      this.completed.fill(true); this.partialAllowed = false;
+      this.progress = this.instructions.length; this.partial = []; this.offTrack = [];
+      this.completed.fill(true);
       if (this.phase === 'recovering') {
         this.phase = 'finished';
         this.message = 'Cube solved. Preparing a new scramble.';
@@ -270,31 +287,33 @@ export class TimerEngine {
       }
       return;
     }
-    if (this.cube.isSolved(this.pattern)) {
-      this.progress = this.instructions.length - movesOf(this.scramble).length;
+    const reached = this.checkpoints.findIndex(pattern => this.cube.equals(this.pattern, pattern));
+    if (reached >= 0) {
+      this.progress = reached;
       this.completed = this.instructions.map((_, i) => i < this.progress);
-      this.guidanceStart = this.progress; this.partial = []; this.partialAllowed = false;
+      this.guidanceStart = this.progress; this.partial = []; this.offTrack = [];
       this.message = 'Follow the highlighted scramble move.';
       return;
     }
     const end = this.guidanceEnd, block = this.instructions.slice(this.guidanceStart, end);
     const completed = block.filter((_, i) => this.completed[this.guidanceStart + i]);
     const checkpoint = this.checkpoints[this.guidanceStart].applyAlg(completed.join(' '));
-    const partial = this.cube.equals(this.pattern, checkpoint) ? [] : simplifyMoves([...this.partial, move]);
-    const observed = simplifyMoves([...completed, ...partial]);
+    const partialCheckpoint = checkpoint.applyAlg(this.partial.join(' '));
+    if (this.offTrack.length) {
+      this.offTrack = this.cube.equals(this.pattern, partialCheckpoint) ? [] : simplifyMoves([...this.offTrack, move]);
+      this.message = this.offTrack.length ? 'Wrong turn. Follow correction moves back to the checkpoint.' : 'Follow the highlighted move.';
+      return;
+    }
+    const observed = simplifyMoves([...completed, ...this.partial, move]);
     // Only the current commuting block can be reordered, never a later noncommuting step.
-    this.partialAllowed = observed.every(turn => block.some(expected =>
-      turn === expected || (expected.includes('2') && !turn.includes('2') && turn[0] === expected[0])));
-    if (this.partialAllowed) {
+    if (observed.every(turn => block.some(expected => turn[0] === expected[0]) || this.partial.length > 0 && sameAxis(turn, block[0]))) {
       block.forEach((expected, i) => { this.completed[this.guidanceStart + i] = observed.includes(expected); });
       this.partial = observed.filter(turn => !block.includes(turn));
       this.progress = this.guidanceStart;
       while (this.completed[this.progress]) this.progress++;
-      if (this.progress === end) this.guidanceStart = end;
-    } else this.partial = partial;
-    const partialTarget = block.find(expected => expected[0] === this.partial[0]?.[0]);
-    this.message = this.recovery.length ? 'Wrong turn. Follow correction moves back to the checkpoint.'
-      : this.partial.length ? `Turn ${this.partial[0]} once more to complete ${partialTarget}.` : 'Follow the highlighted move.';
+      if (this.progress === end && !this.partial.length) this.guidanceStart = end;
+    } else this.offTrack = [move];
+    this.message = this.recovery.length ? 'Wrong turn. Follow correction moves back to the checkpoint.' : 'Follow the highlighted move.';
   }
   interrupt(reason: string, dnfReason: NonNullable<Solve['dnfReason']> = 'solve interrupted'): void {
     if (!this.active) return;

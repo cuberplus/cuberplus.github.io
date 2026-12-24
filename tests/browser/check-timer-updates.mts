@@ -35,6 +35,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {
     localStorage.setItem('theme', 'dark');
+    localStorage.setItem('sharing-mode', 'text');
     Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: {} });
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { window.sharedBlitzText = text; } } });

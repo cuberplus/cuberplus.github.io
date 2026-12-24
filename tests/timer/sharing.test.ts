@@ -4,6 +4,8 @@ import { backupJSON, readSolveSummaries, readSolves, saveSolves, validateBackup 
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import type { Solve } from '../../timer/src/Core/engine';
 import { makeSolve } from '../analyzer/testUtils';
+import { singleText, snapshotText } from '../../src/sharing/text';
+import { cfopKey } from '../../timer/src/Analysis/cfop';
 
 let cube: Cube;
 beforeAll(async () => { cube = await loadCube(); });
@@ -12,6 +14,33 @@ const native = (): Solve => ({
   createdAt: '2026-11-24T12:00:00Z', scramble: 'R', startFacelets: cube.facelets(cube.solved().applyAlg('R')),
   duration: 12345, status: 'complete', timingBasis: 'device-fit',
   moves: [{ move: "R'", elapsed: 0, hostTime: 1234567, serial: 18, localTimestamp: 1234, cubeTimestamp: 5678 }],
+});
+test('single text includes every native CFOP step, including zero and unreached steps, with the URL last', async () => {
+  const solve = native();
+  solve.duration = 21000;
+  solve.moves = Array.from({ length: 7 }, (_, index) => ({ ...solve.moves[0], elapsed: index * 1000 }));
+  solve.cfop = { version: 1, key: cfopKey(solve), cross: 3, ends: [0, 1, 2, 3, 4, 5, 7], cases: [], pairs: [] };
+  const text = await singleText(solve, 3);
+  expect(text.split('\n')).toEqual([
+    'CuberPlus Solve: 21.000', 'Cross: 0.000', 'F2L Slot 1: 0.000', 'F2L Slot 2: 1.000',
+    'F2L Slot 3: 1.000', 'F2L Slot 4: 1.000', 'OLL: 1.000', 'PLL: 2.000', 'https://cuberplus.com',
+  ]);
+  solve.status = 'incomplete';
+  solve.cfop = { ...solve.cfop, key: cfopKey(solve), ends: [0] };
+  expect(await singleText(solve, 2)).toContain('PLL: --\nhttps://cuberplus.com');
+});
+test('single text preserves individual imported step names and timings', async () => {
+  const solve = native();
+  const imported = { ...makeSolve(), date: solve.createdAt, endDate: undefined };
+  solve.imported = imported;
+  const text = await singleText(solve, 2);
+  for (const step of imported.steps) expect(text).toContain(`${step.name}: ${step.time.toFixed(2)}`);
+  expect(text.split('\n').at(-1)).toBe('https://cuberplus.com');
+});
+test('average text uses one solve per line, preserving penalties, trims and DNF before the final URL', () => {
+  expect(snapshotText({ kind: 'average', time: 12, rows: [
+    { time: 10, trimmed: 'best' }, { time: 12, trimmed: null, penalty: 2 }, { time: 'DNF', trimmed: 'worst' },
+  ] }, 2)).toBe('CuberPlus Ao3: 12.00\n(10.00)\n12.00+\n(DNF)\nhttps://cuberplus.com');
 });
 test('native snapshots retain playable data, omit identity/notes/raw clocks, and never mutate the original', async () => {
   const solve = native(), before = JSON.stringify(solve);

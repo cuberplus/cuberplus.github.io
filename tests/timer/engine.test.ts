@@ -321,20 +321,13 @@ test('returning to a non-solved checkpoint by a different sequence clears stale 
   expect(engine.phase).toBe('ready');
 });
 
-test('setup and scramble are normalized separately and commuting guidance cannot skip the setup boundary', () => {
+test('a direct route is normalized as one path while the saved scramble stays unchanged', () => {
   const { engine, turn } = create();
   engine.synchronize(cube.facelets(cube.solved().applyAlg("R2 L'")));
-  engine.prepare('R L R', ["L", "R'", "R'"]);
-  expect(engine.instructions).toEqual(['L', 'R2', 'R2', 'L']);
-  turn('R2');
-  expect(engine.completed).toEqual([false, true, false, false]);
-  expect(engine.progress).toBe(0);
-  turn('L');
-  expect(engine.progress).toBe(2);
-  expect(engine.completed).toEqual([true, true, false, false]);
-  turn('L');
-  expect(engine.completed).toEqual([true, true, false, true]);
-  turn('R2');
+  engine.prepare('R L R', ["L", "R'", "R'", 'R2', 'L']);
+  expect(engine.instructions).toEqual(['L2']);
+  expect(engine.scramble).toBe('R2 L');
+  turn('L2');
   expect(engine.phase).toBe('ready');
 });
 
@@ -428,19 +421,40 @@ test.each([false, true])('returning to solved restarts the original scramble aft
   const { engine, records, turn } = create();
   if (setup) {
     engine.synchronize(cube.facelets(cube.solved().applyMove('F')));
-    engine.prepare('R U2', ["F'"]);
+    engine.prepare('R U2', ["F'", 'R', 'U2']);
     turn("F'");
   }
   turn('R'); turn('F');
   expect(engine.recovery).toEqual(["F'"]);
   turn("F'"); turn("R'");
   expect(engine.recovery).toEqual([]);
-  expect(engine.progress).toBe(setup ? 1 : 0);
+  expect(engine.progress).toBe(0);
+  expect(engine.instructions).toEqual(['R', 'U2']);
   expect(engine.nextMove).toBe('R');
   expect(engine.scramble).toBe('R U2');
   expect(engine.phase).toBe('scrambling');
   expect(records).toHaveLength(0);
   turn('R'); turn('U2');
+  expect(engine.phase).toBe('ready');
+});
+
+test.each(['turn', 'snapshot', 'uncounted snapshot'] as const)('a solved %s restores the original scramble even when solved is not on the rerouted path', source => {
+  const { engine, records, turn } = create('B U2');
+  engine.synchronize(cube.facelets(cube.solved().applyMove('F')));
+  engine.prepare('B U2', ['B', "F'", 'U2']);
+  turn('R', 1);
+  expect(engine.recovery).toEqual(["R'"]);
+  if (source === 'turn') { turn("R'"); turn("F'"); }
+  else engine.snapshot(SOLVED, source === 'snapshot' ? 50 : undefined);
+  expect(engine.scramble).toBe('B U2');
+  expect(engine.instructions).toEqual(['B', 'U2']);
+  expect(engine.completed).toEqual([false, false]);
+  expect(engine.progress).toBe(0);
+  expect(engine.recovery).toEqual([]);
+  expect(engine.phase).toBe('scrambling');
+  expect(records).toHaveLength(0);
+  const serial = source === 'snapshot' ? 51 : source === 'uncounted snapshot' ? 100 : undefined;
+  turn('B', serial); turn('U2', serial === undefined ? undefined : serial + 1);
   expect(engine.phase).toBe('ready');
 });
 
@@ -680,7 +694,8 @@ test('stale snapshots do not roll back newer turns; mismatches invalidate record
     turn('R', 8);
     engine.snapshot(SOLVED, 7);
     expect(engine.phase).toBe('scrambling');
-    engine.snapshot(SOLVED, 8);
+    expect(engine.progress).toBe(1);
+    engine.snapshot(cube.facelets(cube.solved().applyMove('F')), 8);
     expect(engine.phase).toBe('recovery');
   });
 });
@@ -917,7 +932,7 @@ test('a mismatch after a new scramble turn does not invalidate the previous comp
     turn('R'); turn('U2'); turn('U2'); turn("R'");
     engine.prepare('F L2');
     turn('F');
-    engine.snapshot(SOLVED);
+    engine.snapshot(cube.facelets(cube.solved().applyMove('R')));
     expect(engine.phase).toBe('recovery');
     expect(engine.result?.status).toBe('complete');
   });
@@ -937,13 +952,88 @@ test('preparation failure does not invalidate an already completed solve', () =>
   });
 });
 
-test('arbitrary synchronized cube state requires a valid solving setup', () => {
+test('arbitrary synchronized cube state requires a route ending at the target, not a solving setup', () => {
   const { engine } = create();
   engine.synchronize(cube.facelets(cube.solved().applyMove('F')));
-  expect(() => engine.prepare('R')).toThrow('Setup');
-  engine.prepare('R', ["F'"]);
+  expect(() => engine.prepare('R')).toThrow('Route');
+  expect(() => engine.prepare('R', ["F'"])).toThrow('Route');
+  engine.prepare('R', ["F'", 'R']);
   expect(engine.instructions).toEqual(["F'", 'R']);
 });
+
+test.each([
+  ['U D F', ["U'", "D'"], ['U2', 'D2']],
+  ["U' D' F", ['U', 'D'], ['U2', 'D2']],
+  ['U D F', ['U2', 'D2'], ["U'", "D'"]],
+] as const)('wrong amounts on the expected faces stay yellow through unrelated errors: %s', (scramble, observed, adjustments) => {
+  const { engine, records, turn } = create(scramble);
+  observed.forEach(move => turn(move));
+  expect(engine.isPartialMove(0)).toBe(true);
+  expect(engine.isPartialMove(1)).toBe(true);
+  expect(engine.recovery).toEqual([]);
+  expect(engine.nextMove).toBe(adjustments[0]);
+  turn('F'); turn('R');
+  expect(engine.recovery).toEqual(["R'", "F'"]);
+  expect(engine.isPartialMove(0)).toBe(true);
+  expect(engine.isPartialMove(1)).toBe(true);
+  turn("R'"); turn("F'");
+  adjustments.forEach(move => turn(move));
+  expect(engine.isPartialMove(0)).toBe(false);
+  expect(engine.isPartialMove(1)).toBe(false);
+  expect(engine.completed).toEqual([true, true, false]);
+  turn('F');
+  expect(engine.phase).toBe('ready');
+  expect(records).toHaveLength(0);
+});
+
+test.each([['U', 'D'], ['D', 'U'], ['F', 'B'], ['B', 'F'], ['L', 'R'], ['R', 'L']])('a yellow %s keeps an unexpected parallel %s yellow through unrelated errors', (face, parallel) => {
+  const wrong = 'UD'.includes(face) ? 'R' : 'U';
+  const { engine, turn } = create(`${face} ${wrong}`);
+  turn(inverse(face)); turn(parallel);
+  expect(engine.isPartialMove(0)).toBe(true);
+  expect(engine.parallelCorrections).toEqual([inverse(parallel)]);
+  expect(engine.recovery).toEqual([]);
+  turn(wrong);
+  expect(engine.recovery).toEqual([inverse(wrong)]);
+  expect(engine.parallelCorrections).toEqual([inverse(parallel)]);
+  expect(engine.isPartialMove(0)).toBe(true);
+  turn(inverse(wrong));
+  expect(engine.nextMove).toBe(inverse(parallel));
+  turn(inverse(parallel));
+  expect(engine.nextMove).toBe(`${face}2`);
+  turn(`${face}2`); turn(wrong);
+  expect(engine.phase).toBe('ready');
+});
+
+test('a parallel yellow adjustment must be cleared even after the final expected move is correct', () => {
+  const { engine, turn } = create('F');
+  turn("F'"); turn('B'); turn('F2');
+  expect(engine.completed).toEqual([true]);
+  expect(engine.phase).toBe('scrambling');
+  expect(engine.nextMove).toBe("B'");
+  turn('U');
+  expect(engine.recovery).toEqual(["U'"]);
+  expect(engine.parallelCorrections).toEqual(["B'"]);
+  turn("U'"); turn("B'");
+  expect(engine.phase).toBe('ready');
+});
+
+test.each([
+  ['R U F2 L D B', "D2 F R' U L2"],
+  ['R', 'R U'],
+  ['R U2', 'R U2'],
+])('the local solver routes %s directly to %s without changing the saved target', async (initial, scramble) => {
+  const { engine, turn } = create();
+  engine.synchronize(cube.facelets(cube.solved().applyAlg(initial)));
+  const route = await cube.route(engine.facelets, scramble);
+  engine.prepare(scramble, route);
+  if (initial === scramble) expect(route).toEqual([]);
+  route.forEach(move => turn(move));
+  expect(engine.phase).toBe('ready');
+  expect(engine.scramble).toBe(scramble);
+  expect(engine.facelets).toBe(cube.facelets(cube.solved().applyAlg(scramble)));
+  expect(engine.active).toBeNull();
+}, 60000);
 
 test('turns during synchronization require a new snapshot', () => {
   return expectDiagnostics({

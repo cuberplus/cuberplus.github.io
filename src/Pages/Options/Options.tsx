@@ -46,9 +46,6 @@ export default function Options() {
       <label>Font size<select aria-label="Font size" className="form-select mt-2" value={fontSize} onChange={event => setFontSize(event.target.value as typeof fontSize)}>
         <option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option>
       </select></label>
-      <label>Highlight aura<select aria-label="Highlight aura" className="form-select mt-2" value={highlightAura} onChange={event => setHighlightAura(event.target.value as typeof highlightAura)}>
-        <option value="black">Black</option><option value="white">White</option><option value="color">Darker sticker color</option>
-      </select></label>
       </fieldset>
       <fieldset className="options-general-group">
       <legend>Time display</legend>
@@ -59,16 +56,25 @@ export default function Options() {
       </fieldset>
       <fieldset className="options-general-group">
       <legend>History</legend>
-      <label className="d-block">Sharing<select className="form-select mt-2" value={sharingMode} onChange={event => setSharingMode(event.target.value === 'upload' ? 'upload' : 'text')}>
-        <option value="upload">Upload (Google Drive)</option><option value="text">Text Blob</option>
-      </select></label>
-      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0"><input type="checkbox" className="form-check-input" checked={showConjoinedCases} onChange={event => setShowConjoinedCases(event.target.checked)} />Show conjoined F2L cases in Analyzer</label><InfoTip>Include cases where multiple F2L pairs are solved together in the Cases charts and practice table.</InfoTip></div>
-      <FluencyOptions />
-      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="highlight-unsolved"><input id="highlight-unsolved" type="checkbox" className="form-check-input" checked={highlightUnsolved} aria-describedby="highlight-unsolved-help" onChange={event => setHighlightUnsolved(event.target.checked)} />Highlight solves that end unsolved</label>
-        <InfoTip id="highlight-unsolved-help">{TOOLTIPS.options.highlightUnsolved}</InfoTip></div>
       <SolveLimit value={solveLimit} change={setSolveLimit} />
       <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="all-sessions"><input id="all-sessions" type="checkbox" className="form-check-input" checked={allSessions} aria-describedby="all-sessions-help" onChange={event => setAllSessions(event.target.checked)} />Show all sessions</label>
         <InfoTip id="all-sessions-help">{TOOLTIPS.options.allSessions}</InfoTip></div>
+      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0" htmlFor="highlight-unsolved"><input id="highlight-unsolved" type="checkbox" className="form-check-input" checked={highlightUnsolved} aria-describedby="highlight-unsolved-help" onChange={event => setHighlightUnsolved(event.target.checked)} />Highlight solves that end unsolved</label>
+        <InfoTip id="highlight-unsolved-help">{TOOLTIPS.options.highlightUnsolved}</InfoTip></div>
+      </fieldset>
+      <fieldset className="options-general-group">
+      <legend>Analysis &amp; replay</legend>
+      <label>Highlight aura<select aria-label="Highlight aura" className="form-select mt-2" value={highlightAura} onChange={event => setHighlightAura(event.target.value as typeof highlightAura)}>
+        <option value="black">Black</option><option value="white">White</option><option value="color">Darker sticker color</option>
+      </select></label>
+      <div className="d-flex align-items-center gap-2"><label className="form-check mb-0"><input type="checkbox" className="form-check-input" checked={showConjoinedCases} onChange={event => setShowConjoinedCases(event.target.checked)} />Show conjoined F2L cases in Analyzer</label><InfoTip>Include cases where multiple F2L pairs are solved together in the Cases charts and practice table.</InfoTip></div>
+      <FluencyOptions />
+      </fieldset>
+      <fieldset className="options-general-group">
+      <legend>Sharing</legend>
+      <label className="d-block">Sharing<select className="form-select mt-2" value={sharingMode} onChange={event => setSharingMode(event.target.value === 'upload' ? 'upload' : 'text')}>
+        <option value="upload">Upload (Google Drive)</option><option value="text">Text Blob</option>
+      </select></label>
       </fieldset>
       <fieldset className="options-general-group">
       <legend>App &amp; reminders</legend>

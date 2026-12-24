@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import Navigation, { Footer, PageLocation, PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import { cubeConnection, useCubeConnection, type CubeEvent } from '../../shared/cube/connection';
 import { CubeButton, CubeSetupDialog, useCubeMac } from '../../shared/Components/CubeConnection';
@@ -35,6 +35,8 @@ import { BREAK_ACTIVE, BREAK_CHANGED, BREAK_SETTINGS, breakReason, readBreakSett
 import { TOOLTIPS } from '../../shared/tooltips';
 import { useSolveMetrics } from '../../shared/statistics/useSolveMetrics';
 import { ExportNotification } from '../../shared/Components/ExportNotification';
+import { TimerMarquee } from './Components/TimerMarquee';
+import { ScrambleCorrections, scrambleBounds } from './Components/ScrambleCorrections';
 
 const errorText = (error: Error): string => error.message || 'The operation failed.';
 const historyColumns = [
@@ -45,8 +47,8 @@ const historyColumns = [
   { key: 'fluency', label: 'Fluency' },
 ] as const;
 type HistoryColumn = typeof historyColumns[number]['key'];
-type HiddenVisuals = { timer: boolean; cube: boolean; progressBar: boolean };
-const hiddenVisualOptions = [['timer', 'Timer'], ['cube', 'Cube'], ['progressBar', 'Progress bar']] as const;
+type HiddenVisuals = { timer: boolean; cube: boolean; progressBar: boolean; marqueeLights: boolean };
+const hiddenVisualOptions = [['timer', 'Timer'], ['cube', 'Cube'], ['progressBar', 'Progress bar'], ['marqueeLights', 'Marquee lights']] as const;
 
 function SolvePenalty({ solve }: { solve: Solve | null | undefined }) {
   if (solve?.status === 'incomplete') return <>{' '}<span className="badge text-bg-danger solve-penalty">DNF</span></>;
@@ -58,22 +60,53 @@ function ScrambleInstructions({ timer, preparing, busy, refresh, abort }: {
   timer: TimerEngine | null; preparing: boolean; busy: boolean; refresh: () => void; abort: () => void;
 }) {
   const recovering = timer?.phase === 'recovering', solving = timer?.phase === 'solving';
-  const setupCount = timer && !recovering ? timer.instructions.length - timer.scramble.trim().split(/\s+/).length : 0;
-  const returning = recovering || (timer?.phase === 'scrambling' && timer.progress < setupCount);
-  const displayedMoves = returning && timer ? timer.instructions.slice(0, recovering ? undefined : setupCount) : timer?.scramble && !preparing ? timer.scramble.split(/\s+/) : [];
-  const displayedOffset = returning ? 0 : setupCount;
+  const rerouted = !!timer && timer.instructions.join(' ') !== timer.scramble;
+  const displayedMoves = timer && !preparing ? timer.instructions : [];
   const correctionMoves = timer?.phase === 'scrambling' || recovering ? timer.recovery : [];
+  const parallelMoves = timer?.phase === 'scrambling' || recovering ? timer.parallelCorrections : [];
+  const corrections = [...correctionMoves.map(move => ({ move, partial: false })), ...parallelMoves.map(move => ({ move, partial: true }))];
   const currentMoveClass = timer?.isPartialTurn ? 'current partial' : 'current';
-  const scrambleMoves = timer ? displayedMoves.flatMap((move, i) => correctionMoves.length && !timer.completed[i + displayedOffset] ? [] :
-    [<span key={i} className={`move ${timer.completed[i + displayedOffset] ? 'done' : !correctionMoves.length && i + displayedOffset === timer.progress ? currentMoveClass : timer.isPartialMove(i + displayedOffset) ? 'partial' : ''}`} title={timer.isPartialMove(i + displayedOffset) ? TOOLTIPS.app.partialMove : undefined}>{move}</span>]) : [];
+  const content = useRef<HTMLDivElement>(null);
+  const originalWidth = useRef<{ scramble: string; ratio: number } | null>(null);
+  const scramble = timer?.scramble, instructions = displayedMoves.join(' ');
+  useLayoutEffect(() => {
+    const frame = content.current;
+    if (!frame || !scramble || preparing) return;
+    const measure = () => {
+      const parent = frame.parentElement!;
+      const style = getComputedStyle(parent);
+      const available = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const widths = Array.from(frame.querySelectorAll<HTMLElement>('.move:not(.correction)'), node => {
+        const margins = getComputedStyle(node);
+        return node.getBoundingClientRect().width + parseFloat(margins.marginLeft) + parseFloat(margins.marginRight);
+      });
+      if (!available || !widths.length) return;
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      let prefix = 0;
+      const twoLines = widths.length === 1 ? total : Math.min(...widths.slice(0, -1).map(width => {
+        prefix += width;
+        return Math.max(prefix, total - prefix);
+      }));
+      const original = originalWidth.current;
+      const limit = rerouted && original && original.scramble === scramble ? available * original.ratio : available;
+      frame.style.maxWidth = `${Math.min(available, Math.max(...widths, Math.min(limit, twoLines + .1)))}px`;
+      const bounds = scrambleBounds(frame);
+      if (!rerouted && bounds) originalWidth.current = { scramble, ratio: Math.min(1, (bounds.right - bounds.left) / available) };
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(frame.parentElement!);
+    return () => observer?.disconnect();
+  }, [scramble, instructions, rerouted, preparing]);
+  const scrambleMoves = timer ? displayedMoves.map((move, i) =>
+    <span key={i} className={`move ${timer.completed[i] ? 'done' : !corrections.length && i === timer.progress ? currentMoveClass : timer.isPartialMove(i) ? 'partial' : ''}`} aria-hidden={corrections.length > 0 && timer.completed[i] || undefined} title={timer.isPartialMove(i) ? TOOLTIPS.app.partialMove : undefined}>{move}</span>) : [];
   return <>
     {recovering && <p className="small text-secondary mb-2">Return the cube to solved</p>}
-    {returning && !recovering && <p className="small text-secondary mb-2">First solve the current cube</p>}
     <div className={`scramble mb-3${solving ? ' scramble-solving' : ''}`} aria-label="Scramble">
-      <div className="scramble-content" aria-hidden={solving}>{timer && displayedMoves.length ? <span role="group" aria-label={returning ? 'Path to solved' : 'Original scramble'}>{scrambleMoves.slice(0, -2)}<span className="scramble-tail">{scrambleMoves.slice(-2)}</span></span>
+      <div ref={content} className={`scramble-content${displayedMoves.length ? ' scramble-content--moves' : ''}`} aria-hidden={solving}>
+      {corrections.length > 0 && !preparing && <ScrambleCorrections moves={corrections} progress={timer?.progress ?? 0} />}
+      {timer && displayedMoves.length ? <span role="group" aria-label={recovering ? 'Path to solved' : rerouted ? 'Path to scrambled state' : 'Original scramble'}>{scrambleMoves}</span>
         : !timer || timer.phase === 'disconnected' ? <span className="text-secondary">Connect a cube to generate a scramble.</span> : null}
-      {correctionMoves.length > 0 && !preparing && <span role="group" aria-label="Correction moves">{correctionMoves.map((move, i) =>
-        <span key={i} className={`move correction ${i === 0 ? 'current' : ''}`}>{move}</span>)}</span>}
       </div>
       {solving && <div className="scramble-placeholder text-secondary">
         <span role="status">Scrambles hidden while solving</span>
@@ -125,7 +158,7 @@ export default function App() {
   }, []);
   const [battery, setBattery] = useState<number | null>(null);
   const [mac, setMac] = useCubeMac();
-  const { precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions, showFluency } = useContext(SettingsContext);
+  const { theme, precision, solveLimit, session: selectedSession, setSession, allSessions, setAllSessions, showFluency } = useContext(SettingsContext);
   const fluencyMetrics = useSolveMetrics(history, { highlight: false });
   const [overTurnPenalty, setOverTurnPenalty] = useState(() => { try { return localStorage.getItem('timer-over-turn-penalty') === 'true'; } catch { return false; } });
   const [inspection, setInspection] = useState(() => { try { return localStorage.getItem('timer-inspection') === 'true'; } catch { return false; } });
@@ -151,9 +184,10 @@ export default function App() {
   const [hiddenVisuals, setHiddenVisuals] = useState<HiddenVisuals>(() => {
     try {
       const hidden = JSON.parse(localStorage.getItem('timer-hide-distracting-visuals') ?? 'false') as Partial<HiddenVisuals> | boolean | null;
-      if (typeof hidden !== 'object' || hidden === null) return { timer: hidden === true, cube: hidden === true, progressBar: hidden === true };
-      return { timer: hidden.timer === true, cube: hidden.cube === true, progressBar: hidden.progressBar === true };
-    } catch { return { timer: false, cube: false, progressBar: false }; }
+      if (typeof hidden !== 'object' || hidden === null) return { timer: hidden === true, cube: hidden === true, progressBar: hidden === true, marqueeLights: hidden === true };
+      return { timer: hidden.timer === true, cube: hidden.cube === true, progressBar: hidden.progressBar === true,
+        marqueeLights: hidden.marqueeLights === true || hidden.marqueeLights === undefined && hidden.timer === true && hidden.cube === true && hidden.progressBar === true };
+    } catch { return { timer: false, cube: false, progressBar: false, marqueeLights: false }; }
   });
   const [retrying, setRetrying] = useState(false);
   const session = retrying ? 'Retries' : selectedSession;
@@ -504,13 +538,20 @@ export default function App() {
     if (!timer || preparing.current || !allowed.includes(timer.phase)) return;
     const token = ++generation.current, initial = timer.facelets;
     scrambleAbort.current = new AbortController();
-    preparing.current = true; setBusy(true); setStatus(recover || existingScramble ? 'Finding moves to return the cube to solved...' : 'Generating scramble and setup locally...');
+    preparing.current = true; setBusy(true); setStatus(recover ? 'Finding moves to return the cube to solved...' : '');
     try {
-      const [scramble, setup] = await Promise.all([recover || existingScramble ? Promise.resolve(recover ? '' : existingScramble) : sessionScramble(sessionGenerator(sessionRef.current), Math.random, scrambleAbort.current.signal), initial === SOLVED ? Promise.resolve([]) : timer.cube.solution(initial)]);
+      let scramble = recover ? '' : existingScramble || await sessionScramble(sessionGenerator(sessionRef.current), Math.random, scrambleAbort.current.signal);
       if (token !== generation.current) return;
+      let route: string[];
+      do {
+        scramble = recover ? '' : retry.current?.scramble ?? scramble;
+        route = recover ? initial === SOLVED ? [] : await timer.cube.solution(initial)
+          : initial === SOLVED ? movesOf(scramble) : await timer.cube.route(initial, scramble);
+        if (token !== generation.current) return;
+      } while (!recover && retry.current && retry.current.scramble !== scramble);
       if (timer.facelets !== initial || !allowed.includes(timer.phase)) throw new Error('Cube changed during preparation. Resynchronize and try again.');
-      if (recover) timer.prepareRecovery(setup);
-      else timer.prepare(retry.current?.scramble ?? scramble, setup);
+      if (recover) timer.prepareRecovery(route);
+      else timer.prepare(scramble, route);
       setStatus('');
     } catch (failure) {
       if (token === generation.current) { console.error('[Timer diagnostics] Scramble preparation failed', { phase: timer.phase, initialFacelets: initial, currentFacelets: timer.facelets, bufferedEvents: queued.current.length }, failure); queued.current = []; setStatus(''); finishRetry(); timer.fail('Scramble preparation failed. Read the cube state to retry.', false); setError(failure instanceof Error ? failure.message : 'Scramble generation failed.'); }
@@ -801,7 +842,9 @@ export default function App() {
   </table></div>, [visibleHistory, historySort, precision, historyNow, showFluency, solveMetrics, fluencyMetrics]);
   const solving = timer?.phase === 'solving';
   const hideTimer = solving && hiddenVisuals.timer, hideCube = solving && hiddenVisuals.cube, hideProgressBar = solving && hiddenVisuals.progressBar;
-  const allVisualsHidden = Object.values(hiddenVisuals).every(Boolean), someVisualsHidden = Object.values(hiddenVisuals).some(Boolean);
+  const clownPoker = theme === 'clown-poker';
+  const visualOptions = hiddenVisualOptions.filter(([key]) => key !== 'marqueeLights' || clownPoker);
+  const allVisualsHidden = visualOptions.every(([key]) => hiddenVisuals[key]), someVisualsHidden = visualOptions.some(([key]) => hiddenVisuals[key]);
   const connected = timer && timer.phase !== 'disconnected';
   const canConnect = !!cube && !busy && !connecting && !sharedCube.connecting && !connected && !!navigator.bluetooth && window.isSecureContext;
   const simulate = (move: string) => receive({ type: 'MOVE', timestamp: performance.now(), move, face: 'URFDLB'.indexOf(move[0]), direction: move.endsWith("'") ? 1 : 0, localTimestamp: performance.now(), cubeTimestamp: null });
@@ -864,13 +907,13 @@ export default function App() {
       </details>
       <details className="mt-3">
         <summary className="visuals-summary timer-option-row">
-          <input type="checkbox" className="form-check-input m-0" aria-labelledby="hide-visuals-title" aria-describedby="hide-visuals-help" checked={allVisualsHidden} ref={element => { if (element) element.indeterminate = someVisualsHidden && !allVisualsHidden; }} onClick={event => event.stopPropagation()} onChange={event => changeHiddenVisuals({ timer: event.target.checked, cube: event.target.checked, progressBar: event.target.checked })} />
+          <input type="checkbox" className="form-check-input m-0" aria-labelledby="hide-visuals-title" aria-describedby="hide-visuals-help" checked={allVisualsHidden} ref={element => { if (element) element.indeterminate = someVisualsHidden && !allVisualsHidden; }} onClick={event => event.stopPropagation()} onChange={event => changeHiddenVisuals({ timer: event.target.checked, cube: event.target.checked, progressBar: event.target.checked, marqueeLights: event.target.checked })} />
           <span onClick={event => event.preventDefault()}><InfoTip id="hide-visuals-help">{TOOLTIPS.app.solvingVisuals}</InfoTip></span>
           <span id="hide-visuals-title" className="timer-option-label">Hide distracting visuals</span>
         </summary>
         <fieldset className="mt-3 ms-3">
           <legend className="visually-hidden">Visuals hidden while solving</legend>
-          {hiddenVisualOptions.map(([key, label]) => <label key={key} className="form-check"><input type="checkbox" className="form-check-input" checked={hiddenVisuals[key]} onChange={event => changeHiddenVisuals({ ...hiddenVisuals, [key]: event.target.checked })} /><span className="form-check-label">{label}</span></label>)}
+          {visualOptions.map(([key, label]) => <label key={key} className="form-check"><input type="checkbox" className="form-check-input" checked={hiddenVisuals[key]} onChange={event => changeHiddenVisuals({ ...hiddenVisuals, [key]: event.target.checked })} /><span className="form-check-label">{label}</span></label>)}
         </fieldset>
       </details>
       <ReplayHighlightOptions />
@@ -881,6 +924,7 @@ export default function App() {
     {!['Saved locally', 'Saving locally...'].includes(storage) && <p className="text-secondary small mb-3">{storage}</p>}
     {timerBreak && <BreakReminder timerBreak={timerBreak} history={history} drills={breakSettings.drills} remaining={Math.max(0, Math.ceil((timerBreak.until - breakNow) / 1000))} />}
     <section hidden={!!timerBreak} className={`panel timer-panel ${!connected ? 'timer-disconnected ' : ''}${timer?.phase === 'ready' ? 'ready' : ''}`}>
+      {clownPoker && <TimerMarquee active={!hiddenVisuals.marqueeLights && (timer?.phase === 'ready' || solving)} />}
       {retry.current && <p className="small text-secondary" role="status">Retry will be saved in Retries, then return to {retry.current.previousSession || 'Default'}.{' '}
         <button className="btn btn-sm btn-outline-secondary" disabled={busy || solving || resynchronizing.current} onClick={() => { finishRetry(); if (timer?.phase === 'disconnected') timer.message = 'Connect your cube to begin.'; else void prepareScramble(); }}>Cancel retry</button></p>}
       <ScrambleInstructions timer={timer} preparing={preparing.current} busy={busy}
@@ -896,7 +940,7 @@ export default function App() {
           </div>
           <div className="timer-details">
             {inspecting && (!readinessDisplay || !!inspectionStatus) && <p className={`small mb-0 ${inspectionStatus === 'DNF' ? 'text-danger' : 'text-warning'}`} aria-label="Inspection status">Inspection{inspectionStatus ? `: ${inspectionStatus === 'DNF' ? 'DNF' : '+2'}` : minimumInspection > 0 && inspectionTime < minimumInspection * 1000 ? `: inspect at least ${minimumInspection}s to avoid +2` : ''}</p>}
-            {!(solve?.status === 'incomplete' && message === solve.reason) && !/^(?:Follow the highlighted|Wrong turn\.|Turn .+ once more to complete |Scramble complete\.)/.test(message) && <p className="small mb-0" role="status">{message}</p>}
+            {message !== 'Connect your cube to begin.' && !(solve?.status === 'incomplete' && message === solve.reason) && !/^(?:Follow the highlighted|Wrong turn\.|Turn .+ once more to complete |Scramble complete\.)/.test(message) && <p className="small mb-0" role="status">{message}</p>}
           </div>
       </>}
       </div>{!hideCube && <div className="col-lg-5">

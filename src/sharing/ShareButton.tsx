@@ -5,7 +5,7 @@ import type { Snapshot } from './snapshot';
 import { ActionIcon } from '../../shared/Components/ActionIcon';
 
 const ShareDialog = lazy(() => import('./ShareDialog'));
-export function ShareButton({ load, text, label = 'Share solve', disabled = false }: { load: () => Promise<Snapshot | string>; text?: (precision: 2 | 3) => string; label?: string; disabled?: boolean }) {
+export function ShareButton({ load, text, label = 'Share solve', disabled = false }: { load: () => Promise<Snapshot | string>; text?: (precision: 2 | 3) => string | Promise<string>; label?: string; disabled?: boolean }) {
   const { sharingMode, precision } = useContext(SettingsContext);
   const [open, setOpen] = useState(false);
   return <>

@@ -31,6 +31,10 @@ function UploadSettings({ children }: { children: ReactNode }) {
   const settings = useContext(SettingsContext);
   return <SettingsContext.Provider value={{ ...settings, sharingMode: 'upload' }}>{children}</SettingsContext.Provider>;
 }
+function TextSettings({ children }: { children: ReactNode }) {
+  const settings = useContext(SettingsContext);
+  return <SettingsContext.Provider value={{ ...settings, sharingMode: 'text' }}>{children}</SettingsContext.Provider>;
+}
 const renderUpload = (children: ReactNode) => render(<UploadSettings>{children}</UploadSettings>);
 beforeEach(() => {
   jest.clearAllMocks(); localStorage.clear();
@@ -89,13 +93,15 @@ test('publishing failures show an actionable error and permit retry without retu
   await screen.findByLabelText('Public snapshot link');
 });
 test('text sharing keeps Ao1000 concise, preserves the result, and never starts Google authentication', async () => {
-  render(<ShareDialog load={async () => ({ ...snapshot, rows: Array.from({ length: 1000 }, (_, index) => ({ ...snapshot.rows[0], number: index + 1 })) })} close={() => {}} />);
+  render(<TextSettings><ShareDialog load={async () => ({ ...snapshot, rows: Array.from({ length: 1000 }, (_, index) => ({ ...snapshot.rows[0], number: index + 1 })) })} close={() => {}} /></TextSettings>);
   await screen.findByText('1000 solves selected');
   const text = (screen.getByLabelText('Result to share') as HTMLTextAreaElement).value;
   expect(text).toContain('Ao1000: 12.00');
   expect(text).toContain('https://cuberplus.com');
   expect(text).toContain('more solves');
   expect(text.length).toBeLessThanOrEqual(1800);
+  expect(text.split('\n').at(-1)).toBe('https://cuberplus.com');
+  expect(text.split('\n').slice(1, -2).every(line => line === '12.00')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Copy result' }));
   expect(screen.getByRole('status').textContent).toBe('Select and copy the result above.');
   expect(connectSharing).not.toHaveBeenCalled();
@@ -114,7 +120,7 @@ test('Blitz obeys Upload mode and publishes its text result to Google Drive', as
 });
 test('text sharing bypasses recording retrieval and validation', async () => {
   const load = jest.fn(async () => { throw new Error('Recording is no longer saved locally.'); });
-  render(<ShareButton load={load} text={() => 'CuberPlus Ao1000: 12.00\nhttps://cuberplus.com'} />);
+  render(<TextSettings><ShareButton load={load} text={() => 'CuberPlus Ao1000: 12.00\nhttps://cuberplus.com'} /></TextSettings>);
   fireEvent.click(screen.getByRole('button', { name: 'Share solve' }));
   await waitFor(() => expect((screen.getByLabelText('Result to share') as HTMLTextAreaElement).value).toContain('Ao1000: 12.00'));
   expect(load).not.toHaveBeenCalled();

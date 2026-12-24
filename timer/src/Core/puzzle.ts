@@ -1,4 +1,4 @@
-import { KPattern, type KPatternData, type KPuzzle, type KTransformation } from 'cubing/kpuzzle';
+import { KPattern, KTransformation, type KPatternData, type KPuzzle } from 'cubing/kpuzzle';
 import { puzzles } from 'cubing/puzzles';
 import { randomScrambleForEvent } from 'cubing/scramble';
 import { experimentalSolve3x3x3IgnoringCenters } from 'cubing/search';
@@ -105,6 +105,14 @@ export class Cube {
   }
   async solution(facelets: string): Promise<string[]> {
     return movesOf((await experimentalSolve3x3x3IgnoringCenters(this.parse(facelets))).toString());
+  }
+  async route(facelets: string, scramble: string): Promise<string[]> {
+    const current = new KTransformation(this.puzzle, Object.fromEntries(
+      Object.entries(this.parse(facelets).patternData).map(([name, orbit]) =>
+        [name, { permutation: orbit.pieces, orientationDelta: orbit.orientation }])));
+    // Solving target^-1 * current gives current^-1 * target, a direct route.
+    const relative = this.puzzle.algToTransformation(scramble).invert().applyTransformation(current).toKPattern();
+    return this.isSolved(relative) ? [] : this.solution(this.facelets(relative));
   }
 }
 

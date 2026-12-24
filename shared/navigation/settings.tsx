@@ -32,10 +32,10 @@ type Settings = {
   showFluency: boolean; setShowFluency(value: boolean): void;
   highlightUnsolved: boolean; setHighlightUnsolved(value: boolean): void;
 };
-export const SettingsContext = createContext<Settings>({ sharingMode: 'text', setSharingMode: () => {}, showConjoinedCases: false, setShowConjoinedCases: () => {}, theme: 'dark', isDark: true, precision: 2, solveLimit: DEFAULT_SOLVE_LIMIT, session: 'Default', allSessions: true, error: '', showMinutes: true, fontSize: 'normal', disabledMistakes: ['f2lChoice'], replayHighlight: 'current', highlightAura: 'black', showFluency: false, setShowFluency: () => {}, highlightUnsolved: true, setHighlightUnsolved: () => {}, setHighlightAura: () => {}, setReplayHighlight: () => {}, setShowMinutes: () => {}, setFontSize: () => {}, setDisabledMistakes: () => {}, setTheme: () => {}, setPrecision: () => {}, setSolveLimit: () => {}, setSession: () => {}, setAllSessions: () => {} });
+export const SettingsContext = createContext<Settings>({ sharingMode: 'upload', setSharingMode: () => {}, showConjoinedCases: false, setShowConjoinedCases: () => {}, theme: 'dark', isDark: true, precision: 2, solveLimit: DEFAULT_SOLVE_LIMIT, session: 'Default', allSessions: true, error: '', showMinutes: true, fontSize: 'normal', disabledMistakes: ['f2lChoice'], replayHighlight: 'current', highlightAura: 'black', showFluency: false, setShowFluency: () => {}, highlightUnsolved: true, setHighlightUnsolved: () => {}, setHighlightAura: () => {}, setReplayHighlight: () => {}, setShowMinutes: () => {}, setFontSize: () => {}, setDisabledMistakes: () => {}, setTheme: () => {}, setPrecision: () => {}, setSolveLimit: () => {}, setSession: () => {}, setAllSessions: () => {} });
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [sharingMode, setSharingMode] = useState<'upload' | 'text'>(() => read('sharing-mode') === 'upload' ? 'upload' : 'text');
+  const [sharingMode, setSharingMode] = useState<'upload' | 'text'>(() => read('sharing-mode') === 'text' ? 'text' : 'upload');
   const [showConjoinedCases, setShowConjoinedCases] = useState(() => read('show-conjoined-cases') === 'true');
   const [theme, setTheme] = useState(savedTheme), [precision, setPrecision] = useState<2 | 3>(() => read('timer-time-precision') === '3' ? 3 : 2);
   const [solveLimit, setSolveLimit] = useState(savedSolveLimit);
