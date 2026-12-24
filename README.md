@@ -69,6 +69,14 @@ another approval. The review-policy workflow executes only trusted default-branc
 code, including when evaluating forks. GitHub protection is the authoritative
 gate: local hooks alone can be bypassed or missing in another clone.
 
+PRs use squash merging only, retaining the release title as the commit subject.
+GitHub secret scanning and push protection are enabled. Production uses
+GitHub Pages' Actions source: after all `Tests` jobs pass on `main`, deployment
+downloads that run's exact build artifact and checks that its commit is still
+current. Failed, PR, non-main and stale CI runs do not publish. Manual
+`npm run deploy` is intentionally blocked; pushing `gh-pages` no longer deploys
+the site.
+
 The build typechecks and lints application code, tests, mocks, shared modules,
 maintenance scripts, and Vite configuration before writing `build/`. Compiler and lint
 rules reject implicit returns, unused declarations, implicit dictionary-property

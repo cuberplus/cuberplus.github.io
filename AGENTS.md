@@ -34,6 +34,20 @@ authors require `mpfeifer1` approval on the current commit. The owner-review
 workflow must execute only trusted default-branch code, never PR code with its
 privileged token.
 
+Squash-merge passing PRs only. Keep the squash commit subject identical to the
+PR's `Release A.BB.CC: <summary>` title, with required contributor/session trailers
+in its body. Merge commits and rebase merging are disabled.
+
+Production deployment is automatic and CI-gated: only a successful `Tests` push
+run for the current `main` commit can publish its exact build artifact to GitHub
+Pages. Failed, PR, non-main and stale runs must not deploy. Never manually publish
+`gh-pages`, run a direct Pages deployment, or bypass this gate; `npm run deploy`
+intentionally refuses manual publication.
+
+Never commit credentials or secrets. Keep GitHub secret scanning and push
+protection enabled; resolve blocked secrets at their source rather than bypassing
+the protection.
+
 # Links
 
 Never add underlined hyperlink text. Present navigation and external links as

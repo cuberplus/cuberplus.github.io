@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
+import { canDeploy } from '../../scripts/check-deployment.mts';
 
 test('push checks stop on the first failure and preserve its exit code', () => {
   const called: string[] = [];
@@ -55,6 +56,21 @@ test('default version increments preserve padding and carry at 99', () => {
   assert.equal(incrementVersion('1.01.99'), '1.02.00');
   assert.equal(incrementVersion('1.99.99'), '2.00.00');
   assert.throws(() => incrementVersion('1.01.100'), /Invalid version/);
+});
+
+test('deployment accepts only passing CI for current main and blocks manual publication', () => {
+  const run = { conclusion: 'success', event: 'push', head_branch: 'main', head_sha: 'current' };
+  assert.equal(canDeploy(run, 'current'), true);
+  assert.equal(canDeploy(run, 'newer'), false);
+  assert.equal(canDeploy({ ...run, conclusion: 'failure' }, 'current'), false);
+  assert.equal(canDeploy({ ...run, event: 'pull_request' }, 'current'), false);
+  assert.equal(canDeploy({ ...run, head_branch: 'feature' }, 'current'), false);
+  const result = spawnSync(process.execPath, [
+    '--require', fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url)),
+    fileURLToPath(new URL('../../scripts/deploy.mts', import.meta.url)),
+  ], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Deployments are CI-gated/);
 });
 
 test('owner-authored PRs need no reviewer; others need current, non-dismissed owner approval', () => {
