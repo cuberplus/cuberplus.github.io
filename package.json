@@ -11,6 +11,9 @@
     "esbuild@0.25.12": true,
     "fsevents@2.3.3": true
   },
+  "overrides": {
+    "parse5": "^8.1.1"
+  },
   "dependencies": {
     "@azure/msal-browser": "^5.28.0",
     "@cuberplus/navigation": "file:shared/navigation",
@@ -67,6 +70,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
+    "@jest/transform": "^29.7.0",
     "@playwright/test": "^1.56.0",
     "@swc/core": "^1.16.30",
     "@swc/jest": "^0.2.39",
