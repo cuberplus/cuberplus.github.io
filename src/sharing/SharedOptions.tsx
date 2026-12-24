@@ -43,7 +43,7 @@ export function SharedOptions({ disabled = false, preview }: { disabled?: boolea
   };
   const matching = files?.filter(file => `${file.title ?? ''} ${file.id}`.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
   return <>{!simulated && <section className="cloud-backup-panel" aria-labelledby={`${id}-sharing`}>
-    <h3 id={`${id}-sharing`} className="h6 d-flex align-items-center">Shared solves <InfoTip>Links expose all recordings in their public Drive catalogs. Revoking a link keeps shared recordings for reuse. Remove link and solve also removes recordings no remaining link uses. Delete all shared data removes every share and public catalog. Private backups, local solves, and downloaded copies are unchanged. Use the same account.</InfoTip></h3>
+    <h3 id={`${id}-sharing`} className="h6 d-flex align-items-center">Shared solves <InfoTip>Links expose catalog recordings. Revoke keeps them; Remove link and solve deletes unused ones. Delete all clears public data. Private backups, local solves and downloaded copies stay unchanged.</InfoTip></h3>
     {!api.configured() && <p role="status">Google Drive sharing is not configured on this site yet.</p>}
     <button className="btn btn-outline-primary" disabled={blocked || !api.configured()} onClick={load}>
       <GoogleLogo />Manage Google Drive shared solves</button>

@@ -89,8 +89,8 @@ export function BackupManager({ close, connected, busy, message, cloudError, api
       setStatus(`Session deleted from ${target === 'both' ? 'the cloud and this device' : target === 'cloud' ? 'the cloud' : 'this device'}.`);
     }}>
       <fieldset className="management-targets"><legend className="h6">Delete from <InfoTip>
-        Cloud deletion keeps these solves out of future backups, even if a device still has them. New solves can still be backed up.
-        Local-only deletion leaves the cloud copy available to restore. Other devices are not changed.
+        Cloud deletion excludes these solves from future backups; new solves stay eligible.
+        Local deletion keeps the cloud copy for restore. Other devices are unchanged.
       </InfoTip></legend>
         {([['cloud', 'Cloud only', deleting.cloudCount === 0 || !connected],
           ['local', 'This device only', deleting.localCount === 0],
