@@ -22,11 +22,13 @@ test('live generated updates refresh cached roles without dropping custom algori
     saveCustomAlgorithms({ [key]: ['R U'] });
     const before = getAlgorithms();
     window.addEventListener(CATALOG_CHANGED, changed);
-    updateGeneratedAlgorithms({ ...original, [key]: { shortest: 'R', ruPreferred: 'U', provisional: { shortest: true } } });
+    updateGeneratedAlgorithms({ ...original, [key]: { shortest: 'R', ruPreferred: 'U', additional: ['F', 'U'], provisional: { shortest: true } } });
     const after = getAlgorithms(), updated = after.find(value => `${value.category}-${value.id}` === key)!;
     expect(after).not.toBe(before);
-    expect(updated.options).toEqual(expect.arrayContaining([entry.algorithm, 'R', 'U', 'R U']));
+    expect(updated.options).toEqual(expect.arrayContaining([entry.algorithm, 'R', 'U', 'F', 'R U']));
     expect(updated.roles).toEqual({ Recommended: entry.algorithm, Alternate: 'R', 'R/U Preferred': 'U' });
+    expect(Object.values(updated.roles!)).not.toContain('F');
+    expect(updated.options.filter(algorithm => algorithm === 'U')).toHaveLength(1);
     expect(updated.provisional).toEqual(['R']);
     expect(changed).toHaveBeenCalledTimes(1);
   } finally {

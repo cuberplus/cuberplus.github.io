@@ -1,8 +1,9 @@
 import { KPuzzle, type KPattern } from 'cubing/kpuzzle';
 import { Alg } from 'cubing/alg';
-import { experimentalSolve3x3x3IgnoringCenters } from 'cubing/search';
+import { experimentalCountAnimatedLeaves } from 'cubing/notation';
 import { algorithmGoal, matchesAlgorithmGoal } from '../../shared/cube/algorithmGoals';
 import { algorithmLength, algorithmQtmLength, canonicalAlgorithm, SearchResourceLimit, shortestAlgorithm } from '../../scrambler/src/cube/algorithmSearch';
+import { findShallowAlgorithm } from '../../scrambler/src/cube/shallowSearch';
 import { crossRotation, loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { algorithmMatcher, cubeRotations } from '../../timer/src/Analysis/algorithmMatching';
 import { algorithms } from '../database/algorithms';
@@ -66,17 +67,36 @@ export async function solveExplorer(setup: string, step: SolveStep, custom: Cust
   const goals = step === 'F2L' && complete.length < pairCorners.length
     ? pairCorners.filter(corner => !complete.includes(corner)).map(corner => explorerGoal(cube.puzzle, step, [...complete, corner]))
     : [goal];
-  const upper = await experimentalSolve3x3x3IgnoringCenters(normalized);
   const solutions: (ExplorerSolution & { goal: KPuzzle })[] = [];
-  for (const goal of goals) {
-    let algorithm: string, candidate: string | undefined, qtmOptimal = true;
-    try {
-      algorithm = await shortestAlgorithm(goal, start, algorithmLength(upper.toString()), { onCandidate: value => { candidate = value; } });
-    } catch (failure) {
-      if (!(failure instanceof SearchResourceLimit) || candidate === undefined) throw failure;
-      algorithm = candidate; qtmOptimal = false;
+  // Every reachable 3x3 is within 20 HTM, so bounding partial goals needs no full-cube presolve.
+  let upper = 20;
+  for (const maximum of [4, 7] as const) {
+    if (maximum === 7) {
+      const input = new Alg(start);
+      if (experimentalCountAnimatedLeaves(input) <= 20) {
+        const inverse = new Alg(canonicalAlgorithm(matcher.outerMoves(start).moves.join(' '))).invert().toString();
+        if (matchesAlgorithmGoal(normalized.applyAlg(inverse), goal)) upper = Math.min(upper, algorithmLength(inverse));
+      }
+      // Only deepen with a verified bound, avoiding expensive misses before native fallback.
+      if (upper > 7 || step === 'Cube' || step === 'PLL') break;
     }
-    solutions.push({ algorithm, qtmOptimal, goal });
+    for (const goal of goals) {
+      const algorithm = findShallowAlgorithm(goal.defaultPattern().applyAlg(start), maximum);
+      if (algorithm !== undefined) solutions.push({ algorithm, qtmOptimal: true, goal });
+    }
+    if (solutions.length) break;
+  }
+  if (!solutions.length) {
+    for (const goal of goals) {
+      let algorithm: string, candidate: string | undefined, qtmOptimal = true;
+      try {
+        algorithm = await shortestAlgorithm(goal, start, upper, { onCandidate: value => { candidate = value; } });
+      } catch (failure) {
+        if (!(failure instanceof SearchResourceLimit) || candidate === undefined) throw failure;
+        algorithm = candidate; qtmOptimal = false;
+      }
+      solutions.push({ algorithm, qtmOptimal, goal });
+    }
   }
   solutions.sort((a, b) => algorithmLength(a.algorithm) - algorithmLength(b.algorithm) || algorithmQtmLength(a.algorithm) - algorithmQtmLength(b.algorithm));
   const best = solutions[0], length = algorithmLength(best.algorithm);

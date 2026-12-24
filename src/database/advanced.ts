@@ -9,6 +9,7 @@ export interface AdvancedCase {
 }
 export interface GeneratedAlgorithms {
   shortest?: string; ruPreferred?: string;
+  additional?: string[]; ruPreferredProfile?: string;
   provisional?: Partial<Record<'shortest' | 'ruPreferred', boolean>>;
 }
 export const advancedCatalog = catalog as AdvancedCase[];

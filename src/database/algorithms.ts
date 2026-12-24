@@ -222,7 +222,8 @@ function advancedAlgorithm(entry: AdvancedCase): AlgorithmCase {
   if (generated?.ruPreferred !== undefined) roles['R/U Preferred'] = generated.ruPreferred;
   const provisional = (['shortest', 'ruPreferred'] as const).flatMap(role =>
     generated?.provisional?.[role] && generated[role] !== undefined ? [generated[role]] : []);
-  return { ...entry, name: `${entry.category} ${entry.id}`, roles, provisional, options: [...new Set(Object.values(roles))] };
+  return { ...entry, name: `${entry.category} ${entry.id}`, roles, provisional,
+    options: [...new Set([...Object.values(roles), ...(generated?.additional ?? [])])] };
 }
 
 export function updateAdvancedAlgorithms(solutions: Record<string, GeneratedAlgorithms>): void {

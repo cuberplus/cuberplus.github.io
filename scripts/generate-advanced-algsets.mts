@@ -1,12 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { EOL } from 'node:os';
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { rename } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { createServer } from 'vite';
 import type { AdvancedCase, GeneratedAlgorithms } from '../src/database/advanced';
 import type { SearchCheckpoint } from '../scrambler/src/cube/algorithmSearch';
 import { runParallelGeneration } from './algorithm-generation-workers.mts';
+import { prepareGenerationWrite as prepareWrite, writeGeneration as write } from './algorithm-generation-storage.mts';
 
 const argument = (name: string) => {
   const index = process.argv.indexOf(name);
@@ -33,24 +31,6 @@ const selectedCases = selected ? new Set(selected.split(',')) : undefined;
 const selectedEntries = catalog.filter(entry => !selectedCases || selectedCases.has(`${entry.category}-${entry.id}`));
 const entries = selectedEntries.filter((_, index) => workerIndex < 0 || index % workers === workerIndex);
 if (!entries.length) throw new Error('No matching catalog cases. Run scripts/import-advanced-algsets.mts first.');
-interface Progress { current: string; stage: string; updatedAt: string; total: number; shortest: number; ruPreferred: number; workers: number; maxStates: number }
-function prepareWrite(file: URL, value: Record<string, GeneratedAlgorithms> | SearchCheckpoint | Progress): URL {
-  const temporary = new URL(file.href + '.tmp');
-  const json = JSON.stringify(value) + EOL;
-  writeFileSync(temporary, file.pathname.endsWith('.gz') ? gzipSync(json, { level: 1 }) : json);
-  return temporary;
-}
-async function write(file: URL, value: Record<string, GeneratedAlgorithms> | SearchCheckpoint | Progress) {
-  const temporary = prepareWrite(file, value);
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(temporary, file); return; }
-    catch (failure) {
-      const code = (failure as NodeJS.ErrnoException).code;
-      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || attempt >= 49) throw failure;
-      await delay(Math.min(200, 20 * (attempt + 1)));
-    }
-  }
-}
 async function progress(current: string, stage: string) {
   await write(new URL(workerIndex < 0 ? 'progress.json' : `${workerIndex}-progress.json`, output), {
     current, stage, updatedAt: new Date().toISOString(), total: catalog.length, workers, maxStates,

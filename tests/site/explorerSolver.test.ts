@@ -64,6 +64,14 @@ test('a completed step returns no moves rather than disturbing the cube', async 
   expect(await solveExplorer("(R U R' U')99999996", 'Cube')).toEqual({ algorithm: '', qtmOptimal: true });
 });
 
+test.each(["(R U R' U')99999996", '(x)99999996'])('native fallback bounds compressed setup without expanding its repetitions: %s', async prefix => {
+  const cube = await loadCube(), setup = `${prefix} R U F L D`, result = await solveExplorer(setup, 'Cube');
+  expect(algorithmLength(result.algorithm)).toBe(5);
+  expect(algorithmQtmLength(result.algorithm)).toBe(5);
+  expect(result.qtmOptimal).toBe(true);
+  expect(matchesAlgorithmGoal(cube.solved().applyAlg(`${setup} ${result.algorithm}`), explorerGoal(cube.puzzle, 'Cube'))).toBe(true);
+});
+
 test.each([0, 1, 2, 3, 4, 5] as const)('step solving reuses the established cross color %i without rotating the cube', async cross => {
   const cube = await loadCube(), tilt = crossRotation(cross), inverse = new Alg(tilt).invert().toString();
   const setup = `${tilt} R U' R' ${inverse}`;
@@ -75,6 +83,17 @@ test.each([0, 1, 2, 3, 4, 5] as const)('step solving reuses the established cros
   expect(matchesAlgorithmGoal(actual, explorerGoal(cube.puzzle, 'F2L'))).toBe(true);
   expect(cube.solved().applyAlg(`${setup}\n${result.algorithm}`).patternData['CENTERS'].pieces)
     .toEqual(cube.solved().patternData['CENTERS'].pieces);
+});
+
+test.each([0, 1, 2, 3, 4, 5] as const)('seven-turn step joins preserve cross color %i and prove quarter-turn optimality', async cross => {
+  const cube = await loadCube(), tilt = crossRotation(cross), inverse = new Alg(tilt).invert().toString();
+  const setup = `${tilt} R U R' U R U2 R' ${inverse}`, result = await solveExplorer(setup, 'OLL', {}, cross);
+  expect(result.cross).toBe(cross);
+  expect(algorithmLength(result.algorithm)).toBe(7);
+  expect(algorithmQtmLength(result.algorithm)).toBe(7);
+  expect(result.qtmOptimal).toBe(true);
+  expect(matchesAlgorithmGoal(cube.solved().applyAlg(`${inverse}\n${setup}\n${result.algorithm}\n${tilt}`),
+    explorerGoal(cube.puzzle, 'OLL'))).toBe(true);
 });
 
 test.each([['', 3], ['x2', 0], ['z', 1]] as const)('without completed steps, %s uses the current bottom color %i', async (frame, cross) => {

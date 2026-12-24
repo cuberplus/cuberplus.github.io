@@ -3,6 +3,7 @@ import type { KPuzzle } from 'cubing/kpuzzle';
 import { experimentalSolveTwips } from 'cubing/search';
 import { MOVES, type Face } from './cube';
 import { isAlgorithmGoal } from '../../../shared/cube/algorithmGoals';
+import { findShallowAlgorithm } from './shallowSearch';
 
 interface Cost { poor: number; length: number; qtm: number }
 interface Node extends Cost { state: string; path: string; prefix: number; priorityPoor: number; priorityLength: number; priorityQtm: number }
@@ -74,6 +75,8 @@ export async function shortestAlgorithm(puzzle: KPuzzle, setup: string, upperBou
   if (options.checkpoint) return optimalAlgorithm(puzzle, setup, { ...options, objective: 'shortest' });
   const start = puzzle.defaultPattern().applyAlg(setup);
   if (isAlgorithmGoal(start) && !options.exclude?.some(algorithm => canonicalAlgorithm(algorithm) === '')) return '';
+  const shallow = findShallowAlgorithm(start, 4, new Set(options.exclude?.map(canonicalAlgorithm)));
+  if (shallow !== undefined) { options.onCandidate?.(shallow); return shallow; }
   const result = await experimentalSolveTwips(puzzle, start, { generatorMoves: ['U', 'R', 'F', 'D', 'L', 'B'], maxDepth: upperBound + 2 });
   if (!isAlgorithmGoal(start.applyAlg(result))) throw new Error('The exact engine returned an invalid algorithm.');
   const length = algorithmLength(result.toString());
