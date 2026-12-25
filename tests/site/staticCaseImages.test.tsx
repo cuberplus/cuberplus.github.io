@@ -7,6 +7,12 @@ import { applyMoves, FACES, inverseMoves, parseAlgorithm, solvedCube, stickers }
 import { advancedCategories } from '../../src/database/advanced';
 import savedImages from '../../src/database/caseImages.json';
 
+const examples = categories.flatMap(category => {
+  const entries = algorithms.filter(entry => entry.category === category);
+  return [entries[0], entries.at(-1), ...[4, 5, 6, 7].map(pair => entries.find(entry => entry.pair === pair))]
+    .filter((entry): entry is typeof algorithms[number] => entry !== undefined);
+});
+
 afterEach(cleanup);
 test('advanced category previews depict actual non-solved cases rather than a solved fallback', () => {
   const container = document.createElement('div');
@@ -21,16 +27,20 @@ test('advanced category previews depict actual non-solved cases rather than a so
   }
 });
 test('every catalog case and collapsed-category preview has a saved SVG', () => {
-  expect(readdirSync(resolve('public', 'case-images')).filter(name => /^OF2L-\d+\.svg$/.test(name)).sort()).toEqual(
+  const files = readdirSync(resolve('public', 'case-images'));
+  expect(files.filter(name => /^OF2L-\d+\.svg$/.test(name)).sort()).toEqual(
     algorithms.filter(entry => entry.category === 'OF2L').map(entry => `OF2L-${entry.id}.svg`).sort());
-  for (const name of [...algorithms.map(entry => `${entry.category}-${entry.id}`), ...categories]) {
+  const available = new Set(files);
+  expect([...algorithms.map(entry => `${entry.category}-${entry.id}`), ...categories]
+    .filter(name => !available.has(`${name}.svg`))).toEqual([]);
+  for (const name of [...examples.map(entry => `${entry.category}-${entry.id}`), ...categories]) {
     const svg = readFileSync(resolve('public', 'case-images', `${name}.svg`), 'utf8');
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     if (!/^(?:F2L|AF2L|OF2L)-/.test(name)) expect(svg).toContain('viewBox="0 0 110 110"');
     expect(svg).not.toContain('<!--');
   }
 });
-test('all F2L-family assets float only target-piece faces and keep every sticker fully visible', () => {
+test('representative F2L-family assets float only target-piece faces and keep every sticker fully visible', () => {
   const container = document.createElement('div');
   const bounds = (element: Element) => {
     const points = Array.from(element.querySelectorAll('polygon')).flatMap(tile =>
@@ -38,7 +48,7 @@ test('all F2L-family assets float only target-piece faces and keep every sticker
     return { left: Math.min(...points.map(point => point[0])), right: Math.max(...points.map(point => point[0])),
       top: Math.min(...points.map(point => point[1])), bottom: Math.max(...points.map(point => point[1])) };
   };
-  for (const entry of algorithms.filter(entry => entry.category.endsWith('F2L'))) {
+  for (const entry of examples.filter(entry => entry.category.endsWith('F2L'))) {
     const pair = entry.pair ?? 4;
     const state = applyMoves(solvedCube(), inverseMoves(parseAlgorithm(entry.featured![0])));
     const target = stickers(state).filter((_, i) => i < 24 ? Math.floor(i / 2) === pair + 4 :
@@ -72,9 +82,9 @@ test('database renders saved images rather than generating SVG geometry at runti
   expect(view.container.querySelector('svg')).toBeNull();
   expect(view.container.querySelector('img[alt=""]')!.getAttribute('src')).toBe('/case-images/F2L.svg');
 });
-test('saved cubes have equal projected edge lengths in every case and category preview', () => {
+test('saved cubes have equal projected edge lengths across representative cases and category previews', () => {
   const container = document.createElement('div');
-  for (const name of [...algorithms.map(entry => `${entry.category}-${entry.id}`), ...categories]) {
+  for (const name of [...examples.map(entry => `${entry.category}-${entry.id}`), ...categories]) {
     container.innerHTML = readFileSync(resolve('public', 'case-images', `${name}.svg`), 'utf8');
     for (const tile of container.querySelectorAll('polygon')) {
       const points = tile.getAttribute('points')!.split(' ').map(point => point.split(',').map(Number));

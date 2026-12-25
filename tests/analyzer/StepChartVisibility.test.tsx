@@ -93,7 +93,7 @@ function filtersFor(method: MethodName): Filters {
 }
 
 function prepare(file: string, method: MethodName): Solve[] {
-    const raw = readFileSync(join(process.cwd(), "smartcubeanalyzer", "public", "demo", file), 'utf8');
+    const raw = readFileSync(join(__dirname, 'fixtures', 'csv', file), 'utf8');
     const filters = filtersFor(method);
     const kept = FilterPanel.applyFiltersToSolves(parseCsv(raw, ','), filters, 1_000);
     return FilterPanel.compressSolves(kept, filters.steps);
@@ -102,7 +102,7 @@ function prepare(file: string, method: MethodName): Solve[] {
 async function renderCharts(solves: Solve[], method: MethodName) {
     render(React.createElement(ChartPanel, {
         solves,
-        windowSize: 1_000,
+        windowSize: 12,
         pointsPerGraph: 100,
         steps: Const.MethodSteps[method],
         goodTime: 15,
@@ -135,7 +135,7 @@ test('histogram tooltip titles use integer seconds independently of time precisi
 });
 
 test.each(['cfop-small.csv', 'acubemy.csv'])('reloading %s details redraws charts without replacing the resident worker', async file => {
-    const csv = readFileSync(join(process.cwd(), 'smartcubeanalyzer', 'public', 'demo', file), 'utf8').split(/\r?\n/).slice(0, 33).join('\n');
+    const csv = readFileSync(join(__dirname, 'fixtures', 'csv', file), 'utf8').split(/\r?\n/).slice(0, 33).join('\n');
     const imported = parseCsv(csv, ',').filter(solve => solve.method === MethodName.CFOP && !solve.isCorrupt && !solve.dnf).slice(-5);
     const compact = imported.map(solve => ({ ...solve, steps: [], recognitionTime: 0, executionTime: 0 }));
     let resident: typeof imported = compact;

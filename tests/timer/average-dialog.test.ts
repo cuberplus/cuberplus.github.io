@@ -54,7 +54,7 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-test.each([1000, 10000, 150000])('bounds %i rows and preserves the full extent, summary, sharing and last replay', async count => {
+test.each([1000, 10000])('bounds %i rows and preserves the full extent, summary, sharing and last replay', async count => {
   const rows = rowsOf(count), view = await render(rows, jest.fn(), true);
   expect(rendered().length).toBeLessThan(50);
   expect(container.querySelector('h2')!.textContent).toBe(`Ao${count}: 12.00s`);

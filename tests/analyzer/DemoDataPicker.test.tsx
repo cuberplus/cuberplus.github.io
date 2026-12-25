@@ -109,32 +109,23 @@ describe('the demo data picker', () => {
         expect(requested[0].endsWith(DEFAULT_DEMO_FILE)).toBe(true);
     });
 
-    test('the menu lists every dataset, in registry order', async () => {
+    test('the menu lists every dataset and inline description in registry order', async () => {
         await openMenu();
         const items = Array.from(document.querySelectorAll('.analyzer-data-dialog .demo-dataset'));
         expect(items.map(i => i.firstChild?.textContent)).toEqual(DEMO_DATASETS.map(d => d.name));
+        expect(items).toHaveLength(DEMO_DATASETS.length);
+        expect(items.map(i => i.querySelector('span.d-block')?.textContent))
+            .toEqual(DEMO_DATASETS.map(d => d.description));
+        for (const item of items) {
+            expect(item.querySelector('div')).toBeNull();
+            expect(item.querySelector('span.d-block')?.tagName).toBe('SPAN');
+        }
     });
 
     test('Dev Solves is first and the rest are alphabetical', () => {
         const [first, ...rest] = DEMO_DATASETS.map(d => d.name);
         expect(first).toBe('Dev Solves');
         expect(rest).toEqual([...rest].sort((a, b) => a.localeCompare(b)));
-    });
-
-    test('each entry shows its description under the name', async () => {
-        await openMenu();
-        const items = Array.from(document.querySelectorAll('.analyzer-data-dialog .demo-dataset'));
-        expect(items).toHaveLength(DEMO_DATASETS.length);
-        expect(items.map(i => i.querySelector('span.d-block')?.textContent))
-            .toEqual(DEMO_DATASETS.map(d => d.description));
-    });
-
-    test('descriptions are inline elements, keeping the item markup valid inside a link', async () => {
-        await openMenu();
-        for (const item of Array.from(document.querySelectorAll('.analyzer-data-dialog .demo-dataset'))) {
-            expect(item.querySelector('div')).toBeNull();
-            expect(item.querySelector('span.d-block')?.tagName).toBe('SPAN');
-        }
     });
 
     test('picking an entry fetches that dataset', async () => {

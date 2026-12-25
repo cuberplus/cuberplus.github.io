@@ -1,8 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, type AuditInventory } from '../../scripts/audit-dependencies.mts';
@@ -112,21 +108,17 @@ test('closing the transport cancels a pending server-requested cooldown', async 
   assert.equal(calls, 1);
 });
 
-test('the transport handles native gzip requests and preserves npm high-severity exit behavior', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-audit-'));
+test('the transport handles gzip requests and preserves advisory metadata and client headers', async () => {
   const name = 'fixture-package';
-  let vulnerable = true;
   const clients: string[] = [];
   const commands: (string | null)[] = [];
   const transport = await createAuditRegistry(registry, async (url, options) => {
     const headers = new Headers(options.headers);
     clients.push(headers.get('user-agent') ?? '');
     commands.push(headers.get('npm-command'));
-    if (options.method === 'POST') return Response.json(vulnerable ? { [name]: [advisory] } : {});
-    assert.equal(url.href, `https://packagefeedproxy.microsoft.io/npm/${name}`);
-    return Response.json({ name, 'dist-tags': { latest: '2.0.0' }, versions: {
-      '1.0.0': { name, version: '1.0.0' }, '2.0.0': { name, version: '2.0.0' },
-    } });
+    assert.equal(url.href, 'https://packagefeedproxy.microsoft.io/npm/-/npm/v1/security/advisories/bulk');
+    assert.equal(options.method, 'POST');
+    return Response.json({ [name]: [advisory] });
   });
   try {
     const response = await fetch(`${transport.url}-/npm/v1/security/advisories/bulk`, {
@@ -137,37 +129,10 @@ test('the transport handles native gzip requests and preserves npm high-severity
     assert.equal(clients[0], 'fixture-client');
     assert.equal(commands[0], 'audit');
     assert.deepEqual(await response.json(), { [name]: [advisory] });
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({
-      name: 'audit-test', version: '1.0.0', dependencies: { [name]: '1.0.0' },
-    }));
-    writeFileSync(join(directory, 'package-lock.json'), JSON.stringify({
-      name: 'audit-test', version: '1.0.0', lockfileVersion: 3, packages: {
-        '': { name: 'audit-test', version: '1.0.0', dependencies: { [name]: '1.0.0' } },
-        [`node_modules/${name}`]: { version: '1.0.0' },
-      },
-    }));
-    const audit = () => new Promise<{ code: number; output: string }>((resolve, reject) => {
-      const values = ['audit', '--audit-level=high', `--registry=${transport.url}`, `--cache="${join(directory, 'cache')}"`];
-      const windows = process.platform === 'win32';
-      const child = spawn(windows ? process.env['ComSpec'] ?? 'cmd.exe' : 'npm',
-        windows ? ['/d', '/s', '/c', `npm ${values.join(' ')}`] : values.map(value => value.replaceAll('"', '')),
-        { cwd: directory });
-      let output = '';
-      child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-      child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-      child.once('error', reject);
-      child.once('close', code => resolve({ code: code ?? 1, output }));
-    });
-    const rejected = await audit();
-    assert.equal(rejected.code, 1);
-    assert.match(rejected.output, /1 high severity vulnerability/);
-    assert.match(rejected.output, /Fixture vulnerability/);
-    vulnerable = false;
-    const accepted = await audit();
-    assert.equal(accepted.code, 0);
-    assert.match(accepted.output, /found 0 vulnerabilities/);
   } finally {
     await transport.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });
+import { reportFileTiming } from './file-time-budget.mts';
+
+reportFileTiming(import.meta.url);

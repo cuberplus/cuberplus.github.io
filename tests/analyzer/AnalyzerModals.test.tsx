@@ -1,9 +1,8 @@
 /** @jest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { cleanup, fireEvent, render as renderView, screen, within } from '@testing-library/react';
-import { act, type ReactElement } from 'react';
-import { SettingsProvider } from '@cuberplus/navigation';
-import Options from '../../src/Pages/Options/Options';
+import { act, useContext, type ReactElement } from 'react';
+import { SettingsContext, SettingsProvider } from '@cuberplus/navigation';
 import { ActiveElement } from 'chart.js';
 import { ChartPanel } from '../../smartcubeanalyzer/src/Components/ChartPanel';
 import { AverageModal } from '../../smartcubeanalyzer/src/Components/AverageModal';
@@ -15,6 +14,12 @@ import { compressSolves } from '../../smartcubeanalyzer/src/Analysis/filterData'
 import { FLUENCY_VERSION } from '../../shared/statistics/fluency';
 import { makeSolves } from './testUtils';
 const render = (ui: ReactElement) => renderView(<SettingsProvider>{ui}</SettingsProvider>);
+function PrecisionControl() {
+    const { precision, setPrecision } = useContext(SettingsContext);
+    return <select aria-label="Time precision" value={precision} onChange={event => setPrecision(event.target.value === '3' ? 3 : 2)}>
+        <option value="2">Hundredths</option><option value="3">Thousandths</option>
+    </select>;
+}
 
 beforeEach(() => {
     localStorage.setItem('timer-time-precision', '3');
@@ -287,10 +292,9 @@ describe('Analyzer inline drill-down', () => {
 describe('chopped average modal', () => {
     test('global precision changes an already-open average without changing solve data', async () => {
         const solves = makeSolves(1).map(solve => ({ ...solve, time: 12.345 }));
-        await act(async () => { render(<><Options /><AverageModal solves={solves} numbers={[1]} percentage={0} close={() => undefined} view={() => undefined} /></>); });
+        await act(async () => { render(<><PrecisionControl /><AverageModal solves={solves} numbers={[1]} percentage={0} close={() => undefined} view={() => undefined} /></>); });
         expect(screen.getByRole('heading', { name: 'Ao1: 12.345s' })).not.toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'General' }));
-        fireEvent.change(screen.getByRole('combobox', { name: 'Time precision' }), { target: { value: '2' } });
+        fireEvent.change(screen.getByLabelText('Time precision'), { target: { value: '2' } });
         expect(screen.getByRole('heading', { name: 'Ao1: 12.35s' })).not.toBeNull();
         expect(solves[0].time).toBe(12.345);
     });

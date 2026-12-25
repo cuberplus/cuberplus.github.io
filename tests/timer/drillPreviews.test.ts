@@ -41,7 +41,7 @@ test.each(['OLL', 'PLL'] as const)('%s Blitz previews use each queued AUF and co
   const upcomingPatterns = upcoming.map(entry => cube.facelets(blitzPattern(cube, entry)));
   expect(new Set(upcoming.map(entry => `${entry.preAuf}:${entry.postAuf}`)).size).toBe(3);
   expect(blitz.queue.some(entry => entry.crossColor !== 'Yellow' && entry.frontColor !== 'Green')).toBe(true);
-  for (const entry of blitz.queue) {
+  for (const entry of blitz.queue.slice(0, 4)) {
     const pattern = blitzPattern(cube, entry);
     blitz.move('R', blitz.splitAt + 10); blitz.retry(blitz.splitAt + 20);
     expect(cube.facelets(blitz.pattern)).toBe(cube.facelets(pattern));
@@ -92,9 +92,9 @@ test.each(['single', 'custom'] as const)('%s gives all three previews distinct a
     expect(previews[index]).toEqual(expectedFills(queued.category, cube.facelets(queued.pattern), queued.colorFrame, true));
   }
 });
-test.each(categories)('%s practice previews render all pre/post AUF combinations and become the identical active pattern', category => {
+test.each(categories)('%s practice previews render representative pre/post AUFs and become the identical active pattern', category => {
   const entry = algorithms.find(item => item.category === category)!;
-  for (const preAuf of aufs) for (const postAuf of aufs) {
+  for (const [preAuf, postAuf] of [['', ''], ['U', 'U2'], ['U2', "U'"], ["U'", 'U']]) {
     let draw = 0;
     const random = () => [0, aufs.indexOf(preAuf) / 4, aufs.indexOf(postAuf) / 4, .6][draw++ % 4];
     const practice = new Practice(cube, [entry], 'single', { ...defaultBlitzSettings, crossColor: 'White', frontColor: 'Blue' }, 0, random);

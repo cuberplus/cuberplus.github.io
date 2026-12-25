@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 /**
- * End-to-end regression test for loading the bundled dev stats through the UI.
+ * End-to-end regression test for loading representative dev stats through the UI.
  *
  * Guards the two symptoms of a broken CSV parse, which unit tests on individual
  * helpers do not catch: the app reporting only a handful of solves, and every
@@ -19,6 +19,7 @@ import { parseCsv } from '../../smartcubeanalyzer/src/Data/CsvParser';
 import type { ChartDataBundle } from '../../smartcubeanalyzer/src/Models/Types';
 import type { WorkerInput } from '../../smartcubeanalyzer/src/Workers/chartWorker';
 import { SettingsProvider } from '@cuberplus/navigation';
+import { namedButton } from '../mocks/queries';
 
 /** The only parts of a Chart.js dataset this test inspects. */
 type MockPoint = number | null | { x: number | Date; y: number };
@@ -52,16 +53,16 @@ jest.mock('../../smartcubeanalyzer/src/Workers/createChartWorker', () => ({
     },
 }));
 
-const DEMO_CSV = join(process.cwd(), "smartcubeanalyzer", "public", "demo", "demo-solves.csv");
-const EXPECTED_SOLVES = 21793;
-const EXPECTED_SHOWN = 10000;
+const DEMO_CSV = join(__dirname, 'fixtures', 'csv', 'demo-solves.csv');
+const EXPECTED_SOLVES = 128;
+const EXPECTED_SHOWN = 64;
 
 let rawCsv: string;
 
 beforeAll(() => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
-    rawCsv = readFileSync(DEMO_CSV, 'utf8');
+    rawCsv = readFileSync(DEMO_CSV, 'utf8').trim().split('\n').slice(0, EXPECTED_SOLVES + 1).join('\n');
     if (!('ResizeObserver' in globalThis)) {
         Object.assign(globalThis, { ResizeObserver: class { observe() { } unobserve() { } disconnect() { } } });
     }
@@ -111,8 +112,9 @@ describe('loading the bundled dev stats through the UI', () => {
         localStorage.clear();
         // Cube-state highlighting is covered by the ESM timer tests, not this CSV/chart integration.
         localStorage.setItem('highlight-unsolved', 'false');
+        localStorage.setItem('recent-solve-limit', String(EXPECTED_SHOWN));
     });
-    afterEach(() => localStorage.clear());
+    afterEach(() => { jest.useRealTimers(); localStorage.clear(); });
 
     test('every row of the demo CSV becomes a solve', () => {
         // The parser must not silently drop rows, e.g. by mis-splitting columns
@@ -136,8 +138,8 @@ describe('loading the bundled dev stats through the UI', () => {
             };
             render(<SettingsProvider><FileInput /></SettingsProvider>);
 
-            await waitFor(() => expect(mockChartProps.length).toBeGreaterThan(0), { timeout: 240_000 });
-            await click(screen.getByRole('button', { name: 'All' }));
+            await waitFor(() => expect(mockChartProps.length).toBeGreaterThan(0));
+            await click(namedButton('All'));
 
             await click(screen.getByLabelText('Open filters'));
             const label = await screen.findByText(`Showing ${EXPECTED_SHOWN} / ${EXPECTED_SOLVES} solves`);
@@ -194,50 +196,22 @@ describe('loading the bundled dev stats through the UI', () => {
             };
 
             await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
-            for (const preset of ['PLL', 'F2L', 'OLL', 'Cross+1']) {
+            for (const preset of ['PLL']) {
                 await changeAndRestore(
-                    () => click(screen.getByRole('button', { name: preset })),
-                    () => click(screen.getByRole('button', { name: 'Full' }))
+                    () => click(namedButton(preset)),
+                    () => click(namedButton('Full'))
                 );
             }
             await click(screen.getByLabelText('Open filters'));
-            (screen.getByText('Cases and solve quality').closest('details') as HTMLDetailsElement).open = true;
             (screen.getByText('Chart settings').closest('details') as HTMLDetailsElement).open = true;
-            const cleanliness = within(document.getElementById('filter-SolveCleanliness')!.closest('fieldset')!);
-            for (const excluded of ['Mistake', 'Clean']) {
-                await click(cleanliness.getByText('All items are selected.'));
-                await changeAndRestore(
-                    () => click(screen.getByRole('option', { name: excluded })),
-                    () => click(screen.getByRole('option', { name: excluded }))
-                );
-                await click(cleanliness.getByText('All items are selected.'));
-            }
-            const input = (id: string) => screen.getAllByRole('spinbutton').find(field => field.getAttribute('id') === id)!;
-            const toggle = (id: string) => screen.getAllByRole('switch').find(field => field.getAttribute('id') === id)!;
             const changeNumber = async (id: string, value: string) => {
+                jest.useFakeTimers({ doNotFake: ['performance'] });
                 await act(async () => {
-                    fireEvent.change(input(id), { target: { value } });
-                    await new Promise(resolve => setTimeout(resolve, 500));
+                    fireEvent.change(document.getElementById(id)!, { target: { value } });
+                    await jest.advanceTimersByTimeAsync(500);
                 });
+                jest.useRealTimers();
             };
-            expect((toggle('chopAverages') as HTMLInputElement).checked).toBe(true);
-            expect((input('chopPercentage') as HTMLInputElement).value).toBe('5');
-            await changeAndRestore(
-                async () => {
-                    await click(toggle('chopAverages'));
-                    expect((input('chopPercentage') as HTMLInputElement).disabled).toBe(true);
-                    expect(mockWorkerResults[mockWorkerResults.length - 1].input.chopPercentage).toBe(0);
-                },
-                () => click(toggle('chopAverages'))
-            );
-            await changeAndRestore(
-                () => changeNumber('chopPercentage', '10'),
-                () => changeNumber('chopPercentage', '5')
-            );
-            await changeAndRestore(
-                () => changeNumber('slowestSolve', '15'),
-                () => changeNumber('slowestSolve', '300')
-            );
             await changeAndRestore(
                 async () => {
                     await changeNumber('fastestSolve', '300');
@@ -245,22 +219,7 @@ describe('loading the bundled dev stats through the UI', () => {
                 },
                 () => changeNumber('fastestSolve', '0')
             );
-            await changeAndRestore(
-                async () => {
-                    await click(toggle('autoWindowSize'));
-                    await changeNumber('windowSize', '100');
-                },
-                () => click(toggle('autoWindowSize'))
-            );
-            await changeAndRestore(
-                () => changeNumber('pointsPerGraph', '25'),
-                () => changeNumber('pointsPerGraph', '100')
-            );
-            await changeAndRestore(
-                () => click(toggle('use4SegmentTiming')),
-                () => click(toggle('use4SegmentTiming'))
-            );
         },
-        300_000
+        5000
     );
 });

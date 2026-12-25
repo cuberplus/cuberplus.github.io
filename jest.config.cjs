@@ -27,6 +27,8 @@ const common = {
   },
 };
 module.exports = {
+  testSequencer: '<rootDir>/tests/mocks/fastFirstSequencer.mts',
+  reporters: ['default', '<rootDir>/tests/mocks/timeBudgetReporter.cts'],
   projects: [
     { ...common, displayName: 'site', testEnvironment: 'jsdom', testMatch: ['<rootDir>/tests/site/**/*.test.ts?(x)', '<rootDir>/tests/scrambler/**/*.test.ts?(x)'] },
     { ...common, displayName: 'analyzer', testEnvironment: 'node', testMatch: ['<rootDir>/tests/analyzer/**/*.test.ts?(x)'] },

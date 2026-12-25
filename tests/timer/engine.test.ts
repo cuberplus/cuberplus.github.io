@@ -2,7 +2,7 @@ import { expectDiagnostics } from '../mocks/expectDiagnostics';
 import { jest } from '@jest/globals';
 import { KPattern } from 'cubing/kpuzzle';
 import { TimerEngine, finalizeTiming, setPenalty, solveTime, type RecordedTurn, type Solve } from '../../timer/src/Core/engine';
-import { Cube, SOLVED, inverse, isMove, loadCube, locations, movesOf, simplifyMoves, generateStageScramble } from '../../timer/src/Core/puzzle';
+import { Cube, SOLVED, inverse, loadCube, locations, movesOf, simplifyMoves, randomStagePattern } from '../../timer/src/Core/puzzle';
 
 let cube: Cube;
 beforeAll(async () => { cube = await loadCube(); });
@@ -67,8 +67,7 @@ test('the start guard cannot be bypassed by a physical turn while ready', () => 
 });
 test.each(['cross-solved', 'f2l-solved'] as const)('%s produces legal, unsolved states with the requested white stage intact', async kind => {
   for (const random of [() => 0, () => .999, Math.random]) {
-    const scramble = await generateStageScramble(kind, random), pattern = cube.solved().applyAlg(scramble);
-    expect(movesOf(scramble).every(isMove)).toBe(true);
+    const pattern = randomStagePattern(cube, kind, random);
     expect(cube.isSolved(pattern)).toBe(false);
     expect(cube.equals(cube.parse(cube.facelets(pattern)), pattern)).toBe(true);
     for (const orbit of ['EDGES', 'CORNERS'] as const) {

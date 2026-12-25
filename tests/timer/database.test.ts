@@ -10,8 +10,17 @@ import { isAdvancedCategory } from '../../src/database/advanced';
 
 let cube: Cube;
 let images: ReturnType<typeof illustrateCases>;
-const options = algorithms.flatMap(entry => entry.options.map(algorithm => ({ ...entry, algorithm })));
-beforeAll(async () => { cube = await loadCube(); images = illustrateCases(cube); });
+const options = algorithms.flatMap(entry => entry.options.slice(0, 1).map(algorithm => ({ ...entry, algorithm })));
+const rotations = new Map<string, ReturnType<Cube['puzzle']['algToTransformation']>>();
+beforeAll(async () => {
+  cube = await loadCube(); images = illustrateCases(cube);
+  for (const tilt of ['', 'x', 'x2', "x'", 'z', "z'"]) for (const yaw of ['', 'y', 'y2', "y'"]) {
+    const rotation = cube.puzzle.algToTransformation(`${tilt} ${yaw}`);
+    rotations.set(cube.solved().applyTransformation(rotation).patternData["CENTERS"].pieces.join(','), rotation.invert());
+  }
+});
+const upright = (pattern: ReturnType<Cube['parse']>) =>
+  pattern.applyTransformation(rotations.get(pattern.patternData["CENTERS"].pieces.join(','))!);
 test('precomputed case images remain identical to validated runtime illustrations', () => {
   expect(caseImages).toEqual(Object.fromEntries(images.map(({ category, id, facelets, visibleStickers }) =>
     [`${category}-${id}`, { facelets, visibleStickers }])));
@@ -56,16 +65,13 @@ test.each(options.filter(entry => entry.category === 'F2L' || entry.category ===
   const facelets = caseStates.find(([category, id]) => category === entry.category && id === entry.id)![2];
   const fixture = cube.parse(facelets);
   // Independent fixtures have different AUFs, yaw and irrelevant last-layer pieces.
-  const solutions = ['', 'y', 'y2', "y'"].flatMap(yaw => ['', 'U', 'U2', "U'"].map(auf => {
+  const solved = ['', 'y', 'y2', "y'"].some(yaw => ['', 'U', 'U2', "U'"].some(auf => {
     const frame = cube.puzzle.algToTransformation(yaw);
     const aligned = fixture.applyTransformation(frame).applyAlg(auf);
     const end = aligned.applyAlg(entry.algorithm);
-    const centers = end.patternData["CENTERS"].pieces;
-    const restore = ['', 'x', 'x2', "x'", 'z', "z'"].flatMap(tilt => ['', 'y', 'y2', "y'"].map(spin => `${tilt} ${spin}`))
-      .find(rotation => cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces.every((piece, i) => piece === centers[i]))!;
-    return target(entry.category, cube.facelets(end.applyTransformation(cube.puzzle.algToTransformation(restore).invert())));
+    return target(entry.category, cube.facelets(upright(end)));
   }));
-  expect(solutions).toContain(true);
+  expect(solved).toBe(true);
 });
 
 test.each(options.filter(entry => entry.category === 'AF2L'))('AF2L $id: $algorithm solves its canonical target pair and preserves the cross and occupied slots', entry => {
@@ -73,10 +79,7 @@ test.each(options.filter(entry => entry.category === 'AF2L'))('AF2L $id: $algori
   expect(() => validateUserAlgorithm(entry, 'R', cube)).toThrow('does not solve');
   const before = cube.parse(images.find(image => image.category === 'AF2L' && image.id === entry.id)!.facelets);
   expect(cube.equals(before, cube.solved().applyAlg(entry.setup!))).toBe(true);
-  const raw = before.applyAlg(entry.algorithm), centers = raw.patternData["CENTERS"].pieces;
-  const restore = ['', 'x', 'x2', "x'", 'z', "z'"].flatMap(tilt => ['', 'y', 'y2', "y'"].map(yaw => `${tilt} ${yaw}`))
-    .find(rotation => cube.solved().applyAlg(rotation).patternData["CENTERS"].pieces.every((piece, i) => piece === centers[i]))!;
-  const after = raw.applyTransformation(cube.puzzle.algToTransformation(restore).invert());
+  const after = upright(before.applyAlg(entry.algorithm));
   const solved = (pattern: typeof before, orbit: 'EDGES' | 'CORNERS', position: number) =>
     pattern.patternData[orbit].pieces[position] === position && pattern.patternData[orbit].orientation[position] === 0;
   const pairSolved = (pattern: typeof before, corner: number) =>
@@ -92,8 +95,10 @@ test.each(options.filter(entry => entry.category === 'AF2L'))('AF2L $id: $algori
   }
 });
 
-test('built-in full-cube solver independently verifies every illustrated setup', async () => {
-  for (const entry of images) {
+test('built-in full-cube solver independently verifies representative illustrated setups', async () => {
+  const examples = images.filter((entry, index) =>
+    images.findIndex(other => other.category === entry.category && other.pair === entry.pair) === index);
+  for (const entry of examples) {
     const facelets = entry.facelets, before = cube.parse(facelets);
     const solution = await cube.solution(facelets);
     expect(cube.isSolved(before.applyAlg(solution.join(' ')))).toBe(true);

@@ -365,7 +365,7 @@ test('bulk reanalysis reports per-solve failures and handles an empty database',
   expect((await readSolves())[0]).toEqual(solve);
 });
 test('imported reanalysis ignores incidental crosses and repairs legacy inverted cross colors', async () => {
-  const rows = readFileSync(join('smartcubeanalyzer', 'public', 'demo', 'acubemy-all-solves.csv'), 'utf8').split(/\r?\n/);
+  const rows = readFileSync(join(__dirname, '..', 'analyzer', 'fixtures', 'csv', 'acubemy-all-solves.csv'), 'utf8').split(/\r?\n/);
   const row = rows.find(line => line.startsWith('286820,'))!;
   expect(row).toBeDefined();
   await importSolveCSVs([{ name: 'actual.csv', text: async () => `${rows[0]}\n${row}\n` } as File]);

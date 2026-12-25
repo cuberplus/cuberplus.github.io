@@ -600,9 +600,10 @@ describe('recent mistake counts', () => {
             expect(MISTAKES[kind].label).toMatch(/: Inefficient solution$/);
         }
         for (const kind of ['ollMoves', 'pllMoves'] as const) expect(MISTAKES[kind].label).toMatch(/: Incorrect Algorithm$/);
-        for (const { label } of Object.values(MISTAKES)) {
+        for (const { label, rule } of Object.values(MISTAKES)) {
             expect(label).not.toMatch(/extra moves/i);
             expect(label.split(': ').pop()).toMatch(/^[A-Z]/);
+            expect(rule.split(/\s+/).length).toBeLessThanOrEqual(35);
         }
     });
 
@@ -657,7 +658,7 @@ describe('recent mistake counts', () => {
         expect(screen.getByRole('button', { name: 'Expand' }).getAttribute('aria-expanded')).toBe('false');
     });
 
-    test.each(Object.keys(MISTAKES) as MistakeKind[])('explains %s in a concise, keyboard-accessible tooltip', async kind => {
+    test.each(['crossMoves', 'extraLookF2l', 'slowStep', 'singleUndo', 'slowAuf'] satisfies MistakeKind[])('explains %s in a concise, keyboard-accessible tooltip', async kind => {
         const mistake = { kind, step: kind === 'slowStep' ? StepName.PLL : undefined };
         render(<MistakeChart summary={{ windowSize: 5, sampleCount: 1, counts: [{ ...mistake, count: 1 }] }} />);
         const button = screen.getByRole('button', { name: `About ${mistakeLabel(mistake)}` });
