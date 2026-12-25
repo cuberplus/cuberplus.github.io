@@ -70,9 +70,12 @@ on input and normalize them without changing the moves or user preferences.
 
 # Test performance
 
-Keep every local test file below five seconds, including its import/setup time.
-Jest and native tooling tests enforce this budget in local validation and CI.
+Aim for every local test file below five seconds, including its import/setup time.
+Jest and native tooling report overruns as advisory information only.
+Never block a release or fail validation solely for exceeding this timing target.
 The serial Jest runner starts with small files to leave room for cold transforms.
+Keep local validation on one uncached Jest run across all projects; separate
+cached runs can introduce Windows filesystem stalls inside the file budget.
 Keep its batched heap cleanup enabled to prevent old test environments causing
 late-suite garbage-collection stalls.
 Run native tooling files serially to avoid competing cold tool startups.

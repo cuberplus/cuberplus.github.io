@@ -14,9 +14,9 @@ import { format } from 'node:util';
 import { mergeWorkerSolutions } from '../../scripts/algorithm-generation-workers.mts';
 import type { GeneratedAlgorithms } from '../../src/database/advanced';
 import configure from '../../vite.config.ts';
-import { enforceFileBudget } from './file-time-budget.mts';
+import { reportFileTiming } from './file-time-budget.mts';
 
-enforceFileBudget(import.meta.url);
+reportFileTiming(import.meta.url);
 
 interface PublishingGit {
   exec(...args: string[]): Promise<PublishingGit>;

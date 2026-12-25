@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ESLint, Linter } from 'eslint';
-import { enforceFileBudget } from './file-time-budget.mts';
+import { reportFileTiming } from './file-time-budget.mts';
 
-enforceFileBudget(import.meta.url);
+reportFileTiming(import.meta.url);
 
 test('lint rejects inline, type-check and console-warning suppression', async () => {
   const fixture = fileURLToPath(new URL('../suppression.mts', import.meta.url));

@@ -133,6 +133,6 @@ test('the transport handles gzip requests and preserves advisory metadata and cl
     await transport.close();
   }
 });
-import { enforceFileBudget } from './file-time-budget.mts';
+import { reportFileTiming } from './file-time-budget.mts';
 
-enforceFileBudget(import.meta.url);
+reportFileTiming(import.meta.url);

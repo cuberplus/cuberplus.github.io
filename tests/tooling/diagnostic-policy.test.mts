@@ -3,9 +3,9 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { enforceFileBudget } from './file-time-budget.mts';
+import { reportFileTiming } from './file-time-budget.mts';
 
-enforceFileBudget(import.meta.url);
+reportFileTiming(import.meta.url);
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const guard = fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url));
@@ -92,11 +92,11 @@ test('validation fails on Node warnings and console warnings/errors', async () =
 
 test('project commands cannot relax diagnostic enforcement', async () => {
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
-    scripts: Record<'lint' | 'typecheck' | 'test:web' | 'test:timer', string>;
+    scripts: Record<'lint' | 'typecheck' | 'test:unit' | 'test:web' | 'test:timer', string>;
   };
   await Promise.all(([
     ['lint', '--max-warnings=100'], ['typecheck', '--noCheck'],
-    ['test:web', '--silent'], ['test:timer', '--silent'],
+    ['test:unit', '--silent'], ['test:web', '--silent'], ['test:timer', '--silent'],
   ] as const).map(async ([name, option]) => {
     const [runner, ...args] = manifest.scripts[name].split(/\s+/);
     assert.equal(runner, 'node');

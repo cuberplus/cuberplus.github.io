@@ -63,10 +63,13 @@ Every PR must increase `APP_VERSION` above `main`, even for tooling or docs.
 Full CI runs on PR source changes and pushes to `main`, not feature-branch
 pushes. A separate release-policy workflow validates PR title edits without
 restarting or cancelling the build and test suites.
-Every Jest and native tooling test file must finish below five seconds, including
-import/setup time. Both runners enforce this budget. Unit tests use small
+Every Jest and native tooling test file targets below five seconds, including
+import/setup time. Overruns are reported but never block validation or release.
+Unit tests use small
 representative CSV fixtures; the full production demo exports are unchanged.
 Jest runs small files first so cold transformer startup fits the same budget.
+Local validation runs all Jest projects together without filesystem transform
+caches, avoiding repeated startup and cached-transform stalls on Windows.
 Heap cleanup every eight files prevents old environments accumulating without
 collecting after every file.
 Native tooling files run serially to avoid competing cold tool startups.

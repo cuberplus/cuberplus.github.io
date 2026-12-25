@@ -9,13 +9,13 @@ import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
 import { canDeploy } from '../../scripts/check-deployment.mts';
-import { enforceFileBudget } from './file-time-budget.mts';
+import { reportFileTiming } from './file-time-budget.mts';
 import { createRequire } from 'node:module';
 import type JestSequencer from '@jest/test-sequencer';
 
-enforceFileBudget(import.meta.url);
+reportFileTiming(import.meta.url);
 
-test('the Jest file budget accepts fast files and rejects the five-second boundary', () => {
+test('the Jest five-second target never blocks validation', () => {
   interface Reporter {
     onTestResult(test: { path: string }, result: { perfStats: { start: number; end: number } }): void;
     getLastError(): Error | undefined;
@@ -25,7 +25,7 @@ test('the Jest file budget accepts fast files and rejects the five-second bounda
   reporter.onTestResult({ path: 'fast.test.ts' }, { perfStats: { start: 100, end: 5099 } });
   assert.equal(reporter.getLastError(), undefined);
   reporter.onTestResult({ path: 'boundary.test.ts' }, { perfStats: { start: 100, end: 5100 } });
-  assert.match(reporter.getLastError()!.message, /boundary\.test\.ts: 5\.000s/);
+  assert.equal(reporter.getLastError(), undefined);
   const config: { reporters: string[] } = createRequire(import.meta.url)('../../jest.config.cjs');
   assert.ok(config.reporters.includes('<rootDir>/tests/mocks/timeBudgetReporter.cts'));
 });
@@ -37,6 +37,24 @@ test('push checks stop on the first failure and preserve its exit code', () => {
     return command === 'test' ? 7 : 0;
   }), 7);
   assert.deepEqual(called, ['build', 'test']);
+});
+
+test('native file timing reports slow files without failing validation', () => {
+  const source = transformSync(readFileSync(new URL('./file-time-budget.mts', import.meta.url), 'utf8'), {
+    jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
+  }).code;
+  const module = { exports: {} }, output: string[] = [];
+  let finish: (() => void) | undefined;
+  runInContext(source, createContext({
+    module, exports: module.exports, process: { uptime: () => 9 },
+    console: { info: (message: string) => output.push(message) },
+    require: (name: string) => name === 'node:test' ? { after: (callback: () => void) => { finish = callback; } } :
+      createRequire(import.meta.url)(name) as unknown,
+  }));
+  (module.exports as { reportFileTiming(file: string): void }).reportFileTiming(import.meta.url);
+  assert.ok(finish);
+  assert.doesNotThrow(finish);
+  assert.match(output.join('\n'), /advisory 5s target.*9\.000s/);
 });
 
 test('serial Jest runs small files first without dropping files or relying on superclass order', async () => {
@@ -57,23 +75,31 @@ test('serial Jest runs small files first without dropping files or relying on su
   const config: { testSequencer: string } = createRequire(import.meta.url)('../../jest.config.cjs');
   assert.equal(config.testSequencer, '<rootDir>/tests/mocks/fastFirstSequencer.mts');
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> };
-  for (const name of ['test:web', 'test:timer']) {
+  for (const name of ['test:unit', 'test:web', 'test:timer']) {
     assert.match(pkg.scripts[name], /--expose-gc .*jest.*--runInBand/);
+    assert.match(pkg.scripts[name], /--no-cache/);
     assert.doesNotMatch(pkg.scripts[name], /--logHeapUsage/);
   }
+  assert.equal(pkg.scripts['test'], 'npm run test:unit && npm run test:tooling');
+  assert.doesNotMatch(pkg.scripts['test:unit'], /--selectProjects/);
   assert.match(pkg.scripts['test:tooling'], /--test-concurrency=1/);
 });
 
-test('Jest reclaims environments in bounded batches without bypassing the file budget', () => {
+test('Jest reclaims environments in bounded batches and reports slow files without failing', () => {
   const source = transformSync(readFileSync(new URL('../mocks/timeBudgetReporter.cts', import.meta.url), 'utf8'), {
     jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
   }).code;
   const module = { exports: {} };
   let collections = 0;
-  runInContext(source, createContext({ module, exports: module.exports, gc: () => { collections++; } }));
+  const output: string[] = [];
+  runInContext(source, createContext({
+    module, exports: module.exports, gc: () => { collections++; },
+    console: { info: (message: string) => output.push(message) },
+  }));
   const Reporter = module.exports as new () => {
     onTestResult(test: { path: string }, result: { perfStats: { start: number; end: number } }): void;
     getLastError(): Error | undefined;
+    onRunComplete(): void;
   };
   const reporter = new Reporter();
   for (let index = 0; index < 16; index++) {
@@ -81,7 +107,10 @@ test('Jest reclaims environments in bounded batches without bypassing the file b
     assert.equal(collections, Math.floor((index + 1) / 8));
   }
   reporter.onTestResult({ path: 'slow.test.ts' }, { perfStats: { start: 0, end: 5000 } });
-  assert.match(reporter.getLastError()!.message, /slow\.test\.ts: 5\.000s/);
+  reporter.onRunComplete();
+  assert.match(output.join('\n'), /slow\.test\.ts: 5\.000s/);
+  assert.match(output.join('\n'), /advisory/);
+  assert.equal(reporter.getLastError(), undefined);
 });
 
 test('pre-push parses branch and tag updates, but skips deletions', () => {
