@@ -71,6 +71,10 @@ test('upstream refusals preserve the failure status and retry instructions', asy
     assert.equal(response.status, 429);
     assert.equal(response.headers.get('Retry-After'), '2');
     assert.match(await response.text(), /HTTP 429/);
+    const metadata = await fetch(`${transport.url}fixture-package`);
+    assert.equal(metadata.status, 429);
+    assert.equal(metadata.headers.get('Retry-After'), '2');
+    assert.equal(await metadata.text(), 'Rate limited');
   } finally { await transport.close(); }
 });
 

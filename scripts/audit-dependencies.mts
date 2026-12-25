@@ -134,7 +134,11 @@ export async function createAuditRegistry(registry: URL, forward: Forward = fetc
     if (request.method !== 'GET' || target.origin !== registry.origin
       || !target.pathname.startsWith(registry.pathname)) throw new Error('Unsupported audit registry request.');
     const upstream = await relay(target, { method: 'GET' });
-    response.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json' });
+    const retryAfter = upstream.headers.get('Retry-After');
+    response.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json',
+      ...(retryAfter ? { 'Retry-After': retryAfter } : {}),
+    });
     response.end(Buffer.from(await upstream.arrayBuffer()));
   }
   const server = createServer((request, response) => {
