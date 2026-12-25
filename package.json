@@ -54,9 +54,9 @@
     "build": "npm run typecheck && npm run lint && node --require ./scripts/fail-on-warning.cts node_modules/vite/bin/vite.js build",
     "preview": "node --require ./scripts/fail-on-warning.cts node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort",
     "test": "npm run test:web && npm run test:timer && npm run test:tooling",
-    "test:web": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects site analyzer",
-    "test:timer": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
-    "test:tooling": "node --require ./scripts/fail-on-warning.cts --test tests/tooling/typed-scripts.test.mts tests/tooling/git-policy.test.mts tests/tooling/audit-dependencies.test.mts",
+    "test:web": "node --require ./scripts/fail-on-warning.cts --expose-gc node_modules/jest/bin/jest.js --runInBand --selectProjects site analyzer",
+    "test:timer": "node --require ./scripts/fail-on-warning.cts --expose-gc node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
+    "test:tooling": "node --require ./scripts/fail-on-warning.cts --test --test-concurrency=1 tests/tooling/typed-scripts.test.mts tests/tooling/diagnostic-policy.test.mts tests/tooling/lint-policy.test.mts tests/tooling/git-policy.test.mts tests/tooling/audit-dependencies.test.mts",
     "test:site": "node --require ./scripts/fail-on-warning.cts tests/browser/check-site.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-explorer.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-persistent-app.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-scramble.mts"
   },
   "browserslist": {

@@ -1,14 +1,34 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createContext, runInContext } from 'node:vm';
+import { transformSync } from '@swc/core';
 import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
 import { canDeploy } from '../../scripts/check-deployment.mts';
+import { enforceFileBudget } from './file-time-budget.mts';
+import { createRequire } from 'node:module';
+import type JestSequencer from '@jest/test-sequencer';
+
+enforceFileBudget(import.meta.url);
+
+test('the Jest file budget accepts fast files and rejects the five-second boundary', () => {
+  interface Reporter {
+    onTestResult(test: { path: string }, result: { perfStats: { start: number; end: number } }): void;
+    getLastError(): Error | undefined;
+  }
+  const Reporter = createRequire(import.meta.url)('../mocks/timeBudgetReporter.cts') as new () => Reporter;
+  const reporter = new Reporter();
+  reporter.onTestResult({ path: 'fast.test.ts' }, { perfStats: { start: 100, end: 5099 } });
+  assert.equal(reporter.getLastError(), undefined);
+  reporter.onTestResult({ path: 'boundary.test.ts' }, { perfStats: { start: 100, end: 5100 } });
+  assert.match(reporter.getLastError()!.message, /boundary\.test\.ts: 5\.000s/);
+  const config: { reporters: string[] } = createRequire(import.meta.url)('../../jest.config.cjs');
+  assert.ok(config.reporters.includes('<rootDir>/tests/mocks/timeBudgetReporter.cts'));
+});
 
 test('push checks stop on the first failure and preserve its exit code', () => {
   const called: string[] = [];
@@ -17,6 +37,51 @@ test('push checks stop on the first failure and preserve its exit code', () => {
     return command === 'test' ? 7 : 0;
   }), 7);
   assert.deepEqual(called, ['build', 'test']);
+});
+
+test('serial Jest runs small files first without dropping files or relying on superclass order', async () => {
+  const { default: Base } = createRequire(import.meta.url)('@jest/test-sequencer') as { default: typeof JestSequencer };
+  const { default: Sequencer } = createRequire(import.meta.url)('../mocks/fastFirstSequencer.mts') as {
+    default: new () => { sort(tests: { path: string }[]): Promise<{ path: string }[]> };
+  };
+  const original = Base.prototype.sort;
+  Base.prototype.sort = tests => Promise.resolve([...tests].reverse());
+  const paths = ['../site/mistakeDefaults.test.ts', '../site/Site.test.tsx', '../timer/app.test.ts']
+    .map(path => fileURLToPath(new URL(path, import.meta.url)));
+  try {
+    for (const order of [paths, [...paths].reverse()]) {
+      const sorted = await new Sequencer().sort(order.map(path => ({ path })));
+      assert.deepEqual(sorted.map(test => test.path), paths);
+    }
+  } finally { Base.prototype.sort = original; }
+  const config: { testSequencer: string } = createRequire(import.meta.url)('../../jest.config.cjs');
+  assert.equal(config.testSequencer, '<rootDir>/tests/mocks/fastFirstSequencer.mts');
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> };
+  for (const name of ['test:web', 'test:timer']) {
+    assert.match(pkg.scripts[name], /--expose-gc .*jest.*--runInBand/);
+    assert.doesNotMatch(pkg.scripts[name], /--logHeapUsage/);
+  }
+  assert.match(pkg.scripts['test:tooling'], /--test-concurrency=1/);
+});
+
+test('Jest reclaims environments in bounded batches without bypassing the file budget', () => {
+  const source = transformSync(readFileSync(new URL('../mocks/timeBudgetReporter.cts', import.meta.url), 'utf8'), {
+    jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
+  }).code;
+  const module = { exports: {} };
+  let collections = 0;
+  runInContext(source, createContext({ module, exports: module.exports, gc: () => { collections++; } }));
+  const Reporter = module.exports as new () => {
+    onTestResult(test: { path: string }, result: { perfStats: { start: number; end: number } }): void;
+    getLastError(): Error | undefined;
+  };
+  const reporter = new Reporter();
+  for (let index = 0; index < 16; index++) {
+    reporter.onTestResult({ path: `fast-${index}.test.ts` }, { perfStats: { start: 0, end: 100 } });
+    assert.equal(collections, Math.floor((index + 1) / 8));
+  }
+  reporter.onTestResult({ path: 'slow.test.ts' }, { perfStats: { start: 0, end: 5000 } });
+  assert.match(reporter.getLastError()!.message, /slow\.test\.ts: 5\.000s/);
 });
 
 test('pre-push parses branch and tag updates, but skips deletions', () => {
@@ -86,67 +151,68 @@ test('owner-authored PRs need no reviewer; others need current, non-dismissed ow
   }
 });
 
-test('installed hook blocks failed, dirty and mismatched pushes, and allows a validated push', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-push-policy-'));
-  const local = join(directory, 'local'), remote = join(directory, 'remote.git');
-  const root = fileURLToPath(new URL('../../', import.meta.url));
-  mkdirSync(local);
-  const git = (cwd: string, ...args: string[]) => {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    return result.stdout.trim();
-  };
-  try {
-    git(directory, 'init', '--bare', remote);
-    git(local, 'init');
-    git(local, 'config', 'user.name', 'Policy test');
-    git(local, 'config', 'user.email', 'policy-test@example.invalid');
-    mkdirSync(join(local, '.githooks'));
-    mkdirSync(join(local, 'scripts'));
-    for (const path of ['.githooks/pre-push', 'scripts/pre-push.mts', 'scripts/fail-on-warning.cts']) {
-      const parts = path.split('/');
-      writeFileSync(join(local, ...parts), readFileSync(join(root, ...parts)));
-    }
-    writeFileSync(join(local, 'package.json'), JSON.stringify({
-      scripts: { 'check:release': 'node -e "process.exit(0)"', validate: 'node -e "process.exit(7)"' },
-    }));
-    const setup = spawnSync(process.execPath, [join(root, 'scripts', 'install-git-hooks.mts')], {
-      cwd: local, encoding: 'utf8',
+test('CI validates PR source changes and main pushes without rerunning tests on title edits', () => {
+  const tests = readFileSync(new URL('../../.github/workflows/tests.yml', import.meta.url), 'utf8');
+  const policy = readFileSync(new URL('../../.github/workflows/release-policy.yml', import.meta.url), 'utf8');
+  assert.match(tests, /push:\r?\n\s+branches:\r?\n\s+- main/);
+  assert.doesNotMatch(tests, /branches-ignore|edited/);
+  assert.match(tests, /types: \[opened, synchronize, reopened, ready_for_review\]/);
+  assert.match(policy, /types: \[opened, synchronize, reopened, edited, ready_for_review\]/);
+  assert.match(policy, /name: Release policy/);
+  assert.match(policy, /npm run check:release/);
+  assert.doesNotMatch(policy, /npm (?:ci|test)|npm run (?:build|test:)/);
+});
+
+test('the hook entrypoint blocks failed, dirty, mismatched and mutated pushes and allows full validation', () => {
+  const file = fileURLToPath(new URL('../../scripts/pre-push.mts', import.meta.url));
+  const source = transformSync(readFileSync(file, 'utf8'), {
+    jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
+  }).code;
+  const hook = readFileSync(new URL('../../.githooks/pre-push', import.meta.url), 'utf8');
+  assert.match(hook, /exec node --require \.\/scripts\/fail-on-warning\.cts \.\/scripts\/pre-push\.mts/);
+  for (const platform of ['win32', 'linux']) for (const mode of ['failed', 'dirty', 'mismatched', 'mutated', 'changed-head', 'passed']) {
+    const head = 'a'.repeat(40), old = 'b'.repeat(40), calls: string[][] = [], output: string[] = [];
+    let statusReads = 0, headReads = 0;
+    const state: { platform: string; argv: string[]; env: { ComSpec: string }; exitCode?: number } = {
+      platform, argv: [process.execPath, file], env: { ComSpec: 'cmd.exe' },
+    };
+    const context = createContext({
+      exports: {}, __filename: file, process: state,
+      console: { log: (message: string) => output.push(message) },
+      require: (name: string) => {
+        if (name === 'url' || name === 'node:url') return { pathToFileURL };
+        if (name === 'node:fs') return { readFileSync: (descriptor: number) => {
+          assert.equal(descriptor, 0);
+          return `refs/heads/feature ${mode === 'mismatched' ? old : head} refs/heads/feature ${'0'.repeat(40)}\n`;
+        } };
+        assert.equal(name, 'node:child_process');
+        return {
+          execFileSync: (command: string, args: string[]) => {
+            assert.equal(command, 'git');
+            if (args[0] === 'status') return mode === 'dirty' || mode === 'mutated' && statusReads++ > 0 ? ' M changed.txt' : '';
+            if (args[0] === 'fetch') return '';
+            assert.equal(args[0], 'rev-parse');
+            if (args[1] === 'HEAD') return mode === 'changed-head' && headReads++ > 0 ? old : head;
+            return args[1].slice(0, 40);
+          },
+          spawnSync: (command: string, args: string[]) => {
+            assert.equal(command, platform === 'win32' ? 'cmd.exe' : 'npm');
+            calls.push(Array.from(args));
+            return { status: mode === 'failed' && args.at(-1)!.includes('validate') ? 7 : 0 };
+          },
+        };
+      },
     });
-    assert.equal(setup.status, 0, setup.stdout + setup.stderr);
-    git(local, 'add', '.');
-    git(local, 'commit', '-m', 'Fixture');
-    git(local, 'remote', 'add', 'origin', remote);
-    const push = spawnSync('git', ['push', 'origin', 'HEAD:refs/heads/feature'], { cwd: local, encoding: 'utf8' });
-    assert.notEqual(push.status, 0);
-    assert.match(push.stdout + push.stderr, /Push blocked\. Fix the failed check/);
-    assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), '');
-    git(local, 'branch', 'old');
-    writeFileSync(join(local, 'package.json'), JSON.stringify({
-      scripts: { 'check:release': 'node -e "process.exit(0)"', validate: 'node -e "process.exit(0)"' },
-    }));
-    const dirty = spawnSync('git', ['push', 'origin', 'HEAD:refs/heads/feature'], { cwd: local, encoding: 'utf8' });
-    assert.notEqual(dirty.status, 0);
-    assert.match(dirty.stdout + dirty.stderr, /commit or stash working-tree changes/);
-    git(local, 'add', 'package.json');
-    git(local, 'commit', '-m', 'Passing fixture');
-    const mismatched = spawnSync('git', ['push', 'origin', 'old:refs/heads/feature'], { cwd: local, encoding: 'utf8' });
-    assert.notEqual(mismatched.status, 0);
-    assert.match(mismatched.stdout + mismatched.stderr, /check out the commit/);
-    git(local, 'push', 'origin', 'HEAD:refs/heads/feature');
-    assert.equal(git(directory, '--git-dir', remote, 'rev-parse', 'feature'), git(local, 'rev-parse', 'HEAD'));
-    const remoteHead = git(local, 'rev-parse', 'HEAD');
-    writeFileSync(join(local, 'package.json'), JSON.stringify({
-      scripts: { 'check:release': 'node -e "process.exit(0)"',
-        validate: 'node -e "require(\'node:fs\').writeFileSync(\'changed.txt\', \'during validation\')"' },
-    }));
-    git(local, 'add', 'package.json');
-    git(local, 'commit', '-m', 'Mutation fixture');
-    const mutation = spawnSync('git', ['push', 'origin', 'HEAD:refs/heads/feature'], { cwd: local, encoding: 'utf8' });
-    assert.notEqual(mutation.status, 0);
-    assert.match(mutation.stdout + mutation.stderr, /changed during validation/);
-    assert.equal(git(directory, '--git-dir', remote, 'rev-parse', 'feature'), remoteHead);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
+    const run = () => runInContext(source, context);
+    if (mode === 'dirty') assert.throws(run, /commit or stash working-tree changes/);
+    else if (mode === 'mismatched') assert.throws(run, /check out the commit/);
+    else if (mode === 'mutated' || mode === 'changed-head') assert.throws(run, /changed during validation/);
+    else {
+      run();
+      assert.equal(state.exitCode, mode === 'failed' ? 7 : 0);
+      if (mode === 'failed') assert.match(output.at(-1)!, /Push blocked\. Fix the failed check/);
+    }
+    assert.deepEqual(calls, mode === 'dirty' || mode === 'mismatched' ? [] :
+      ['check:release', 'validate'].map(command => platform === 'win32' ? ['/d', '/s', '/c', `npm run ${command}`] : ['run', command]));
   }
 });

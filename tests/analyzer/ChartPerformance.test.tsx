@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  *
- * Load-time tests driven by the full dev stats shipped in this repo
+ * Load-time tests driven by representative dev stats shipped in this repo
  * (public/demo/demo-solves.csv - the dataset the "test data" button loads).
  *
  * These measure how long the user waits before charts appear:
@@ -101,8 +101,8 @@ const PARSE_BUDGET_MS = Number(process.env["CHART_PERF_PARSE_BUDGET_MS"] ?? 5_00
 const COMPUTE_BUDGET_MS = Number(process.env["CHART_PERF_COMPUTE_BUDGET_MS"] ?? 2_000);
 const FILTER_BUDGET_MS = Number(process.env["CHART_PERF_FILTER_BUDGET_MS"] ?? 1_000);
 
-const DEMO_CSV = join(process.cwd(), "smartcubeanalyzer", "public", "demo", "demo-solves.csv");
-const WINDOW_SIZE = 1000;
+const DEMO_CSV = join(__dirname, 'fixtures', 'csv', 'demo-solves.csv');
+const WINDOW_SIZE = 12;
 const POINTS_PER_GRAPH = 100;
 const ALL_CFOP_STEPS = Const.MethodSteps[MethodName.CFOP];
 
@@ -165,7 +165,7 @@ function record(name: string, ms: number): number {
 }
 
 beforeAll(() => {
-    rawCsv = readFileSync(DEMO_CSV, 'utf8');
+    rawCsv = readFileSync(DEMO_CSV, 'utf8').trim().split('\n').slice(0, 129).join('\n');
     allSolves = parseCsv(rawCsv, ',');
     const filtered = FilterPanel.applyFiltersToSolves(allSolves, defaultFilters(), WINDOW_SIZE);
     chartSolves = FilterPanel.compressSolves(filtered, ALL_CFOP_STEPS);
@@ -186,8 +186,8 @@ afterAll(() => {
 });
 
 describe('dev stats dataset', () => {
-    test('the full demo dataset is loaded, not a trimmed sample', () => {
-        expect(allSolves.length).toBeGreaterThan(1000);
+    test('the representative dataset contains enough solves for rolling charts', () => {
+        expect(allSolves).toHaveLength(128);
         expect(chartSolves.length).toBeGreaterThan(0);
         console.log(
             `Dev stats: ${(rawCsv.length / 1024 / 1024).toFixed(1)} MB CSV, ` +

@@ -60,6 +60,16 @@ Existing non-CuberPlus hooks are not replaced automatically.
 Changes to `main` must go through a PR with successful `build`, `test:web`,
 `test:timer`, `test:tooling`, `Release policy`, and `Required owner review` checks.
 Every PR must increase `APP_VERSION` above `main`, even for tooling or docs.
+Full CI runs on PR source changes and pushes to `main`, not feature-branch
+pushes. A separate release-policy workflow validates PR title edits without
+restarting or cancelling the build and test suites.
+Every Jest and native tooling test file must finish below five seconds, including
+import/setup time. Both runners enforce this budget. Unit tests use small
+representative CSV fixtures; the full production demo exports are unchanged.
+Jest runs small files first so cold transformer startup fits the same budget.
+Heap cleanup every eight files prevents old environments accumulating without
+collecting after every file.
+Native tooling files run serially to avoid competing cold tool startups.
 Versions use `A.BB.CC` with leading zeros, for example `1.01.00`.
 Use `npm run version:bump` to increment once: `1.01.99` rolls to `1.02.00`
 (and `1.99.99` to `2.00.00`). Only skip versions when explicitly requested:

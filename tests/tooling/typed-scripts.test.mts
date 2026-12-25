@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { transformSync } from '@swc/core';
-import { createServer, transformWithEsbuild } from 'vite';
+import { transformWithEsbuild } from 'vite';
+import type { Plugin } from 'vite';
 import { IDBFactory } from 'fake-indexeddb';
-import { createServer as createSocketServer } from 'node:net';
+import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
+import { format } from 'node:util';
 import { mergeWorkerSolutions } from '../../scripts/algorithm-generation-workers.mts';
 import type { GeneratedAlgorithms } from '../../src/database/advanced';
+import configure from '../../vite.config.ts';
+import { enforceFileBudget } from './file-time-budget.mts';
+
+enforceFileBudget(import.meta.url);
 
 interface PublishingGit {
   exec(...args: string[]): Promise<PublishingGit>;
@@ -56,209 +60,94 @@ const updater = transformSync(readFileSync(updaterURL, 'utf8'), {
   module: { type: 'commonjs' },
 }).code;
 
-test('validation fails on Node warnings and console warnings/errors', () => {
-  const guard = fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url));
-  for (const script of [
-    'process.emitWarning("Unexpected validation warning")',
-    'console.warn("Unexpected validation warning")',
-    'console.error("Unexpected validation warning")',
-    'try { console.error("Unexpected validation warning"); } catch {} process.exitCode = 0',
-    'try { console.error("Unexpected validation warning"); } catch {} process.exit(0)',
-    'try { console.error = () => {}; } catch {} console.error("Unexpected validation warning")',
-    'process.on("uncaughtException", () => {}); process.emitWarning("Unexpected validation warning")',
-    'try { console.warn("Unexpected validation warning"); } catch (error) { console.error(error); }',
-    'console.warn = () => {}; console.warn("Unexpected validation warning")',
-    'globalThis.console = { warn() {} }; console.warn("Unexpected validation warning")',
-    'process.emitWarning = () => {}; process.emitWarning("Unexpected validation warning")',
-    'try { Object.defineProperty(console, "warn", { value() {} }); } catch {} console.warn("Unexpected validation warning")',
-    'try { Object.defineProperty(globalThis, "console", { value: { warn() {} } }); } catch {} console.warn("Unexpected validation warning")',
-    'try { Object.defineProperty(process, "emitWarning", { value() {} }); } catch {} process.emitWarning("Unexpected validation warning")',
-    'process.removeAllListeners("warning"); process.emitWarning("Unexpected validation warning")',
-    'try { console.warn("Unexpected validation warning"); } catch (error) { console.error(error); } process.exitCode = 0',
-    'try { console.warn("Unexpected validation warning"); } catch (error) { console.error(error); } process.exit(0)',
-    'try { console.warn("Unexpected validation warning"); } catch {} process.exitCode = 0',
-    'try { console.warn("Unexpected validation warning"); } catch {} process.exit(0)',
-    'process.noDeprecation = true; require("node:util").deprecate(() => {}, "Unexpected validation warning")()',
-    'process.removeAllListeners("warning"); process.noDeprecation = true; require("node:util").deprecate(() => {}, "Unexpected validation warning")()',
-  ]) {
-    const result = spawnSync(process.execPath, ['--require', guard, '-e', script], { encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Unexpected validation warning/);
-  }
-  for (const flags of [['--no-warnings'], ['--no-deprecation'], ['--disable-warning=ExperimentalWarning']]) {
-    const result = spawnSync(process.execPath, [...flags, '--require', guard, '-e', 'console.log("not allowed")'], { encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Warning suppression flags/);
-  }
-  for (const env of [{ NODE_NO_WARNINGS: '1' }, { NODE_OPTIONS: '--no-warnings' }]) {
-    const result = spawnSync(process.execPath, ['--require', guard, '-e', 'console.log("not allowed")'], {
-      encoding: 'utf8', env: { ...process.env, ...env },
-    });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Warning suppression flags/);
-  }
-  const handler = spawnSync(process.execPath, ['--require', guard, '-e', `
-    process.on('uncaughtException', () => {
-      console.error('Unexpected handler error');
-      console.log('Error handler completed');
-      process.exitCode = 0;
-    });
-    throw new Error('Failure');
-  `], { encoding: 'utf8' });
-  assert.equal(handler.status, 1, handler.stdout + handler.stderr);
-  assert.match(handler.stdout, /Error handler completed/);
-  assert.match(handler.stderr, /Unexpected handler error/);
-  for (const flags of [
-    ['--quiet'], ['--silent'], ['--max-warnings=10'], ['--logLevel', 'silent'],
-    ['--rule', 'no-debugger:off'], ['--no-config-lookup'], ['--noCheck'],
-  ]) {
-    const result = spawnSync(process.execPath, [
-      '--require', guard, '-e', 'console.log("not allowed")', 'policy-options', ...flags,
-    ], { encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Diagnostic suppression option is forbidden/);
-  }
-});
-
 test('install-script review rejects new scripts, changed versions and blanket approvals', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-install-policy-'));
-  const script = fileURLToPath(new URL('../../scripts/check-install-scripts.mts', import.meta.url));
-  const manifest = join(directory, 'package.json'), lockfile = join(directory, 'package-lock.json');
-  try {
-    writeFileSync(lockfile, JSON.stringify({
+    const script = transformSync(readFileSync(new URL('../../scripts/check-install-scripts.mts', import.meta.url), 'utf8'), {
+      jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
+    }).code;
+    const lockfile = JSON.stringify({
       packages: {
         '': { hasInstallScript: true },
         'node_modules/@fixture/native': { version: '1.2.3', hasInstallScript: true },
         'node_modules/platform/node_modules/optional': { version: '2.0.0', hasInstallScript: true, optional: true },
       },
-    }));
+    });
     for (const [allowScripts, status] of [
       [{ '@fixture/native@1.2.3': true, 'optional@2.0.0': true }, 0],
       [{ '@fixture/native@1.2.3': true }, 1],
       [{ '@fixture/native@1.2.2': true, 'optional@2.0.0': true }, 1],
       [{ '@fixture/native': true, 'optional@2.0.0': true }, 1],
     ] as const) {
-      writeFileSync(manifest, JSON.stringify({ allowScripts }));
-      const result = spawnSync(process.execPath, [script], { cwd: directory, encoding: 'utf8' });
-      assert.equal(result.status, status, result.stdout + result.stderr);
-      if (status) assert.match(result.stderr, /Unreviewed install script/);
+      const output: string[] = [];
+      const context = createContext({
+        exports: {},
+        console: { log: (message: string) => output.push(message) },
+        require: (name: string) => {
+          assert.equal(name, 'node:fs');
+          return { readFileSync: (file: string) => {
+            assert.ok(file === 'package.json' || file === 'package-lock.json');
+            return file === 'package.json' ? JSON.stringify({ allowScripts }) : lockfile;
+          } };
+        },
+      });
+      if (status) assert.throws(() => runInContext(script, context), /Unreviewed install script/);
+      else {
+        runInContext(script, context);
+        assert.deepEqual(output, ['Dependency install scripts have exact-version approvals.']);
+      }
     }
-  } finally {
-    unlinkSync(manifest);
-    unlinkSync(lockfile);
-    rmdirSync(directory);
-  }
 });
 
-test('project commands cannot relax diagnostic enforcement', () => {
-  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
-    scripts: Record<'lint' | 'typecheck' | 'test:web' | 'test:timer', string>;
-  };
-  for (const [name, option] of [
-    ['lint', '--max-warnings=100'], ['typecheck', '--noCheck'],
-    ['test:web', '--silent'], ['test:timer', '--silent'],
-  ] as const) {
-    const [runner, ...args] = manifest.scripts[name].split(/\s+/);
-    assert.equal(runner, 'node');
-    const result = spawnSync(process.execPath, [...args, option], {
-      encoding: 'utf8', cwd: fileURLToPath(new URL('../../', import.meta.url)), timeout: 10000,
-    });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stderr, /Diagnostic suppression option is forbidden/);
-  }
-});
-
-test('Jest rejects unexpected console warnings and errors', () => {
+test('Jest rejects unexpected console warnings and errors', async () => {
   const config: unknown = createRequire(import.meta.url)('../../jest.config.cjs');
   assert.ok(config && typeof config === 'object' && 'projects' in config && Array.isArray(config.projects));
   const project: unknown = config.projects.find((candidate: unknown) =>
     candidate && typeof candidate === 'object' && 'displayName' in candidate && candidate.displayName === 'site');
-  assert.ok(project && typeof project === 'object');
-  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-warning-policy-'));
-  const fixture = join(directory, 'warnings.test.cjs');
-  try {
-    writeFileSync(fixture, `
-      test('console warning', () => console.warn('Unexpected Jest warning'));
-      test('console error', () => console.error('Unexpected Jest error'));
-      test('caught warning still fails', () => { try { console.warn('Caught Jest warning'); } catch {} });
-      test('handlers cannot be overwritten', () => {
-        try { Object.defineProperty(console, 'warn', { value() {} }); } catch {}
-        console.warn('Protected Jest warning');
-      });
-      test('extra diagnostics cannot be hidden in an expected scope', async () => {
-        const { expectDiagnostics } = require(${JSON.stringify(fileURLToPath(new URL('../mocks/expectDiagnostics.ts', import.meta.url)))});
-        await expectDiagnostics({ warn: [['expected warning']] }, () => {
-          console.warn('expected warning'); console.warn('unexpected extra warning');
-        });
-      });
-      test('explicitly asserted diagnostics stay visible', async () => {
-        const { expectDiagnostics } = require(${JSON.stringify(fileURLToPath(new URL('../mocks/expectDiagnostics.ts', import.meta.url)))});
-        await expectDiagnostics({ warn: [['visible expected warning']] }, () => console.warn('visible expected warning'));
-      });
-    `);
-    const root = fileURLToPath(new URL('../../', import.meta.url));
-    const configuration = JSON.stringify({
-        ...project, rootDir: fileURLToPath(new URL('../../', import.meta.url)),
-        roots: [directory], testMatch: ['**/*.test.cjs'],
+  assert.ok(project && typeof project === 'object' && 'setupFilesAfterEnv' in project);
+  assert.ok(Array.isArray(project.setupFilesAfterEnv) && project.setupFilesAfterEnv.includes('<rootDir>/tests/mocks/warnings.ts'));
+  const source = transformSync(readFileSync(new URL('../mocks/warnings.ts', import.meta.url), 'utf8'), {
+    jsc: { parser: { syntax: 'typescript' }, target: 'es2022' }, module: { type: 'commonjs' },
+  }).code;
+  for (const [script, pattern] of [
+    ["console.warn('Unexpected Jest warning')", /Unexpected console warnings\/errors:\s+Unexpected Jest warning/],
+    ["console.error('Unexpected Jest error')", /Unexpected console warnings\/errors:\s+Unexpected Jest error/],
+    ["try { console.warn('Caught Jest warning'); } catch {}", /Caught Jest warning/],
+    ["try { Object.defineProperty(console, 'warn', { value() {} }); } catch {} console.warn('Protected Jest warning')", /Protected Jest warning/],
+    ["await exports.expectDiagnostics({ warn: [['expected warning']] }, () => { console.warn('expected warning'); console.warn('unexpected extra warning'); })", /2 !== 1/],
+    ["await exports.expectDiagnostics({ warn: [['visible expected warning']] }, () => console.warn('visible expected warning'))", null],
+  ] as const) {
+    const output: string[] = [], hooks: (() => void)[] = [], emitted: string[] = [];
+    const context = createContext({
+      exports: {},
+      console: {
+        warn: (...args: unknown[]) => output.push(format(...args)),
+        error: (...args: unknown[]) => output.push(format(...args)),
+      },
+      require: (name: string) => {
+        if (name === 'node:util') return { format };
+        assert.equal(name, 'node:process');
+        return { emitWarning: (warning: Error) => emitted.push(warning.message) };
+      },
+      afterEach: (hook: () => void) => hooks.push(hook),
+      afterAll: (hook: () => void) => hooks.push(hook),
+      expect: (actual: unknown) => ({
+        toHaveLength: (length: number) => { assert.ok(Array.isArray(actual)); assert.equal(actual.length, length); },
+        toEqual: (expected: unknown) => assert.deepEqual(actual, expected),
+      }),
     });
-    const runner = `require('jest').runCLI({ runInBand: true, config: ${JSON.stringify(configuration)} }, [${JSON.stringify(root)}])
-      .then(({ results }) => { process.exitCode = results.success ? 0 : 1; });`;
-    const result = spawnSync(process.execPath, [
-      '--require', fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url)),
-      '-e', runner,
-    ], { encoding: 'utf8', cwd: root });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stderr, /Unexpected console warnings\/errors:\s+Unexpected Jest warning/);
-    assert.match(result.stderr, /Unexpected console warnings\/errors:\s+Unexpected Jest error/);
-    assert.match(result.stderr, /5 failed, 1 passed, 6 total/);
-    assert.match(result.stdout + result.stderr, /visible expected warning/);
-  } finally {
-    unlinkSync(fixture);
-    rmdirSync(directory);
-  }
-});
-
-test('ESLint warnings fail even when there are no lint errors', () => {
-  const directory = mkdtempSync(fileURLToPath(new URL('../lint-warnings-', import.meta.url)));
-  const fixture = join(directory, 'warning.mts');
-  try {
-    writeFileSync(fixture, 'debugger;\n');
-    const result = spawnSync(process.execPath, [
-      '--require', fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url)),
-      fileURLToPath(new URL('../../node_modules/eslint/bin/eslint.js', import.meta.url)),
-      '--max-warnings=0', '--rule', 'no-debugger:warn', fixture,
-    ], { encoding: 'utf8', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stdout, /0 errors, 1 warning/);
-    assert.match(result.stderr, /too many warnings/);
-  } finally {
-    unlinkSync(fixture);
-    rmdirSync(directory);
-  }
-});
-
-test('lint rejects inline, type-check and console-warning suppression', () => {
-  const directory = mkdtempSync(fileURLToPath(new URL('../lint-suppressions-', import.meta.url)));
-  const fixture = join(directory, 'suppression.mts');
-  try {
-    writeFileSync(fixture, `/* eslint-disable */
-      // @ts-ignore
-      const suppressed: any = 1;
-      console.warn = () => {};
-      jest.spyOn(console, 'error').mockImplementation(() => {});
-      process.removeAllListeners('warning');
-      export { suppressed };
-    `);
-    const result = spawnSync(process.execPath, [
-      '--require', fileURLToPath(new URL('../../scripts/fail-on-warning.cts', import.meta.url)),
-      fileURLToPath(new URL('../../node_modules/eslint/bin/eslint.js', import.meta.url)),
-      '--max-warnings=0', fixture,
-    ], { encoding: 'utf8', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    for (const rule of ['noInlineConfig', 'ban-ts-comment', 'no-explicit-any', 'no-restricted-syntax']) {
-      assert.match(result.stdout, new RegExp(rule));
+    runInContext(source, context);
+    let failure: unknown;
+    try { await runInContext(`(async () => { ${script} })()`, context); } catch (error) { failure = error; }
+    for (const hook of hooks) {
+      try { hook(); } catch (error) { failure ??= error; }
     }
-  } finally { unlinkSync(fixture); rmdirSync(directory); }
+    if (pattern) assert.match(String(failure), pattern);
+    else {
+      assert.equal(failure, undefined);
+      assert.deepEqual(output, ['visible expected warning']);
+      assert.deepEqual(emitted, []);
+    }
+    if (script.includes('Caught Jest warning')) assert.equal(emitted.length, 1);
+  }
 });
 
 test('browser contexts fail on warnings and errors without duplicating listeners', () => {
@@ -420,21 +309,26 @@ test('typed updater closes its browser without writing on HTTP failures', async 
 
 test('caught Vite, Rollup and worker diagnostics still fail the process', () => {
   const config = new URL('../../vite.config.ts', import.meta.url).href;
-  for (const hook of ['warn', 'warnOnce', 'error', 'rollup', 'worker']) {
-    const message = `Unexpected ${hook} build warning`;
     const runner = `
       const { default: configure } = await import(${JSON.stringify(config)});
       const config = await configure({ command: 'build', mode: 'production' });
+      const results = [];
+      for (const hook of ['warn', 'warnOnce', 'error', 'rollup', 'worker']) {
+      const message = 'Unexpected ' + hook + ' build warning';
+      process.exitCode = 0;
+      let caught = false;
       try {
-        const message = ${JSON.stringify(message)};
-        switch (${JSON.stringify(hook)}) {
+        switch (hook) {
           case 'warn': config.customLogger.warn(message); break;
           case 'warnOnce': config.customLogger.warnOnce(message); break;
           case 'error': config.customLogger.error(message); break;
           case 'rollup': config.build.rollupOptions.onwarn({ code: 'PLUGIN_WARNING', message }, () => {}); break;
           case 'worker': (await config.worker.plugins()).find(plugin => plugin.name === 'cuberplus-solver-wasm').onLog('warn', { message }); break;
         }
-      } catch (error) { console.error(error); }
+      } catch (error) { caught = true; console.error(error); }
+      results.push({ hook, fatal: caught || process.exitCode === 1 });
+      }
+      process.stdout.write(JSON.stringify(results));
       process.exitCode = 0;
     `;
     const result = spawnSync(process.execPath, [
@@ -442,32 +336,40 @@ test('caught Vite, Rollup and worker diagnostics still fail the process', () => 
       '--input-type=module', '-e', runner,
     ], { encoding: 'utf8', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.ok(result.stderr.includes(message), result.stderr);
-  }
+    assert.deepEqual(JSON.parse(result.stdout), ['warn', 'warnOnce', 'error', 'rollup', 'worker'].map(hook => ({ hook, fatal: true })));
+    for (const hook of ['warn', 'warnOnce', 'error', 'rollup', 'worker']) {
+      assert.ok(result.stderr.includes(`Unexpected ${hook} build warning`), result.stderr);
+    }
 });
 
-test('Vite serves an isolated, synchronous classic theme asset at the original URL', async () => {
-  const socket = createSocketServer();
-  await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const address = socket.address();
-  assert.ok(address && typeof address !== 'string');
-  const port = address.port;
-  await new Promise<void>((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
-  const server = await createServer({ server: { host: '127.0.0.1', port, strictPort: true, open: false } });
-  try {
-    await server.listen();
-    const url = new URL('/analyzer/theme-init.js?cache=off', server.resolvedUrls!.local[0]);
-    const response = await fetch(url);
-    assert.equal(response.status, 200);
+test('Vite middleware serves an isolated, synchronous classic theme asset at the original URL', async () => {
+    const config = configure({ command: 'serve', mode: 'test' });
+    const plugin = (config.plugins!.flat() as Plugin[]).find(plugin => plugin.name === 'cuberplus-pages-and-offline')!;
+    type Response = PassThrough & { setHeader(name: string, value: string): void };
+    type Middleware = (request: { url: string }, response: Response, next: (error?: Error) => void) => void;
+    const middleware: Middleware[] = [];
+    assert.equal(typeof plugin.configureServer, 'function');
+    Reflect.apply(plugin.configureServer as (...args: unknown[]) => unknown, undefined, [{
+      middlewares: { use: (handler: Middleware) => middleware.push(handler) },
+    }]);
+    async function get(url: string) {
+      const headers = new Map<string, string>(), chunks: Uint8Array[] = [];
+      const response = Object.assign(new PassThrough(), {
+        setHeader: (name: string, value: string) => { headers.set(name.toLowerCase(), value); },
+      });
+      middleware[0]({ url }, response, error => response.destroy(error ?? new Error(`Unhandled asset: ${url}`)));
+      for await (const chunk of response as AsyncIterable<Uint8Array>) chunks.push(chunk);
+      return { headers, body: Buffer.concat(chunks) };
+    }
+    const response = await get('/analyzer/theme-init.js?cache=off');
     assert.match(response.headers.get('content-type') ?? '', /text\/javascript/);
-    const script = await response.text();
-    const stylesheet = await fetch(new URL('/analyzer/react-data-grid.css?cache=off', url));
+    const script = response.body.toString();
+    const stylesheet = await get('/analyzer/react-data-grid.css?cache=off');
     const packaged = readFileSync(new URL('../../node_modules/react-data-grid/lib/styles.css', import.meta.url));
-    assert.equal(stylesheet.status, 200);
     assert.match(stylesheet.headers.get('content-type') ?? '', /text\/css/);
-    assert.deepEqual(Buffer.from(await stylesheet.arrayBuffer()), packaged);
+    assert.deepEqual(stylesheet.body, packaged);
     const assets: { type: 'asset'; fileName: string; source: string | Uint8Array }[] = [];
-    const generateBundle = server.config.plugins.find(plugin => plugin.name === 'cuberplus-pages-and-offline')?.generateBundle;
+    const generateBundle = plugin.generateBundle;
     assert.ok(typeof generateBundle === 'function');
     Reflect.apply(generateBundle, { emitFile: (asset: (typeof assets)[number]) => { assets.push(asset); return 'grid-style'; } }, []);
     assert.equal(assets.length, 1);
@@ -491,11 +393,6 @@ test('Vite serves an isolated, synchronous classic theme asset at the original U
     assert.equal(runInContext('typeof colors + ":" + typeof theme', context), 'undefined:undefined');
     assert.deepEqual(listeners, []);
     assert.doesNotMatch(script, /\b(?:import|export|eval)\s*[(\s{]/);
-  } finally {
-    try {
-      await Promise.all(Object.values(server.environments).map(environment => environment.depsOptimizer?.scanProcessing));
-    } finally { await server.close(); }
-  }
 });
 
 const workerURL = new URL('../../src/pwa/service-worker.ts', import.meta.url);

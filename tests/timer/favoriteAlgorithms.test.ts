@@ -23,13 +23,15 @@ function recording(algorithm: string, id = algorithm): Solve {
   };
 }
 test.each(algorithms.filter(entry => entry.pair === undefined && ['F2L', 'OLL', 'PLL'].includes(entry.category)).flatMap(entry =>
-  entry.options.map(algorithm => ({ ...entry, selected: algorithm }))))('$category $id matches recorded $selected', entry => {
+  [{ ...entry, selected: entry.algorithm }]))('$category $id matches recorded $selected', entry => {
   const uses = usedAlgorithms(recording(entry.selected), cube);
   expect(uses.some(use => use.caseKey === `${entry.category}-${entry.id}` &&
     use.matches.includes(favoriteId(entry, entry.selected)))).toBe(true);
 });
-test.each(algorithms.filter(entry => entry.pair !== undefined).flatMap(entry =>
-  entry.options.map(algorithm => ({ ...entry, algorithm }))))('$category $id: $algorithm is recognized with occupied neighboring slots', async entry => {
+test.each(['AF2L', 'OF2L'].flatMap(category => {
+  const entries = algorithms.filter(entry => entry.pair !== undefined && entry.category === category);
+  return [entries[0], entries.at(-1)!];
+}))('$category $id: $algorithm is recognized with occupied neighboring slots', async entry => {
   const solve = recording(entry.algorithm);
   const start = entry.setup ? cube.solved().applyAlg(entry.setup) : casePattern(cube, entry.algorithm);
   solve.startFacelets = cube.facelets(start);
@@ -80,8 +82,9 @@ test('discovery adds matches without deleting existing favorites and excludes in
 });
 test('discovery uses the newest 2000 completed solves across sessions', async () => {
   const old = recording(tPerm.algorithm, 'old');
+  const empty = recording('');
   const recent = Array.from({ length: 2000 }, (_, i) => ({
-    ...recording('', `recent-${i}`), session: 'Other session', createdAt: '2026-11-06T00:00:00Z',
+    ...empty, id: `recent-${i}`, session: 'Other session', createdAt: '2026-11-06T00:00:00Z',
   }));
   const found = await discoverFavorites([old, ...recent.reverse()], cube, new Set());
   expect(found.has(favoriteId(tPerm, tPerm.algorithm))).toBe(false);

@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { namedButton } from '../mocks/queries';
 import { webcrypto } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NotificationsProvider } from '../../shared/Components/Notifications';
@@ -31,9 +32,9 @@ test('developer water breaks start immediately for the default duration and can 
   localStorage.setItem(BREAK_SETTINGS, settings);
   const changed = jest.fn(); window.addEventListener(BREAK_CHANGED, changed);
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-  const show = screen.getByRole('button', { name: 'Show water break' });
-  const off = screen.getByRole('button', { name: 'Force off' }) as HTMLButtonElement;
+  fireEvent.click(namedButton('Developer options'));
+  const show = namedButton('Show water break');
+  const off = namedButton('Force off') as HTMLButtonElement;
   expect(off.disabled).toBe(true);
   const before = Date.now();
   fireEvent.click(show);
@@ -56,9 +57,9 @@ test('developer water-break buttons follow expiration and external dismissal', (
   jest.useFakeTimers();
   try {
     render(<DeveloperOptions />);
-    fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-    const show = screen.getByRole('button', { name: 'Show water break' });
-    const off = screen.getByRole('button', { name: 'Force off' }) as HTMLButtonElement;
+    fireEvent.click(namedButton('Developer options'));
+    const show = namedButton('Show water break');
+    const off = namedButton('Force off') as HTMLButtonElement;
     fireEvent.click(show);
     act(() => jest.advanceTimersByTime(breakDefaults.minutes * 60000));
     expect(off.disabled).toBe(true);
@@ -75,12 +76,12 @@ test('developer tools recognize only exact loopback hosts', () => {
 
 test('unfinished-solve highlights are not a developer-only option', () => {
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(namedButton('Developer options'));
   expect(screen.queryByRole('checkbox', { name: 'Highlight solves that end unsolved' })).toBeNull();
 });
 test('developer controls are grouped by purpose with preview states in workflow order', () => {
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(namedButton('Developer options'));
   const tools = screen.getByRole('group', { name: 'Timer tools' });
   expect(within(tools).getByRole('checkbox', { name: 'Enable simulated cube' })).toBeDefined();
   expect(within(tools).getByRole('checkbox', { name: 'Enable JSON backup controls' })).toBeDefined();
@@ -99,8 +100,8 @@ test('developer controls are grouped by purpose with preview states in workflow 
 test('backup-management preview supports simulated deletion and resets without touching real backups or local storage', async () => {
   const saved = { ...localStorage };
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-  const open = screen.getByRole('button', { name: 'Preview Manage Backups' });
+  fireEvent.click(namedButton('Developer options'));
+  const open = namedButton('Preview Manage Backups');
   fireEvent.click(open);
   const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
   await within(manager).findByRole('heading', { name: 'Daily practice' });
@@ -123,8 +124,8 @@ test('backup-management preview supports simulated deletion and resets without t
 test('shared-management preview revokes and clears only sample cards without Google sign-in', async () => {
   const saved = { ...localStorage };
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview Manage Shared Solves' }));
+  fireEvent.click(namedButton('Developer options'));
+  fireEvent.click(namedButton('Preview Manage Shared Solves'));
   const manager = await screen.findByRole('dialog', { name: 'Shared solves and averages' });
   await within(manager).findByRole('heading', { name: 'Ao1000 - 12.234' });
   expect(within(manager).getByText('Simulated data')).toBeDefined();
@@ -145,22 +146,22 @@ test('shared-management preview revokes and clears only sample cards without Goo
 
 test('CSV export previews include working progress and a repeat download', async () => {
   render(<NotificationsProvider><DeveloperOptions /></NotificationsProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview CSV export in progress' }));
+  fireEvent.click(namedButton('Developer options'));
+  fireEvent.click(namedButton('Preview CSV export in progress'));
   expect(await screen.findByRole('progressbar', { name: 'CSV export progress' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Preview completed CSV export' }));
+  fireEvent.click(namedButton('Preview completed CSV export'));
   const download = screen.getByRole('link', { name: 'Download CSV again' });
   expect(download.getAttribute('download')).toBe('sample-solves.csv');
   expect(download.classList.contains('btn-primary')).toBe(true);
   expect(screen.queryByRole('progressbar', { name: 'CSV export progress' })).toBeNull();
   expect(screen.getByText('Your download has started. Save another copy anytime.')).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss CSV export' }));
+  fireEvent.click(namedButton('Dismiss CSV export'));
   expect(screen.queryByRole('status', { name: 'CSV export' })).toBeNull();
 });
 
 test('developer help does not toggle the simulated cube setting', async () => {
   render(<DeveloperOptions />);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(namedButton('Developer options'));
   const help = screen.getByRole('button', { name: /Show Try simulated cube in Timer cube setup/ });
   await act(async () => { fireEvent.click(help); });
   expect(await screen.findByRole('tooltip')).toBeDefined();
@@ -171,19 +172,19 @@ test('developer help does not toggle the simulated cube setting', async () => {
 });
 test('import previews share the real working, saving and completion notification without importing data', async () => {
   render(<NotificationsProvider><DeveloperOptions /></NotificationsProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview import in progress' }));
+  fireEvent.click(namedButton('Developer options'));
+  fireEvent.click(namedButton('Preview import in progress'));
   const notice = await screen.findByRole('status', { name: 'Solve import' });
   expect(notice.textContent).toContain('50 / 100 solves');
   expect(within(notice).getByRole('progressbar', { name: 'Import activity' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Preview import saving' }));
+  fireEvent.click(namedButton('Preview import saving'));
   expect(notice.textContent).toContain('Saving imported solves: 50 / 95');
   expect(notice.textContent).toContain('Still working; keep this tab open.');
-  fireEvent.click(screen.getByRole('button', { name: 'Preview completed import' }));
+  fireEvent.click(namedButton('Preview completed import'));
   expect(notice.classList.contains('export-notification--done')).toBe(true);
   expect(notice.textContent).toContain('Imported 95 solves; skipped 5 duplicates.');
   expect(within(notice).queryByRole('progressbar')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss solve import' }));
+  fireEvent.click(namedButton('Dismiss solve import'));
   expect(screen.queryByRole('status', { name: 'Solve import' })).toBeNull();
 });
 
@@ -191,20 +192,20 @@ test('local developer previews use the notification stack without changing real 
   const changed = jest.fn();
   window.addEventListener(developerChanged, changed);
   render(<NotificationsProvider><DeveloperOptions /></NotificationsProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Developer options' }));
+  fireEvent.click(namedButton('Developer options'));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enable simulated cube' }));
   expect(sessionStorage.getItem(simulationKey)).toBe('true');
   expect(simulationEnabled()).toBe(true);
   expect(changed).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Preview backup failure' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview PB' }));
+  fireEvent.click(namedButton('Preview backup failure'));
+  fireEvent.click(namedButton('Preview PB'));
   const stack = await waitFor(() => screen.getByRole('region', { name: 'Notifications' }));
   expect(within(stack).getByRole('alert', { name: 'Cloud backup' })).toBeDefined();
   expect(within(stack).getByRole('status', { name: 'Personal best' })).toBeDefined();
   expect(within(stack).getByRole('button', { name: 'Share PB' }).hasAttribute('disabled')).toBe(false);
   fireEvent.click(within(stack).getByRole('button', { name: 'Sign in to Google' }));
   expect(within(stack).getByRole('progressbar', { name: 'Cloud backup progress' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Preview completed backup' }));
+  fireEvent.click(namedButton('Preview completed backup'));
   expect(within(stack).getByText('Backup complete')).toBeDefined();
   fireEvent.click(within(stack).getByRole('button', { name: 'Dismiss cloud backup notification' }));
   fireEvent.click(within(stack).getByRole('button', { name: 'Dismiss personal best' }));
