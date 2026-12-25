@@ -11,8 +11,10 @@ changes directly to `main`, including as an administrator.
 Name branches `release/<APP_VERSION>/<short-kebab-case-description>`.
 Use `Release <APP_VERSION>: <short summary>` for PR titles and commit subjects.
 Bump `shared/config/version.ts` above the current `main` version in every PR,
-including documentation and tooling changes. Rebase/update and bump again if
-another release lands first. Keep the PR title aligned with its final version.
+including documentation and tooling changes. Do not update a branch merely
+because `main` advances. If reported conflicts or an obsolete version block
+the PR, merge `origin/main` without rebasing or force-pushing, and bump only
+if required to exceed `main`. Keep the PR title aligned with its final version.
 New versions must use `A.BB.CC`: the second and third components always have two
 digits, including leading zeros (for example `1.01.00`). Unless the user explicitly
 requests skipping versions, increment exactly once with `npm run version:bump`.
@@ -30,17 +32,39 @@ bypass required checks, or weaken tests to publish.
 
 For release-only requests, inspect the existing version, commits and PR first;
 resume a pending release rather than bumping again or rebuilding its features.
+A user request to bump, commit, push and deploy authorizes that whole sequence;
+do not ask for approval again at each stage.
 Commit once, let the pre-push hook run the complete gate, then open the PR and
 enable squash auto-merge. Do not separately repeat `validate` before the push.
 Use native PR watching instead of manual polling; after merge, verify the
 automatic deployment and the live version. Keep this path focused on release
 blockers, not speculative audits or unrelated improvements.
 
-PRs require current CI, release-policy and owner-review checks, and resolved
-conversations. PRs authored by `mpfeifer1` need no additional approval; all other
-authors require `mpfeifer1` approval on the current commit. The owner-review
+Before creating a release PR, verify `gh api user --jq .login` is `mpfeifer1`.
+Use the existing renewable GitHub CLI keyring login, not temporary token
+environment variables. Verify the resulting PR author before enabling
+auto-merge; never assume an agent's account matches the user's account.
+Watch with `agency watch finish-pr <PR_URL> --github-account mpfeifer1 --json`.
+Keep one watcher per PR; do not add parallel polling loops.
+
+PRs targeting `main` require current CI, release-policy and owner-review checks,
+and resolved conversations. PRs authored by `mpfeifer1` need no additional
+approval; all other authors require `mpfeifer1` approval on the current commit,
+and the workflow requests the owner as reviewer. Another reviewer cannot
+substitute for the owner. This
+enforcement does not cover PRs targeting other branches. The owner-review
 workflow must execute only trusted default-branch code, never PR code with its
 privileged token.
+
+Keep the repository Actions event policy active for
+`.github/workflows/review-policy.yml`, allowing `pull_request_target`,
+`workflow_run` and `workflow_dispatch` only for that workflow. GitHub's public
+repository default otherwise blocks `pull_request_target` before jobs start.
+If `Required owner review` is missing, inspect the owner-policy run and its
+startup annotations first. Restore the scoped policy if necessary, then run
+`gh workflow run review-policy.yml --ref main` from this repository to evaluate
+open PRs using trusted code. Verify the status on the current PR head; never
+forge a successful status, remove required checks, or request self-approval.
 
 Squash-merge passing PRs only. Keep the squash commit subject identical to the
 PR's `Release A.BB.CC: <summary>` title, with required contributor/session trailers
@@ -83,6 +107,12 @@ Use small checked-in representative CSVs, sampled geometry/search cases, and
 focused component tests rather than repeated full-page workflows. Production
 demo exports remain unchanged. Keep native immutable-warning bypass regressions
 and the complete build, typecheck, lint, audit and deployment gates enabled.
+
+Run all tool commands from the repository root; Analyzer is part of the
+integrated app, not a separately released project. For focused Analyzer tests,
+use `npm run test:web -- --runTestsByPath <test-path>`. Analyzer component tests
+requiring a DOM use a `/** @jest-environment jsdom */` docblock.
+Never modify original production/demo CSVs to optimize tests or finish a release.
 
 # Strong typing
 
