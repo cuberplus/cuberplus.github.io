@@ -28,6 +28,14 @@ tooling tests, and the dependency audit. Targeted tests are useful during
 development but do not replace the complete pre-push gate. Never skip hooks,
 bypass required checks, or weaken tests to publish.
 
+For release-only requests, inspect the existing version, commits and PR first;
+resume a pending release rather than bumping again or rebuilding its features.
+Commit once, let the pre-push hook run the complete gate, then open the PR and
+enable squash auto-merge. Do not separately repeat `validate` before the push.
+Use native PR watching instead of manual polling; after merge, verify the
+automatic deployment and the live version. Keep this path focused on release
+blockers, not speculative audits or unrelated improvements.
+
 PRs require current CI, release-policy and owner-review checks, and resolved
 conversations. PRs authored by `mpfeifer1` need no additional approval; all other
 authors require `mpfeifer1` approval on the current commit. The owner-review
