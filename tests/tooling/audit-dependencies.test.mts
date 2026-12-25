@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, type AuditInventory } from '../../scripts/audit-dependencies.mts';
+
+const registry = new URL('https://packagefeedproxy.microsoft.io/npm/');
+const advisory = {
+  id: 321, name: 'fixture-package', title: 'Fixture vulnerability', url: 'https://example.com/advisory',
+  severity: 'high' as const, vulnerable_versions: '<2.0.0', cvss: { score: 8, vectorString: 'fixture' },
+};
+
+test('native audits route the corporate proxy to its working feed without changing other registries or policy', () => {
+  assert.deepEqual(nativeAuditArguments(registry), ['audit', '--audit-level=high',
+    '--registry=https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/']);
+  for (const address of ['https://registry.npmjs.org/', 'https://registry.example.com/private/',
+    'https://packagefeedproxy.microsoft.io.example.com/npm/']) {
+    assert.deepEqual(nativeAuditArguments(new URL(address)), ['audit', '--audit-level=high']);
+  }
+  for (const address of ['http://packagefeedproxy.microsoft.io/npm/',
+    'https://fixture:fixture@packagefeedproxy.microsoft.io/npm/']) {
+    assert.throws(() => nativeAuditArguments(new URL(address)), /approved HTTPS registry without URL credentials/);
+  }
+});
+
+test('successful retry instructions serialize both bulk and metadata traffic', async () => {
+  let clock = Date.UTC(2026, 0, 1), calls = 0;
+  const delays: number[] = [], methods: (string | undefined)[] = [];
+  const paced = paceRegistryRequests(async (_url, options) => {
+    methods.push(options.method);
+    calls++;
+    const retry = calls === 1 ? '7' : calls === 2 ? new Date(clock + 4000).toUTCString() : null;
+    return Response.json({}, retry ? { headers: { 'Retry-After': retry } } : undefined);
+  }, async milliseconds => { delays.push(milliseconds); clock += milliseconds; }, () => clock);
+  await Promise.all(['POST', 'GET', 'POST'].map(method => paced(registry, { method })));
+  assert.deepEqual(methods, ['POST', 'GET', 'POST']);
+  assert.deepEqual(delays, [7000, 4000]);
+});
+
+test('proxy batches retain every package version and complete advisory metadata', async () => {
+  const inventory = Object.fromEntries(Array.from({ length: 121 }, (_, i) => [`package-${i}`, ['1.0.0', '2.0.0']]));
+  const seen: AuditInventory[] = [];
+  const result = await batchAudit(inventory, registry, async (url, options) => {
+    assert.equal(url.href, 'https://packagefeedproxy.microsoft.io/npm/-/npm/v1/security/advisories/bulk');
+    assert.equal(options.method, 'POST');
+    if (typeof options.body !== 'string') throw new Error('Expected JSON inventory.');
+    const batch = JSON.parse(options.body) as AuditInventory;
+    seen.push(batch);
+    return Response.json(Object.hasOwn(batch, 'package-120') ? { 'package-120': [advisory] } : {});
+  });
+  assert.deepEqual(seen.map(batch => Object.keys(batch).length), [25, 25, 25, 25, 21]);
+  assert.deepEqual(Object.assign({}, ...seen), inventory);
+  assert.deepEqual(result, { 'package-120': [advisory] });
+  await assert.rejects(batchAudit(inventory, registry, async () => new Response('Rate limited', { status: 429 })), /HTTP 429/);
+  await assert.rejects(batchAudit(inventory, registry, async () => Response.json([])), /Invalid audit response/);
+});
+
+test('a package with many versions retains all versions and the union of its advisories', async () => {
+  const versions = Array.from({ length: 75 }, (_, i) => `1.0.${i}`);
+  const seen: string[] = [];
+  let calls = 0;
+  const result = await batchAudit({ 'fixture-package': versions }, registry, async (_url, options) => {
+    if (typeof options.body !== 'string') throw new Error('Expected JSON inventory.');
+    const batch = JSON.parse(options.body) as AuditInventory;
+    seen.push(...batch['fixture-package']);
+    calls++;
+    return Response.json({ 'fixture-package': [advisory, { ...advisory, id: 321 + calls }] });
+  });
+  assert.deepEqual(seen, versions);
+  assert.equal(calls, 2);
+  assert.deepEqual(result['fixture-package'].map(item => item.id), [321, 322, 323]);
+});
+
+test('upstream refusals preserve the failure status and retry instructions', async () => {
+  const transport = await createAuditRegistry(registry, async () =>
+    new Response('Rate limited', { status: 429, headers: { 'Retry-After': '2' } }));
+  try {
+    const response = await fetch(`${transport.url}-/npm/v1/security/advisories/bulk`, {
+      method: 'POST', body: JSON.stringify({ 'fixture-package': ['1.0.0'] }),
+    });
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get('Retry-After'), '2');
+    assert.match(await response.text(), /HTTP 429/);
+    const metadata = await fetch(`${transport.url}fixture-package`);
+    assert.equal(metadata.status, 429);
+    assert.equal(metadata.headers.get('Retry-After'), '2');
+    assert.equal(await metadata.text(), 'Rate limited');
+  } finally { await transport.close(); }
+});
+
+test('closing the transport cancels a pending server-requested cooldown', async () => {
+  let notify: (() => void) | undefined, calls = 0;
+  const started = new Promise<void>(resolve => { notify = resolve; });
+  const transport = await createAuditRegistry(registry, async () => {
+    calls++;
+    notify?.();
+    return Response.json({}, { headers: { 'Retry-After': '900' } });
+  });
+  const request = fetch(`${transport.url}-/npm/v1/security/advisories/bulk`, {
+    method: 'POST',
+    body: JSON.stringify({ 'fixture-package': Array.from({ length: 51 }, (_, i) => `1.0.${i}`) }),
+  });
+  const rejected = assert.rejects(request, /fetch failed/);
+  try {
+    await started;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  } finally { await transport.close(); }
+  await rejected;
+  assert.equal(calls, 1);
+});
+
+test('the transport handles native gzip requests and preserves npm high-severity exit behavior', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cuberplus-audit-'));
+  const name = 'fixture-package';
+  let vulnerable = true;
+  const clients: string[] = [];
+  const commands: (string | null)[] = [];
+  const transport = await createAuditRegistry(registry, async (url, options) => {
+    const headers = new Headers(options.headers);
+    clients.push(headers.get('user-agent') ?? '');
+    commands.push(headers.get('npm-command'));
+    if (options.method === 'POST') return Response.json(vulnerable ? { [name]: [advisory] } : {});
+    assert.equal(url.href, `https://packagefeedproxy.microsoft.io/npm/${name}`);
+    return Response.json({ name, 'dist-tags': { latest: '2.0.0' }, versions: {
+      '1.0.0': { name, version: '1.0.0' }, '2.0.0': { name, version: '2.0.0' },
+    } });
+  });
+  try {
+    const response = await fetch(`${transport.url}-/npm/v1/security/advisories/bulk`, {
+      method: 'POST', headers: { 'Content-Encoding': 'gzip', 'User-Agent': 'fixture-client', 'npm-command': 'audit' },
+      body: gzipSync(JSON.stringify({ [name]: ['1.0.0'] })),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(clients[0], 'fixture-client');
+    assert.equal(commands[0], 'audit');
+    assert.deepEqual(await response.json(), { [name]: [advisory] });
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({
+      name: 'audit-test', version: '1.0.0', dependencies: { [name]: '1.0.0' },
+    }));
+    writeFileSync(join(directory, 'package-lock.json'), JSON.stringify({
+      name: 'audit-test', version: '1.0.0', lockfileVersion: 3, packages: {
+        '': { name: 'audit-test', version: '1.0.0', dependencies: { [name]: '1.0.0' } },
+        [`node_modules/${name}`]: { version: '1.0.0' },
+      },
+    }));
+    const audit = () => new Promise<{ code: number; output: string }>((resolve, reject) => {
+      const values = ['audit', '--audit-level=high', `--registry=${transport.url}`, `--cache="${join(directory, 'cache')}"`];
+      const windows = process.platform === 'win32';
+      const child = spawn(windows ? process.env['ComSpec'] ?? 'cmd.exe' : 'npm',
+        windows ? ['/d', '/s', '/c', `npm ${values.join(' ')}`] : values.map(value => value.replaceAll('"', '')),
+        { cwd: directory });
+      let output = '';
+      child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+      child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+      child.once('error', reject);
+      child.once('close', code => resolve({ code: code ?? 1, output }));
+    });
+    const rejected = await audit();
+    assert.equal(rejected.code, 1);
+    assert.match(rejected.output, /1 high severity vulnerability/);
+    assert.match(rejected.output, /Fixture vulnerability/);
+    vulnerable = false;
+    const accepted = await audit();
+    assert.equal(accepted.code, 0);
+    assert.match(accepted.output, /found 0 vulnerabilities/);
+  } finally {
+    await transport.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

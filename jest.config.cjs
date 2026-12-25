@@ -1,5 +1,7 @@
 const shared = {
   rootDir: __dirname,
+  // Avoid VM global-proxy overhead in statistics and IndexedDB key comparisons.
+  sandboxInjectedGlobals: ['Object', 'Array', 'Math', 'Number', 'Map', 'Set', 'String', 'JSON'],
   setupFilesAfterEnv: ['<rootDir>/tests/mocks/warnings.ts'],
   modulePathIgnorePatterns: ['<rootDir>/timer/package.json', '<rootDir>/scrambler/package.json', '<rootDir>/smartcubeanalyzer/package.json', '<rootDir>/build/'],
   moduleNameMapper: {
@@ -20,7 +22,7 @@ const common = {
   ...shared,
   transformIgnorePatterns: ['node_modules[/\\\\](?!(cubing|three|@cubing|random-uint-below|smartcube-web-bluetooth)[/\\\\])'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'CommonJS', moduleResolution: 'Node' } }],
+    '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'CommonJS', moduleResolution: 'Node', isolatedModules: true } }],
     '^.+\\.m?js$': ['@swc/jest', { jsc: { target: 'es2022' }, module: { type: 'commonjs' } }],
   },
 };

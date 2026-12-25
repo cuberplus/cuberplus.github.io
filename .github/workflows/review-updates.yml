@@ -1,0 +1,13 @@
+name: PR review updates
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Re-evaluate the owner review policy."

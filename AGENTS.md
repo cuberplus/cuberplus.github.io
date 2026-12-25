@@ -1,8 +1,60 @@
 # Commit messages
 
-Every commit subject must use the format `Release 1.X.YY: <changes>`.
-Replace `1.X.YY` with the actual application version and `<changes>` with a short,
+Every commit subject must use the format `Release A.BB.CC: <changes>`.
+Replace `A.BB.CC` with the actual application version and `<changes>` with a short,
 accurate summary of the changes actually made in that commit.
+
+# Pull requests and validation
+
+Always work on a feature branch and merge through a pull request; never push
+changes directly to `main`, including as an administrator.
+Name branches `release/<APP_VERSION>/<short-kebab-case-description>`.
+Use `Release <APP_VERSION>: <short summary>` for PR titles and commit subjects.
+Bump `shared/config/version.ts` above the current `main` version in every PR,
+including documentation and tooling changes. Rebase/update and bump again if
+another release lands first. Keep the PR title aligned with its final version.
+New versions must use `A.BB.CC`: the second and third components always have two
+digits, including leading zeros (for example `1.01.00`). Unless the user explicitly
+requests skipping versions, increment exactly once with `npm run version:bump`.
+Roll `1.01.99` to `1.02.00`; roll `1.99.99` to `2.00.00`. Intentional larger jumps
+are allowed when requested, using `npm run version:bump -- <target-version>`.
+Do not change historical commit subjects or stored old version strings.
+
+Run `npm run setup:hooks` in existing clones; dependency installation also
+installs the tracked pre-push hook. Push only the checked-out, committed, clean
+working tree. The hook runs the release policy and `npm run validate` before
+upload: install-script policy, typecheck, lint, production build, all web/timer/
+tooling tests, and the dependency audit. Targeted tests are useful during
+development but do not replace the complete pre-push gate. Never skip hooks,
+bypass required checks, or weaken tests to publish.
+
+For release-only requests, inspect the existing version, commits and PR first;
+resume a pending release rather than bumping again or rebuilding its features.
+Commit once, let the pre-push hook run the complete gate, then open the PR and
+enable squash auto-merge. Do not separately repeat `validate` before the push.
+Use native PR watching instead of manual polling; after merge, verify the
+automatic deployment and the live version. Keep this path focused on release
+blockers, not speculative audits or unrelated improvements.
+
+PRs require current CI, release-policy and owner-review checks, and resolved
+conversations. PRs authored by `mpfeifer1` need no additional approval; all other
+authors require `mpfeifer1` approval on the current commit. The owner-review
+workflow must execute only trusted default-branch code, never PR code with its
+privileged token.
+
+Squash-merge passing PRs only. Keep the squash commit subject identical to the
+PR's `Release A.BB.CC: <summary>` title, with required contributor/session trailers
+in its body. Merge commits and rebase merging are disabled.
+
+Production deployment is automatic and CI-gated: only a successful `Tests` push
+run for the current `main` commit can publish its exact build artifact to GitHub
+Pages. Failed, PR, non-main and stale runs must not deploy. Never manually publish
+`gh-pages`, run a direct Pages deployment, or bypass this gate; `npm run deploy`
+intentionally refuses manual publication.
+
+Never commit credentials or secrets. Keep GitHub secret scanning and push
+protection enabled; resolve blocked secrets at their source rather than bypassing
+the protection.
 
 # Links
 

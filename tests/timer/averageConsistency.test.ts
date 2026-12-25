@@ -8,7 +8,7 @@ import { renderHook } from '@testing-library/react';
 import { loadCube, type Cube } from '../../timer/src/Core/puzzle';
 import { solveTime, type Solve } from '../../timer/src/Core/engine';
 import { readLocalAnalysis } from '../../timer/src/Analysis/analyzer-data';
-import { solveAnalysis } from '../../timer/src/Analysis/analysis';
+import * as analysis from '../../timer/src/Analysis/analysis';
 import { averageDetails, formatTime, readSolves, saveSolves, sessionStats } from '../../timer/src/Data/storage';
 import { FilterPanel } from '../../smartcubeanalyzer/src/Components/FilterPanel';
 import { buildRecordHistory, buildRecordRows } from '../../smartcubeanalyzer/src/Workers/chartWorker';
@@ -63,12 +63,20 @@ test('invalid timing fallbacks retain the original average behavior', () => {
 
 jest.setTimeout(30000);
 let cube: Cube;
+// Observe real cache writes so each test drains them before replacing its database.
+const persistence = jest.spyOn(analysis, 'persistAnalysis');
 beforeAll(async () => { cube = await loadCube(); });
 beforeEach(() => {
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
   Object.defineProperty(globalThis, 'structuredClone', { configurable: true, value: <T>(value: T): T => deserialize(serialize(value)) as T });
   localStorage.clear();
 });
+afterEach(async () => {
+  const pending = persistence.mock.results.flatMap(result => result.type === 'return' ? [result.value] : []);
+  persistence.mockClear();
+  await Promise.all(pending);
+});
+afterAll(() => persistence.mockRestore());
 
 function solves(count: number, duration: (index: number) => number = index => 11000 + index * 3.17): Solve[] {
   const start = Date.now() - count * 60000, startFacelets = cube.facelets(cube.solved().applyAlg('R'));
@@ -154,7 +162,7 @@ test.each([[999, 51], [1000, 50], [1000, 51]])('default Ao1000 handles %i solves
 
 test('legacy rounded analysis caches are corrected from authoritative native timing without reanalysis', async () => {
   const [solve] = solves(1, () => 12344.51);
-  solveAnalysis(solve, cube);
+  analysis.solveAnalysis(solve, cube);
   solve.analysis!.data.time = 12.345;
   solve.analysis!.data.date = new Date(Math.floor(Date.parse(solve.createdAt) / 1000) * 1000).toISOString();
   await saveSolves([solve]);
