@@ -108,6 +108,12 @@ focused component tests rather than repeated full-page workflows. Production
 demo exports remain unchanged. Keep native immutable-warning bypass regressions
 and the complete build, typecheck, lint, audit and deployment gates enabled.
 
+Run all tool commands from the repository root; Analyzer is part of the
+integrated app, not a separately released project. For focused Analyzer tests,
+use `npm run test:web -- --runTestsByPath <test-path>`. Analyzer component tests
+requiring a DOM use a `/** @jest-environment jsdom */` docblock.
+Never modify original production/demo CSVs to optimize tests or finish a release.
+
 # Strong typing
 
 All new code files must be strongly typed wherever possible. Prefer TypeScript
