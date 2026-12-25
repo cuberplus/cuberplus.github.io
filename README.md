@@ -95,9 +95,9 @@ node tests\browser\check-timer-data.mts
 node tests\browser\check-solve-workflows.mts
 ```
 
-Jest uses SWC CommonJS transforms without experimental VM modules. The strict
-build typechecks application code and tests once; Jest does not repeat TypeScript
-compilation for each project.
+Jest uses isolated CommonJS transforms without experimental VM modules. The strict
+build typechecks application code and tests once; Jest transpiles individual
+files without repeating whole-project TypeScript compilation for each project.
 Tests include independent cube-model comparisons, parser fixtures, component
 behavior, and load-time/solver performance budgets. Production declarations
 must not use `any` or `unknown`. Analyzer production lines must remain flat or
