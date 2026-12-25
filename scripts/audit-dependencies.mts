@@ -164,6 +164,16 @@ export async function createAuditRegistry(registry: URL, forward: Forward = fetc
   };
 }
 
+export function nativeAuditArguments(registry: URL): string[] {
+  const microsoftProxy = registry.hostname === 'packagefeedproxy.microsoft.io';
+  if (microsoftProxy && (registry.protocol !== 'https:' || registry.username || registry.password)) {
+    throw new Error('The audit transport requires the approved HTTPS registry without URL credentials.');
+  }
+  return ['audit', '--audit-level=high', ...(microsoftProxy
+    ? ['--registry=https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/']
+    : [])];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const windows = process.platform === 'win32';
   const command = windows ? process.env['ComSpec'] ?? 'cmd.exe' : 'npm';
@@ -173,18 +183,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (config.stderr.trim()) throw new Error(config.stderr);
   if (config.status !== 0) throw new Error(`Cannot read npm registry: ${config.stderr}`);
   const registry = new URL(config.stdout.trim());
-  const batched = registry.hostname === 'packagefeedproxy.microsoft.io';
-  if (batched && (registry.protocol !== 'https:' || registry.username || registry.password)) {
-    throw new Error('The batching transport requires the approved HTTPS registry without URL credentials.');
+  const auditArgs = nativeAuditArguments(registry);
+  if (registry.hostname === 'packagefeedproxy.microsoft.io') {
+    console.log('Auditing every dependency through the approved Microsoft feed; native npm policy is unchanged.');
   }
-  const transport = batched ? await createAuditRegistry(registry) : undefined;
-  try {
-    if (transport) console.log('Auditing every dependency through 50-version proxy batches; native npm policy is unchanged.');
-    const auditArgs = ['audit', '--audit-level=high', ...(transport ? [`--registry=${transport.url}`] : [])];
-    process.exitCode = await new Promise<number>((resolve, reject) => {
-      const child = spawn(command, args(auditArgs), { stdio: 'inherit' });
-      child.once('error', reject);
-      child.once('close', code => resolve(code ?? 1));
-    });
-  } finally { await transport?.close(); }
+  process.exitCode = await new Promise<number>((resolve, reject) => {
+    const child = spawn(command, args(auditArgs), { stdio: 'inherit' });
+    child.once('error', reject);
+    child.once('close', code => resolve(code ?? 1));
+  });
 }

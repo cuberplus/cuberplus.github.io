@@ -5,13 +5,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { batchAudit, createAuditRegistry, paceRegistryRequests, type AuditInventory } from '../../scripts/audit-dependencies.mts';
+import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, type AuditInventory } from '../../scripts/audit-dependencies.mts';
 
 const registry = new URL('https://packagefeedproxy.microsoft.io/npm/');
 const advisory = {
   id: 321, name: 'fixture-package', title: 'Fixture vulnerability', url: 'https://example.com/advisory',
   severity: 'high' as const, vulnerable_versions: '<2.0.0', cvss: { score: 8, vectorString: 'fixture' },
 };
+
+test('native audits route the corporate proxy to its working feed without changing other registries or policy', () => {
+  assert.deepEqual(nativeAuditArguments(registry), ['audit', '--audit-level=high',
+    '--registry=https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/']);
+  for (const address of ['https://registry.npmjs.org/', 'https://registry.example.com/private/',
+    'https://packagefeedproxy.microsoft.io.example.com/npm/']) {
+    assert.deepEqual(nativeAuditArguments(new URL(address)), ['audit', '--audit-level=high']);
+  }
+  for (const address of ['http://packagefeedproxy.microsoft.io/npm/',
+    'https://fixture:fixture@packagefeedproxy.microsoft.io/npm/']) {
+    assert.throws(() => nativeAuditArguments(new URL(address)), /approved HTTPS registry without URL credentials/);
+  }
+});
 
 test('successful retry instructions serialize both bulk and metadata traffic', async () => {
   let clock = Date.UTC(2026, 0, 1), calls = 0;
