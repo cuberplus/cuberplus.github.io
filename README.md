@@ -50,6 +50,10 @@ naming/version policy, install-script policy, the strict build
 (typecheck and lint), every Jest and tooling suite, and the high/critical
 dependency audit. A failure stops the push before upload. Check out the commit
 being pushed first; commits remain quick. The audit requires network access.
+For Microsoft's package proxy, the audit transport sends every dependency
+version in smaller batches and honors server-requested delays for audit and
+metadata traffic. Native npm still evaluates every advisory and decides the
+result; registry refusals remain failures, never clean audit reports.
 Existing non-CuberPlus hooks are not replaced automatically.
 
 Changes to `main` must go through a PR with successful `build`, `test:web`,

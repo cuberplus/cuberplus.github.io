@@ -39,7 +39,7 @@
     "generate:advanced-algsets": "node --require ./scripts/fail-on-warning.cts scripts/generate-advanced-algsets.mts",
     "preinstall": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
     "check:install-scripts": "node --require ./scripts/fail-on-warning.cts scripts/check-install-scripts.mts",
-    "audit:dependencies": "npm audit --audit-level=high",
+    "audit:dependencies": "node --require ./scripts/fail-on-warning.cts scripts/audit-dependencies.mts",
     "postinstall": "node --require ./scripts/fail-on-warning.cts node_modules/patch-package/index.js --patch-dir timer/patches --error-on-fail && npm run setup:hooks",
     "setup:hooks": "node --require ./scripts/fail-on-warning.cts scripts/install-git-hooks.mts",
     "check:release": "node --require ./scripts/fail-on-warning.cts scripts/check-release.mts",
@@ -56,7 +56,7 @@
     "test": "npm run test:web && npm run test:timer && npm run test:tooling",
     "test:web": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects site analyzer",
     "test:timer": "node --require ./scripts/fail-on-warning.cts node_modules/jest/bin/jest.js --runInBand --selectProjects timer",
-    "test:tooling": "node --require ./scripts/fail-on-warning.cts --test tests/tooling/typed-scripts.test.mts tests/tooling/git-policy.test.mts",
+    "test:tooling": "node --require ./scripts/fail-on-warning.cts --test tests/tooling/typed-scripts.test.mts tests/tooling/git-policy.test.mts tests/tooling/audit-dependencies.test.mts",
     "test:site": "node --require ./scripts/fail-on-warning.cts tests/browser/check-site.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-explorer.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-persistent-app.mts && node --require ./scripts/fail-on-warning.cts tests/browser/check-scramble.mts"
   },
   "browserslist": {
