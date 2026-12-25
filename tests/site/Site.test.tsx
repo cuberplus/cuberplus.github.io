@@ -3,6 +3,8 @@ import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@t
 import Navigation, { PageVisible, SettingsContext, usePageDialog } from '@cuberplus/navigation';
 import Site, { toolAt } from '../../src/Site';
 import { formatSeconds } from '../../shared/display';
+// Compile the real lazy page before the behavior tests' assertion timers start.
+import '../../src/Pages/Options/Options';
 
 const lifecycle = { mounts: 0, unmounts: 0 };
 jest.mock('../../timer/src/Bluetooth/bluetooth', () => ({ BluetoothCube: class {} }));
