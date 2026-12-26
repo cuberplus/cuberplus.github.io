@@ -110,6 +110,7 @@ export default defineConfig(({ mode }) => ({
     },
     async closeBundle() {
       const output = resolve(root, 'build'), shell = readFileSync(resolve(output, 'index.html'), 'utf8');
+      cpSync(resolve(root, 'license.md'), resolve(output, 'license.md'));
       for (const app of ['timer', 'smartcubeanalyzer', 'scrambler']) cpSync(resolve(root, app, 'public'),
         resolve(output, app === 'smartcubeanalyzer' ? 'analyzer' : app), { recursive: true, filter: source => !/(?:manifest[^\\/]*|index\.html)$/.test(source) });
       writeFileSync(resolve(output, 'analyzer', 'theme-init.js'), await classicScript('shared/config/theme-init.ts'));

@@ -25,6 +25,11 @@ changing the site's default Aurora theme.
 
 ## Develop
 
+CuberPlus is licensed under GNU GPL version 3; see `license.md`.
+Third-party dependencies retain their own licenses and copyright notices.
+The installed production dependencies use GPLv3-compatible licenses, including
+`cubing`'s `MPL-2.0 OR GPL-3.0-or-later` option.
+
 Use Node.js 24.11+ (24 LTS recommended) and Git. Run every command from the repository root:
 
 ```powershell
@@ -46,16 +51,33 @@ npm run preview
 `npm run setup:hooks` installs the tracked pre-push hook for an existing clone;
 `npm ci` also installs it automatically. Every non-deletion push requires a clean
 working tree and runs `npm run check:release` and `npm run validate`: release
-naming/version policy, install-script policy, the strict build
-(typecheck and lint), every Jest and tooling suite, and the high/critical
-dependency audit. A failure stops the push before upload. Check out the commit
-being pushed first; commits remain quick. The audit requires network access.
+naming/version policy, install-script policy, the strict build (typecheck and
+lint), and every Jest and tooling suite. Dependency auditing is not a local gate.
+Every validation stage records its duration
+and exit status in ignored `test-results/validation/latest.json` and a rolling
+50-run `history.json`. A failure stops the push before upload. Check out the commit
+being pushed first; commits remain quick.
+Existing non-CuberPlus hooks are not replaced automatically.
+
+The separate **Dependency audit (advisory)** GitHub check runs on PRs, main pushes,
+and daily. It is not a required check and cannot block merge or deployment.
+Findings at every severity and unavailable assessments generate visible warning
+annotations, an Actions summary, and complete audit logs. Dependabot alerts stay
+enabled under **Security > Dependabot**, independently of this workflow.
+Required build/test jobs use `npm ci --no-audit` to avoid duplicate feed checks.
+The explicit `npm run audit:dependencies` command still requires network access
+and returns its actual failure status; a failed advisory check is never disguised
+as a clean audit.
 When Microsoft's package proxy is configured, the audit command uses the
 Microsoft npm-public feed already referenced by the lockfile. This changes only
 audit routing, not dependency installation or other registries. Native npm still
-audits every dependency and enforces the high/critical gate; registry errors
-remain failures, never clean audit reports.
-Existing non-CuberPlus hooks are not replaced automatically.
+audits every dependency and reports high/critical findings as a failed advisory check; registry errors
+remain failures, never clean audit reports. Transient rate limits and network
+outages get at most three complete attempts, with 30/60-second minimum backoffs
+and visible diagnostics. Vulnerability findings and configuration errors are not
+retried. This is bounded recovery, not a fix for an unavailable upstream; it does
+not add per-package multi-registry fallback. The official npm registry remains
+the default outside the recognized Microsoft proxy configuration.
 
 Changes to `main` must go through a PR with successful `build`, `test:web`,
 `test:timer`, `test:tooling`, `Release policy`, and `Required owner review` checks.
@@ -80,6 +102,11 @@ Use `npm run version:bump` to increment once: `1.01.99` rolls to `1.02.00`
 formatted version, including intentional skips.
 Use `release/<version>/<short-kebab-case-description>` branches and
 `Release <version>: <short summary>` PR titles and commit subjects.
+`npm run release:prepare -- "<short summary>"` derives these values, bumps only
+when no pending higher version exists, verifies the owner login and required
+production secret names, and idempotently restores the exact trusted
+owner-review workflow event policy if needed. A repaired policy triggers
+reevaluation on trusted `main`; required checks and review rules remain intact.
 PRs authored by
 `mpfeifer1` do not need an additional reviewer. Other authors must get approval
 from `mpfeifer1` on the current commit; new commits or a dismissed approval require

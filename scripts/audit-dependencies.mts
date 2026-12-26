@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -174,22 +175,102 @@ export function nativeAuditArguments(registry: URL): string[] {
     : [])];
 }
 
+export interface AuditAttempt {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+export function auditNotice(result: AuditAttempt): { complete: boolean; annotation?: string; summary: string } {
+  const severities = ['info', 'low', 'moderate', 'high', 'critical'] as const;
+  type Report = {
+    auditReportVersion?: number;
+    metadata?: { vulnerabilities?: Record<typeof severities[number] | 'total', number>; dependencies?: { total: number } };
+  };
+  let report: Report | null = null;
+  try { report = JSON.parse(result.stdout) as Report | null; } catch { /* An infrastructure failure may not produce JSON. */ }
+  const counts = report?.metadata?.vulnerabilities, total = report?.metadata?.dependencies?.total;
+  if (report?.auditReportVersion !== 2 || !counts || total === undefined || !Number.isSafeInteger(total) || total < 0
+    || ![...severities, 'total' as const].every(severity => Number.isSafeInteger(counts[severity]) && counts[severity] >= 0)
+    || severities.reduce((sum, severity) => sum + counts[severity], 0) !== counts.total
+    || (result.status !== 0 && counts.total === 0)) {
+    return { complete: false,
+      annotation: `::warning title=Dependency audit unavailable::The audit did not produce a complete assessment (exit status ${result.status}). Inspect the audit logs; this advisory check does not block merge.`,
+      summary: '## Dependency audit unavailable\n\nThe audit could not complete. **This is not a clean security assessment.** Inspect the attached logs. This advisory check does not block merge or deployment.\n' };
+  }
+  return { complete: true,
+    ...(counts.total ? { annotation: `::warning title=Dependency vulnerabilities::The audit reported ${counts.total} vulnerabilities (${counts.high} high, ${counts.critical} critical). Review Security > Dependabot and the audit logs; this advisory check does not block merge.` } : {}),
+    summary: `## Dependency audit\n\nAudited ${total} dependencies; reported **${counts.total} vulnerabilities**.\n\n| Severity | Count |\n| --- | ---: |\n${severities.map(severity => `| ${severity} | ${counts[severity]} |`).join('\n')}\n\nThis check is advisory and does not block merge or deployment. Review **Security > Dependabot** and the attached audit output to prepare a follow-up PR.\n` };
+}
+
+export function transientAuditFailure(result: AuditAttempt): boolean {
+  if (result.status === 0) return false;
+  let report: {
+    vulnerabilities?: Record<string, { severity: Advisory['severity'] }>;
+    metadata?: { vulnerabilities: Record<Advisory['severity'] | 'total', number> };
+    error?: { code?: string; summary?: string; detail?: string };
+  } = {};
+  try { report = JSON.parse(result.stdout) as typeof report; } catch { /* npm can fail before producing JSON. */ }
+  if (report.vulnerabilities || report.metadata) return false;
+  return /\b(?:E429|E502|E503|E504|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|network timeout|exceeding usage of resource|HTTP (?:429|502|503|504)\b/i
+    .test(`${report.error?.code ?? ''}\n${report.error?.summary ?? ''}\n${report.error?.detail ?? ''}\n${result.stderr}`);
+}
+
+export async function retryAudit(
+  run: () => Promise<AuditAttempt>,
+  wait: Wait = setTimeout,
+  reportRetry: (message: string) => void = console.info,
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const result = await run();
+    if (attempt === 3 || !transientAuditFailure(result)) return result.status;
+    const requested = /Retry-After:\s*(\d+)/i.exec(`${result.stdout}\n${result.stderr}`)?.[1];
+    const milliseconds = Math.max(attempt * 30000, Number(requested ?? 0) * 1000);
+    if (!Number.isSafeInteger(milliseconds) || milliseconds > 2147483647) {
+      throw new Error('Invalid audit Retry-After interval.');
+    }
+    reportRetry(`Audit infrastructure attempt ${attempt}/3 failed; retrying the complete audit in ${milliseconds / 1000}s. Diagnostics remain visible.`);
+    await wait(milliseconds);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const windows = process.platform === 'win32';
   const command = windows ? process.env['ComSpec'] ?? 'cmd.exe' : 'npm';
   const args = (values: string[]) => windows ? ['/d', '/s', '/c', `npm ${values.join(' ')}`] : values;
-  const config = spawnSync(command, args(['config', 'get', 'registry']), { encoding: 'utf8' });
-  if (config.error) throw config.error;
-  if (config.stderr.trim()) throw new Error(config.stderr);
-  if (config.status !== 0) throw new Error(`Cannot read npm registry: ${config.stderr}`);
-  const registry = new URL(config.stdout.trim());
-  const auditArgs = nativeAuditArguments(registry);
+  let configured = process.env['npm_config_registry'] ?? process.env['NPM_CONFIG_REGISTRY'];
+  if (!configured) {
+    const config = spawnSync(command, args(['config', 'get', 'registry']), { encoding: 'utf8' });
+    if (config.error) throw config.error;
+    if (config.stderr.trim()) throw new Error(config.stderr);
+    if (config.status !== 0) throw new Error(`Cannot read npm registry: ${config.stderr}`);
+    configured = config.stdout.trim();
+  }
+  const registry = new URL(configured);
+  const auditArgs = [...nativeAuditArguments(registry), '--json'];
   if (registry.hostname === 'packagefeedproxy.microsoft.io') {
     console.log('Auditing every dependency through the approved Microsoft feed; native npm policy is unchanged.');
   }
-  process.exitCode = await new Promise<number>((resolve, reject) => {
-    const child = spawn(command, args(auditArgs), { stdio: 'inherit' });
+  let finalAttempt: AuditAttempt | undefined;
+  process.exitCode = await retryAudit(() => new Promise<AuditAttempt>((resolve, reject) => {
+    let stdout = '', stderr = '';
+    const child = spawn(command, args(auditArgs), { stdio: ['inherit', 'pipe', 'pipe'] });
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; process.stdout.write(chunk); });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; process.stderr.write(chunk); });
     child.once('error', reject);
-    child.once('close', code => resolve(code ?? 1));
-  });
+    child.once('close', code => {
+      finalAttempt = { status: code ?? 1, stdout, stderr };
+      resolve(finalAttempt);
+    });
+  }));
+  if (process.env['GITHUB_ACTIONS'] === 'true' && finalAttempt) {
+    const notice = auditNotice(finalAttempt);
+    if (notice.annotation) console.info(notice.annotation);
+    const summary = process.env['GITHUB_STEP_SUMMARY'];
+    if (summary) appendFileSync(summary, notice.summary);
+    else console.info(notice.summary);
+    const output = process.env['GITHUB_OUTPUT'];
+    if (output) appendFileSync(output, 'reported=true\n');
+    if (!notice.complete && process.exitCode === 0) process.exitCode = 1;
+  }
 }

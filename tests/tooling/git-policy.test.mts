@@ -9,11 +9,78 @@ import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
 import { canDeploy } from '../../scripts/check-deployment.mts';
+import { runValidation, validationSteps } from '../../scripts/validate.mts';
+import { ensureOwnerPolicy, ownerPolicyMatches, releasePlan, type OwnerPolicy } from '../../scripts/prepare-release.mts';
 import { reportFileTiming } from './file-time-budget.mts';
 import { createRequire } from 'node:module';
 import type JestSequencer from '@jest/test-sequencer';
 
 reportFileTiming(import.meta.url);
+
+test('validation fails before expensive work on typecheck failure and records the exact failed step', () => {
+  const called: string[] = [], reported: string[] = [];
+  let clock = 0;
+  const timings = runValidation(validationSteps, step => {
+    called.push(step); clock += step === 'typecheck' ? 4500 : 1000;
+    return step === 'typecheck' ? 7 : 0;
+  }, () => clock, timing => reported.push(`${timing.step}:${timing.status}`));
+  assert.deepEqual(called, ['check:install-scripts', 'typecheck']);
+  assert.deepEqual(timings, [{ step: 'check:install-scripts', seconds: 1, status: 0 },
+    { step: 'typecheck', seconds: 4.5, status: 7 }]);
+  assert.deepEqual(reported, ['check:install-scripts:0', 'typecheck:7']);
+});
+
+test('successful validation retains every build and test gate exactly once', () => {
+  const called: string[] = [];
+  const timings = runValidation(validationSteps, step => { called.push(step); return 0; }, () => 0, () => {});
+  assert.deepEqual(called, ['check:install-scripts', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling']);
+  assert.equal(timings.length, called.length);
+  assert.ok(timings.every(timing => timing.status === 0));
+});
+
+test('dependency audits remain visible in a separate workflow without blocking required builds', () => {
+  const required = readFileSync('.github/workflows/tests.yml', 'utf8');
+  const advisory = readFileSync('.github/workflows/dependency-audit.yml', 'utf8');
+  assert.doesNotMatch(required, /run: npm run audit:dependencies/);
+  assert.match(advisory, /name: Dependency audit \(advisory\)/);
+  assert.match(advisory, /pull_request:/);
+  assert.match(advisory, /schedule:/);
+  assert.match(advisory, /run: npm run audit:dependencies 2>&1 \| tee dependency-audit\.log/);
+  assert.match(advisory, /::warning title=Dependency audit unavailable/);
+  assert.doesNotMatch(advisory, /continue-on-error:/);
+});
+
+test('release preparation derives padded versions and resumes pending releases without another bump', () => {
+  const source = (version: string) => `export const APP_VERSION = '${version}';`;
+  assert.deepEqual(releasePlan(source('1.01.58'), source('1.01.58'), 'main', 'Fix gates'), {
+    version: '1.01.59', bump: true, title: 'Release 1.01.59: Fix gates', branch: 'release/1.01.59/fix-gates',
+  });
+  assert.deepEqual(releasePlan(source('1.01.58'), source('1.01.59'), 'release/1.01.59/cloud-backup-and-license', 'Fix gates'), {
+    version: '1.01.59', bump: false, title: 'Release 1.01.59: Fix gates', branch: 'release/1.01.59/cloud-backup-and-license',
+  });
+  assert.equal(releasePlan(source('1.01.99'), source('1.01.99'), 'manual-patch', 'Fix gates').version, '1.02.00');
+  assert.throws(() => releasePlan(source('1.01.58'), source('1.01.58'), 'main', ' '), /nonempty/);
+});
+
+test('owner-policy repair is idempotent and only permits trusted workflow events on the exact workflow', () => {
+  const calls: { path: string; method: string }[] = [];
+  let stored: OwnerPolicy = { name: 'Allow trusted owner review workflow events', target: 'actions', enforcement: 'disabled',
+    conditions: { workflow_path: { include: ['.github/workflows/review-policy.yml'], exclude: [] } },
+    rules: [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }] };
+  const api = (path: string, method = 'GET', body?: OwnerPolicy) => {
+    calls.push({ path, method });
+    if (path.includes('?')) return JSON.stringify({ policies: [{ id: 42, name: stored.name }] });
+    if (body) stored = body;
+    return JSON.stringify(stored);
+  };
+  assert.equal(ensureOwnerPolicy('fixture/repo', api), true);
+  assert.equal(ownerPolicyMatches(stored), true);
+  assert.deepEqual(stored.conditions?.workflow_path?.include, ['.github/workflows/review-policy.yml']);
+  assert.deepEqual(stored.rules?.[0]?.parameters?.allowed_events, ['pull_request_target', 'workflow_run', 'workflow_dispatch']);
+  assert.equal(ensureOwnerPolicy('fixture/repo', api), false);
+  assert.equal(calls.filter(call => call.method !== 'GET').length, 1);
+  assert.equal(ownerPolicyMatches({ ...stored, conditions: { workflow_path: { include: ['*'], exclude: [] } } }), false);
+});
 
 test('the Jest five-second target never blocks validation', () => {
   interface Reporter {
@@ -190,6 +257,20 @@ test('CI validates PR source changes and main pushes without rerunning tests on 
   assert.match(policy, /name: Release policy/);
   assert.match(policy, /npm run check:release/);
   assert.doesNotMatch(policy, /npm (?:ci|test)|npm run (?:build|test:)/);
+});
+
+test('production builds receive Google configuration and cannot deploy without it', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/tests.yml', import.meta.url), 'utf8');
+  const build = workflow.slice(workflow.indexOf('      - run: npm run build'));
+  for (const name of ['VITE_GOOGLE_CLIENT_ID', 'VITE_GOOGLE_DRIVE_API_KEY', 'VITE_MICROSOFT_CLIENT_ID']) {
+    assert.ok(build.includes(`${name}: \${{ secrets.${name} }}`));
+  }
+  const gate = workflow.slice(workflow.indexOf('      - name: Verify production Google configuration'),
+    workflow.indexOf('      - run: npm run build'));
+  assert.match(gate, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(gate, /for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_DRIVE_API_KEY/);
+  assert.ok(gate.includes('if [ -z "${!name}" ]'));
+  assert.match(gate, /exit 1/);
 });
 
 test('the hook entrypoint blocks failed, dirty, mismatched and mutated pushes and allows full validation', () => {

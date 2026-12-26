@@ -9,7 +9,7 @@ import { deleteBackupSession, loadBackupOverview, restoreBackupSession } from '.
 jest.mock('../../src/cloud/management', () => ({
   loadBackupOverview: jest.fn(), deleteBackupSession: jest.fn(), restoreBackupSession: jest.fn(),
 }));
-const overview = { savedAt: '2026-12-24T12:00:00.000Z', bytes: 1024,
+const overview = { savedAt: '2026-12-24T12:00:00.000Z', bytes: 1_250_000,
   sessions: [{ name: 'Practice', cloudCount: 3, localCount: 2, latest: '2026-12-24T12:00:00.000Z' }] };
 
 let mockCloudChanged: () => void;
@@ -54,6 +54,8 @@ test('cloud options keep connection, manual backup and management actions above 
   fireEvent.click(screen.getByRole('button', { name: 'Manage backups' }));
   const manager = await screen.findByRole('dialog', { name: 'Manage backups' });
   await within(manager).findByRole('heading', { name: 'Practice' });
+  expect(within(manager).getByText(/Cloud backup:.*1\.25 MB$/)).toBeDefined();
+  expect(within(manager).queryByText(/\bKB\b/)).toBeNull();
   for (const name of ['Back up now', 'Restore backup']) {
     expect(within(manager).getByRole('button', { name }).querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   }
@@ -86,7 +88,7 @@ test('in-flight operations disable controls and pending counts are visible', () 
   fireEvent.click(screen.getByRole('button', { name: 'Cloud backup' }));
   for (const control of screen.getAllByRole<HTMLButtonElement>('button').filter(button => !button.classList.contains('btn-link'))) expect(control.disabled).toBe(true);
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.getByText('87 / 100 new solves since the last successful backup')).toBeDefined();
+  expect(screen.getByText('87/100 solves since last backup')).toBeDefined();
 });
 test('automatic backup failures offer a dismiss button and a gear link to backup options', () => {
   jest.mocked(cloudState).mockReturnValue({ ...initial, error: true, message: 'Reconnect to send pending backups.' });

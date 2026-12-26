@@ -243,8 +243,15 @@ way and address only any new requirements shown by Google.
 
 The public IDs and key are embedded at build time. They must be present in
 the environment that builds the production site, not just in a browser.
-For this repository's local-build deployment, `.env.local` supplies them.
-If you build elsewhere, configure these same two variables there.
+Local builds use `.env` and `.env.local`. Production builds run in GitHub
+Actions and cannot read those ignored local files. In the repository's
+**Settings > Secrets and variables > Actions**, set repository secrets named
+`VITE_GOOGLE_CLIENT_ID` and `VITE_GOOGLE_DRIVE_API_KEY` to the same configured
+values. Keep `VITE_MICROSOFT_CLIENT_ID` there too if you use Microsoft access.
+The Tests workflow passes these secrets to the build and refuses to publish a
+main build with either Google value missing. They are public browser
+configuration, not OAuth client secrets; storing them in Actions avoids
+checking their values into source, but does not hide them from site visitors.
 
 From the repository directory, create the production build:
 
@@ -252,20 +259,33 @@ From the repository directory, create the production build:
 npm run build
 ```
 
-When you intentionally want to publish the site, use the repository's existing
-deployment command:
-
-```powershell
-npm run deploy
-```
-
-That command builds again and publishes `build` with `gh-pages`. Do not deploy
-until you want the changes live. These instructions do not themselves deploy
-anything.
+Publish through a versioned feature branch and a passing pull request into
+`main`. Production deployment is automatic only after all Tests jobs pass for
+the current main commit; it deploys that exact build artifact. Do not push
+generated files to `gh-pages` or run `npm run deploy`, which intentionally
+refuses manual publication.
 
 After deployment, repeat steps 9-11 on `https://cuberplus.com` with a real
 publishing account and a signed-out recipient. An API key added after a build
 requires a new build and deployment.
+
+### Remediate a GitHub Google API key alert
+
+Check the key in **APIs & Services > Credentials**. If it was ever unrestricted,
+or you cannot verify its previous restrictions, rotate it: create a replacement
+restricted to the websites in step 7 and to **Google Drive API only**.
+Update the ignored local `VITE_GOOGLE_DRIVE_API_KEY` and the matching Actions
+secret, then delete/revoke the old key. Removing a value from source or Git
+history does not revoke it. Check Google Cloud usage for unexpected activity.
+
+Once the old key is revoked, resolve its GitHub secret-scanning alert as
+**Revoked**. Do not disable secret scanning or push protection. Older generated
+assets in Git history remain historical exposure; no history rewrite is needed
+to invalidate a revoked key. A replacement browser key remains visible to
+visitors by design, so its website and API restrictions must stay in place.
+An alert for a key that was always properly restricted and intentionally public
+can instead be reviewed as a false positive; never classify an unrestricted or
+unverified key that way.
 
 ## Troubleshooting
 
