@@ -67,7 +67,7 @@ export function BackupManager({ close, connected, busy, message, cloudError, api
     {loading && <p role="status">Loading backup sessions...</p>}
     {busy && message && <p role="status">{message}</p>}
     {cloudError && message && <p role="alert">{message}</p>}
-    {data && <p className="management-summary">{data.savedAt ? `Cloud backup: ${new Date(data.savedAt).toLocaleString()} · ${(data.bytes / 1024).toFixed(1)} KB` : 'No cloud backup yet.'}</p>}
+    {data && <p className="management-summary">{data.savedAt ? `Cloud backup: ${new Date(data.savedAt).toLocaleString()} · ${(data.bytes / 1_000_000).toFixed(2)} MB` : 'No cloud backup yet.'}</p>}
     {data && !sessions.length && <p>{search.trim() ? 'No matching sessions.' : 'No saved sessions.'}</p>}
     <ul className="management-list" role="list">
       {sessions.map(session => <li className="management-card" key={session.name}>

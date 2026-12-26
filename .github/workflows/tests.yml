@@ -28,7 +28,24 @@ jobs:
       - run: npm run check:install-scripts
       - run: npm ci
       - run: npm run audit:dependencies
+      - name: Verify production Google configuration
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_DRIVE_API_KEY: ${{ secrets.VITE_GOOGLE_DRIVE_API_KEY }}
+        shell: bash
+        run: |
+          for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_DRIVE_API_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing Actions secret $name; refusing to deploy broken Google backup/sharing."
+              exit 1
+            fi
+          done
       - run: npm run build
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_DRIVE_API_KEY: ${{ secrets.VITE_GOOGLE_DRIVE_API_KEY }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
       - uses: actions/upload-artifact@v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

@@ -68,7 +68,7 @@ export function CloudOptions() {
         <GoogleLogo />Manage backups</button>
     </div>
     <p className="backup-status mb-1">Last backup: {state.lastBackup ? new Date(state.lastBackup).toLocaleString() : 'Never'}<InfoTip>{TOOLTIPS.cloudOptions.restore}</InfoTip></p>
-    {state.every100 && <p className="backup-status mb-0">{state.pending} / 100 new solves since the last successful backup</p>}
+    {state.every100 && <p className="backup-status mb-0">{state.pending}/100 solves since last backup</p>}
     </section>
     <fieldset className="cloud-backup-panel">
     <legend className="h6">Automatic backups <InfoTip>{TOOLTIPS.cloudOptions.automaticBackups}</InfoTip></legend>

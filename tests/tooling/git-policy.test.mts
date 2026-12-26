@@ -192,6 +192,20 @@ test('CI validates PR source changes and main pushes without rerunning tests on 
   assert.doesNotMatch(policy, /npm (?:ci|test)|npm run (?:build|test:)/);
 });
 
+test('production builds receive Google configuration and cannot deploy without it', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/tests.yml', import.meta.url), 'utf8');
+  const build = workflow.slice(workflow.indexOf('      - run: npm run build'));
+  for (const name of ['VITE_GOOGLE_CLIENT_ID', 'VITE_GOOGLE_DRIVE_API_KEY', 'VITE_MICROSOFT_CLIENT_ID']) {
+    assert.ok(build.includes(`${name}: \${{ secrets.${name} }}`));
+  }
+  const gate = workflow.slice(workflow.indexOf('      - name: Verify production Google configuration'),
+    workflow.indexOf('      - run: npm run build'));
+  assert.match(gate, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(gate, /for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_DRIVE_API_KEY/);
+  assert.ok(gate.includes('if [ -z "${!name}" ]'));
+  assert.match(gate, /exit 1/);
+});
+
 test('the hook entrypoint blocks failed, dirty, mismatched and mutated pushes and allows full validation', () => {
   const file = fileURLToPath(new URL('../../scripts/pre-push.mts', import.meta.url));
   const source = transformSync(readFileSync(file, 'utf8'), {

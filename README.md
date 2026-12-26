@@ -25,6 +25,11 @@ changing the site's default Aurora theme.
 
 ## Develop
 
+CuberPlus is licensed under GNU GPL version 3; see `license.md`.
+Third-party dependencies retain their own licenses and copyright notices.
+The installed production dependencies use GPLv3-compatible licenses, including
+`cubing`'s `MPL-2.0 OR GPL-3.0-or-later` option.
+
 Use Node.js 24.11+ (24 LTS recommended) and Git. Run every command from the repository root:
 
 ```powershell
