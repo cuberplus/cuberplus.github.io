@@ -25,9 +25,9 @@ Do not change historical commit subjects or stored old version strings.
 Run `npm run setup:hooks` in existing clones; dependency installation also
 installs the tracked pre-push hook. Push only the checked-out, committed, clean
 working tree. The hook runs the release policy and `npm run validate` before
-upload: install-script policy, dependency audit, typecheck, lint, production build,
-and all web/timer/tooling tests. Audit first so an unavailable feed does not waste
-a complete build/test run. Validation records stage timings and exit statuses in
+upload: install-script policy, typecheck, lint, production build, and all
+web/timer/tooling tests. Dependency audits are advisory, not a local or merge
+gate. Validation records stage timings and exit statuses in
 ignored `test-results/validation/` reports. Targeted tests are useful during
 development but do not replace the complete pre-push gate. Never skip hooks,
 bypass required checks, or weaken tests to publish.
@@ -160,8 +160,12 @@ installing dependencies in CI, including optional platform-specific packages.
 Re-review scripts when their versions change; never use blanket approvals.
 Prefer compatible security patches; do not force major dependency upgrades
 or add audit/deprecation ignores merely to obtain a clean report.
-Keep the high/critical dependency-audit gate enabled in CI. It is an additional
-security check, not permission to hide remaining moderate findings.
+Run dependency audits in the separate, non-required `Dependency audit` workflow
+on PRs, main pushes, and daily. Keep Dependabot alerts enabled. Preserve visible
+findings at every severity and warnings for unavailable assessments; never
+report a feed failure as clean. Required build/test jobs install with
+`npm ci --no-audit` because auditing has its own workflow. Audit findings and
+feed outages must not block local validation, merge, or deployment.
 
 # Screenshots
 

@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -180,6 +181,28 @@ export interface AuditAttempt {
   stderr: string;
 }
 
+export function auditNotice(result: AuditAttempt): { complete: boolean; annotation?: string; summary: string } {
+  const severities = ['info', 'low', 'moderate', 'high', 'critical'] as const;
+  type Report = {
+    auditReportVersion?: number;
+    metadata?: { vulnerabilities?: Record<typeof severities[number] | 'total', number>; dependencies?: { total: number } };
+  };
+  let report: Report | null = null;
+  try { report = JSON.parse(result.stdout) as Report | null; } catch { /* An infrastructure failure may not produce JSON. */ }
+  const counts = report?.metadata?.vulnerabilities, total = report?.metadata?.dependencies?.total;
+  if (report?.auditReportVersion !== 2 || !counts || total === undefined || !Number.isSafeInteger(total) || total < 0
+    || ![...severities, 'total' as const].every(severity => Number.isSafeInteger(counts[severity]) && counts[severity] >= 0)
+    || severities.reduce((sum, severity) => sum + counts[severity], 0) !== counts.total
+    || (result.status !== 0 && counts.total === 0)) {
+    return { complete: false,
+      annotation: `::warning title=Dependency audit unavailable::The audit did not produce a complete assessment (exit status ${result.status}). Inspect the audit logs; this advisory check does not block merge.`,
+      summary: '## Dependency audit unavailable\n\nThe audit could not complete. **This is not a clean security assessment.** Inspect the attached logs. This advisory check does not block merge or deployment.\n' };
+  }
+  return { complete: true,
+    ...(counts.total ? { annotation: `::warning title=Dependency vulnerabilities::The audit reported ${counts.total} vulnerabilities (${counts.high} high, ${counts.critical} critical). Review Security > Dependabot and the audit logs; this advisory check does not block merge.` } : {}),
+    summary: `## Dependency audit\n\nAudited ${total} dependencies; reported **${counts.total} vulnerabilities**.\n\n| Severity | Count |\n| --- | ---: |\n${severities.map(severity => `| ${severity} | ${counts[severity]} |`).join('\n')}\n\nThis check is advisory and does not block merge or deployment. Review **Security > Dependabot** and the attached audit output to prepare a follow-up PR.\n` };
+}
+
 export function transientAuditFailure(result: AuditAttempt): boolean {
   if (result.status === 0) return false;
   let report: {
@@ -228,12 +251,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (registry.hostname === 'packagefeedproxy.microsoft.io') {
     console.log('Auditing every dependency through the approved Microsoft feed; native npm policy is unchanged.');
   }
+  let finalAttempt: AuditAttempt | undefined;
   process.exitCode = await retryAudit(() => new Promise<AuditAttempt>((resolve, reject) => {
     let stdout = '', stderr = '';
     const child = spawn(command, args(auditArgs), { stdio: ['inherit', 'pipe', 'pipe'] });
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; process.stdout.write(chunk); });
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; process.stderr.write(chunk); });
     child.once('error', reject);
-    child.once('close', code => resolve({ status: code ?? 1, stdout, stderr }));
+    child.once('close', code => {
+      finalAttempt = { status: code ?? 1, stdout, stderr };
+      resolve(finalAttempt);
+    });
   }));
+  if (process.env['GITHUB_ACTIONS'] === 'true' && finalAttempt) {
+    const notice = auditNotice(finalAttempt);
+    if (notice.annotation) console.info(notice.annotation);
+    const summary = process.env['GITHUB_STEP_SUMMARY'];
+    if (summary) appendFileSync(summary, notice.summary);
+    else console.info(notice.summary);
+    const output = process.env['GITHUB_OUTPUT'];
+    if (output) appendFileSync(output, 'reported=true\n');
+    if (!notice.complete && process.exitCode === 0) process.exitCode = 1;
+  }
 }

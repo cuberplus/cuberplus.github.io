@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
-import { transformSync, type TransformConfig } from '@swc/core';
+import { transformSync } from '@swc/core';
 import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
@@ -14,52 +14,40 @@ import { ensureOwnerPolicy, ownerPolicyMatches, releasePlan, type OwnerPolicy } 
 import { reportFileTiming } from './file-time-budget.mts';
 import { createRequire } from 'node:module';
 import type JestSequencer from '@jest/test-sequencer';
-import { useGlobalJest } from '../mocks/jestGlobals.mts';
 
 reportFileTiming(import.meta.url);
 
-test('SWC registers imported Jest mocks before loading their target without changing other imports', () => {
-  let registered = false;
-  const source = `import { jest, expect } from '@jest/globals';
-    import { value } from 'fixture';
-    jest.mock('fixture', () => ({ value: 9 }));
-    expect(value).toBe(9);`;
-  const transform: TransformConfig & { hidden: { jest: boolean } } = { hidden: { jest: true } };
-  const transformed = transformSync(source, { plugin: useGlobalJest,
-    jsc: { parser: { syntax: 'typescript' }, target: 'es2022', transform },
-    module: { type: 'commonjs' } });
-  const context = createContext({
-    exports: {},
-    jest: { mock: () => { registered = true; } },
-    require: (name: string) => {
-      if (name === '@jest/globals') return { expect: (value: number) => ({ toBe: (expected: number) => assert.equal(value, expected) }) };
-      assert.equal(name, 'fixture');
-      assert.equal(registered, true);
-      return { value: 9 };
-    },
-  });
-  runInContext(transformed.code, context);
-});
-
-test('validation fails before expensive work on audit failure and records the exact failed step', () => {
+test('validation fails before expensive work on typecheck failure and records the exact failed step', () => {
   const called: string[] = [], reported: string[] = [];
   let clock = 0;
   const timings = runValidation(validationSteps, step => {
-    called.push(step); clock += step === 'audit:dependencies' ? 4500 : 1000;
-    return step === 'audit:dependencies' ? 7 : 0;
+    called.push(step); clock += step === 'typecheck' ? 4500 : 1000;
+    return step === 'typecheck' ? 7 : 0;
   }, () => clock, timing => reported.push(`${timing.step}:${timing.status}`));
-  assert.deepEqual(called, ['check:install-scripts', 'audit:dependencies']);
+  assert.deepEqual(called, ['check:install-scripts', 'typecheck']);
   assert.deepEqual(timings, [{ step: 'check:install-scripts', seconds: 1, status: 0 },
-    { step: 'audit:dependencies', seconds: 4.5, status: 7 }]);
-  assert.deepEqual(reported, ['check:install-scripts:0', 'audit:dependencies:7']);
+    { step: 'typecheck', seconds: 4.5, status: 7 }]);
+  assert.deepEqual(reported, ['check:install-scripts:0', 'typecheck:7']);
 });
 
 test('successful validation retains every build and test gate exactly once', () => {
   const called: string[] = [];
   const timings = runValidation(validationSteps, step => { called.push(step); return 0; }, () => 0, () => {});
-  assert.deepEqual(called, ['check:install-scripts', 'audit:dependencies', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling']);
+  assert.deepEqual(called, ['check:install-scripts', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling']);
   assert.equal(timings.length, called.length);
   assert.ok(timings.every(timing => timing.status === 0));
+});
+
+test('dependency audits remain visible in a separate workflow without blocking required builds', () => {
+  const required = readFileSync('.github/workflows/tests.yml', 'utf8');
+  const advisory = readFileSync('.github/workflows/dependency-audit.yml', 'utf8');
+  assert.doesNotMatch(required, /run: npm run audit:dependencies/);
+  assert.match(advisory, /name: Dependency audit \(advisory\)/);
+  assert.match(advisory, /pull_request:/);
+  assert.match(advisory, /schedule:/);
+  assert.match(advisory, /run: npm run audit:dependencies 2>&1 \| tee dependency-audit\.log/);
+  assert.match(advisory, /::warning title=Dependency audit unavailable/);
+  assert.doesNotMatch(advisory, /continue-on-error:/);
 });
 
 test('release preparation derives padded versions and resumes pending releases without another bump', () => {

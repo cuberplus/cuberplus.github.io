@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const validationSteps = ['check:install-scripts', 'audit:dependencies', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling'] as const;
+export const validationSteps = ['check:install-scripts', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling'] as const;
 export interface GateTiming { step: string; seconds: number; status: number }
 
 export function runValidation(

@@ -1,0 +1,51 @@
+name: Dependency audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Dependency audit (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm run check:install-scripts
+      - run: npm ci --no-audit
+      - name: Audit all dependencies and report findings
+        id: audit
+        shell: bash
+        run: npm run audit:dependencies 2>&1 | tee dependency-audit.log
+      - name: Report an audit that could not start
+        if: failure() && steps.audit.outputs.reported != 'true'
+        shell: bash
+        run: |
+          echo "::warning title=Dependency audit unavailable::Dependency audit setup failed. Inspect this non-required check; this is not a clean security assessment."
+          echo "## Dependency audit unavailable" >> "$GITHUB_STEP_SUMMARY"
+          echo "Setup failed before the audit could run. Inspect this check's logs. This check is advisory and does not block merge or deployment." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload complete audit output
+        if: always() && steps.audit.outcome != 'skipped'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dependency-audit-${{ github.run_id }}
+          path: dependency-audit.log
+          if-no-files-found: error
+          retention-days: 14

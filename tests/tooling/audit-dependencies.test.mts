@@ -1,13 +1,48 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, retryAudit, transientAuditFailure, type AuditInventory } from '../../scripts/audit-dependencies.mts';
+import { auditNotice, batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, retryAudit, transientAuditFailure, type AuditInventory } from '../../scripts/audit-dependencies.mts';
 
 const registry = new URL('https://packagefeedproxy.microsoft.io/npm/');
 const advisory = {
   id: 321, name: 'fixture-package', title: 'Fixture vulnerability', url: 'https://example.com/advisory',
   severity: 'high' as const, vulnerable_versions: '<2.0.0', cvss: { score: 8, vectorString: 'fixture' },
 };
+
+test('GitHub notices show low and high findings even when the audit is advisory', () => {
+  for (const severity of ['low', 'high'] as const) {
+    const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 1, [severity]: 1 };
+    const result = { status: severity === 'high' ? 1 : 0, stderr: '',
+      stdout: JSON.stringify({ auditReportVersion: 2, metadata: { vulnerabilities: counts, dependencies: { total: 906 } } }) };
+    const notice = auditNotice(result);
+    assert.equal(notice.complete, true);
+    assert.match(notice.annotation ?? '', /^::warning title=Dependency vulnerabilities::/);
+    assert.match(notice.summary, /reported \*\*1 vulnerabilities\*\*/);
+    assert.match(notice.summary, /does not block merge or deployment/);
+    assert.equal(result.status, severity === 'high' ? 1 : 0);
+  }
+});
+
+test('GitHub notices distinguish a verified clean audit from missing or invalid assessments', () => {
+  const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+  const stdout = JSON.stringify({ auditReportVersion: 2, metadata: { vulnerabilities: counts, dependencies: { total: 906 } } });
+  const clean = auditNotice({ status: 0, stdout, stderr: '' });
+  assert.equal(clean.complete, true);
+  assert.equal(clean.annotation, undefined);
+  assert.match(clean.summary, /reported \*\*0 vulnerabilities\*\*/);
+  for (const result of [
+    { status: 1, stdout: '', stderr: 'HTTP 429' },
+    { status: 0, stdout: '{}', stderr: '' },
+    { status: 0, stdout: 'null', stderr: '' },
+    { status: 1, stdout, stderr: 'Audit failed' },
+    { status: 0, stdout: stdout.replace('"total":0', '"total":1'), stderr: '' },
+  ]) {
+    const notice = auditNotice(result);
+    assert.equal(notice.complete, false);
+    assert.match(notice.annotation ?? '', /^::warning title=Dependency audit unavailable::/);
+    assert.match(notice.summary, /not a clean security assessment/);
+  }
+});
 
 test('only transient audit infrastructure failures retry; vulnerability and configuration failures stop', () => {
   for (const stderr of ['npm error E429', 'Request was blocked due to exceeding usage of resource \'Count\'', 'npm error ECONNRESET', 'network timeout']) {

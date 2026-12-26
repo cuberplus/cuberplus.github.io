@@ -51,23 +51,33 @@ npm run preview
 `npm run setup:hooks` installs the tracked pre-push hook for an existing clone;
 `npm ci` also installs it automatically. Every non-deletion push requires a clean
 working tree and runs `npm run check:release` and `npm run validate`: release
-naming/version policy, install-script policy, the high/critical dependency audit,
-the strict build (typecheck and lint), and every Jest and tooling suite.
-The audit runs before expensive builds and tests. Every stage records its duration
+naming/version policy, install-script policy, the strict build (typecheck and
+lint), and every Jest and tooling suite. Dependency auditing is not a local gate.
+Every validation stage records its duration
 and exit status in ignored `test-results/validation/latest.json` and a rolling
 50-run `history.json`. A failure stops the push before upload. Check out the commit
-being pushed first; commits remain quick. The audit requires network access.
+being pushed first; commits remain quick.
+Existing non-CuberPlus hooks are not replaced automatically.
+
+The separate **Dependency audit (advisory)** GitHub check runs on PRs, main pushes,
+and daily. It is not a required check and cannot block merge or deployment.
+Findings at every severity and unavailable assessments generate visible warning
+annotations, an Actions summary, and complete audit logs. Dependabot alerts stay
+enabled under **Security > Dependabot**, independently of this workflow.
+Required build/test jobs use `npm ci --no-audit` to avoid duplicate feed checks.
+The explicit `npm run audit:dependencies` command still requires network access
+and returns its actual failure status; a failed advisory check is never disguised
+as a clean audit.
 When Microsoft's package proxy is configured, the audit command uses the
 Microsoft npm-public feed already referenced by the lockfile. This changes only
 audit routing, not dependency installation or other registries. Native npm still
-audits every dependency and enforces the high/critical gate; registry errors
+audits every dependency and reports high/critical findings as a failed advisory check; registry errors
 remain failures, never clean audit reports. Transient rate limits and network
 outages get at most three complete attempts, with 30/60-second minimum backoffs
 and visible diagnostics. Vulnerability findings and configuration errors are not
 retried. This is bounded recovery, not a fix for an unavailable upstream; it does
 not add per-package multi-registry fallback. The official npm registry remains
 the default outside the recognized Microsoft proxy configuration.
-Existing non-CuberPlus hooks are not replaced automatically.
 
 Changes to `main` must go through a PR with successful `build`, `test:web`,
 `test:timer`, `test:tooling`, `Release policy`, and `Required owner review` checks.
@@ -125,8 +135,7 @@ node tests\browser\check-timer-data.mts
 node tests\browser\check-solve-workflows.mts
 ```
 
-Jest uses SWC CommonJS transforms without experimental VM modules. Its imported
-Jest adapter preserves mock hoisting while leaving the source tests unchanged. The strict
+Jest uses isolated CommonJS transforms without experimental VM modules. The strict
 build typechecks application code and tests once; Jest transpiles individual
 files without repeating whole-project TypeScript compilation for each project.
 Tests include independent cube-model comparisons, parser fixtures, component
