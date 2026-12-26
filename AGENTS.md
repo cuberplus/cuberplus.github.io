@@ -25,13 +25,18 @@ Do not change historical commit subjects or stored old version strings.
 Run `npm run setup:hooks` in existing clones; dependency installation also
 installs the tracked pre-push hook. Push only the checked-out, committed, clean
 working tree. The hook runs the release policy and `npm run validate` before
-upload: install-script policy, typecheck, lint, production build, all web/timer/
-tooling tests, and the dependency audit. Targeted tests are useful during
+upload: install-script policy, dependency audit, typecheck, lint, production build,
+and all web/timer/tooling tests. Audit first so an unavailable feed does not waste
+a complete build/test run. Validation records stage timings and exit statuses in
+ignored `test-results/validation/` reports. Targeted tests are useful during
 development but do not replace the complete pre-push gate. Never skip hooks,
 bypass required checks, or weaken tests to publish.
 
 For release-only requests, inspect the existing version, commits and PR first;
 resume a pending release rather than bumping again or rebuilding its features.
+Use `npm run release:prepare -- "<short summary>"` to derive version/branch/title,
+verify production secret names, and repair only the exact trusted owner-workflow
+event policy when needed. It preserves an already bumped pending release.
 A user request to bump, commit, push and deploy authorizes that whole sequence;
 do not ask for approval again at each stage.
 Commit once, let the pre-push hook run the complete gate, then open the PR and

@@ -22,7 +22,11 @@ const common = {
   ...shared,
   transformIgnorePatterns: ['node_modules[/\\\\](?!(cubing|three|@cubing|random-uint-below|smartcube-web-bluetooth)[/\\\\])'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'CommonJS', moduleResolution: 'Node', isolatedModules: true } }],
+    '^.+\\.tsx?$': ['<rootDir>/tests/mocks/jestGlobals.mts', {
+      jsc: { parser: { syntax: 'typescript', tsx: true }, target: 'es2022',
+        transform: { react: { runtime: 'automatic' } } },
+      module: { type: 'commonjs' },
+    }],
     '^.+\\.m?js$': ['@swc/jest', { jsc: { target: 'es2022' }, module: { type: 'commonjs' } }],
   },
 };

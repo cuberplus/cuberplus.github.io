@@ -1,13 +1,54 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, type AuditInventory } from '../../scripts/audit-dependencies.mts';
+import { batchAudit, createAuditRegistry, nativeAuditArguments, paceRegistryRequests, retryAudit, transientAuditFailure, type AuditInventory } from '../../scripts/audit-dependencies.mts';
 
 const registry = new URL('https://packagefeedproxy.microsoft.io/npm/');
 const advisory = {
   id: 321, name: 'fixture-package', title: 'Fixture vulnerability', url: 'https://example.com/advisory',
   severity: 'high' as const, vulnerable_versions: '<2.0.0', cvss: { score: 8, vectorString: 'fixture' },
 };
+
+test('only transient audit infrastructure failures retry; vulnerability and configuration failures stop', () => {
+  for (const stderr of ['npm error E429', 'Request was blocked due to exceeding usage of resource \'Count\'', 'npm error ECONNRESET', 'network timeout']) {
+    assert.equal(transientAuditFailure({ status: 1, stdout: '', stderr }), true);
+  }
+  for (const result of [
+    { status: 0, stdout: '{}', stderr: '' },
+    { status: 1, stdout: JSON.stringify({ vulnerabilities: { fixture: advisory } }), stderr: 'HTTP 429' },
+    { status: 1, stdout: JSON.stringify({ error: { code: 'ENOAUDIT', summary: 'Not supported' } }), stderr: '' },
+    { status: 1, stdout: '', stderr: 'TLS certificate verification failed' },
+  ]) assert.equal(transientAuditFailure(result), false);
+});
+
+test('audit retries preserve the complete attempt and respect Retry-After without caching findings', async () => {
+  let calls = 0;
+  const waits: number[] = [], reports: string[] = [];
+  const status = await retryAudit(async () => ++calls < 3
+    ? { status: 1, stdout: '', stderr: calls === 1 ? 'npm error E429 Retry-After: 45' : 'npm error E503' }
+    : { status: 0, stdout: JSON.stringify({ metadata: { vulnerabilities: { high: 0, critical: 0 } } }), stderr: '' },
+  async milliseconds => { waits.push(milliseconds); }, message => reports.push(message));
+  assert.equal(status, 0);
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [45000, 60000]);
+  assert.equal(reports.length, 2);
+  assert.ok(reports.every(message => message.includes('Diagnostics remain visible')));
+});
+
+test('persistent audit outages fail after bounded retries and real findings never retry', async () => {
+  let calls = 0;
+  assert.equal(await retryAudit(async () => {
+    calls++;
+    return { status: 7, stdout: '', stderr: 'npm error ETIMEDOUT' };
+  }, async () => {}, () => {}), 7);
+  assert.equal(calls, 3);
+  calls = 0;
+  assert.equal(await retryAudit(async () => {
+    calls++;
+    return { status: 1, stdout: JSON.stringify({ vulnerabilities: { fixture: advisory } }), stderr: '' };
+  }, async () => { throw new Error('Findings cannot retry.'); }, () => {}), 1);
+  assert.equal(calls, 1);
+});
 
 test('native audits route the corporate proxy to its working feed without changing other registries or policy', () => {
   assert.deepEqual(nativeAuditArguments(registry), ['audit', '--audit-level=high',

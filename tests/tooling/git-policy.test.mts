@@ -4,16 +4,95 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
-import { transformSync } from '@swc/core';
+import { transformSync, type TransformConfig } from '@swc/core';
 import { pushedCommits, runChecks } from '../../scripts/pre-push.mts';
 import { ownerApproved } from '../../scripts/review-policy.mts';
 import { checkRelease, incrementVersion } from '../../scripts/check-release.mts';
 import { canDeploy } from '../../scripts/check-deployment.mts';
+import { runValidation, validationSteps } from '../../scripts/validate.mts';
+import { ensureOwnerPolicy, ownerPolicyMatches, releasePlan, type OwnerPolicy } from '../../scripts/prepare-release.mts';
 import { reportFileTiming } from './file-time-budget.mts';
 import { createRequire } from 'node:module';
 import type JestSequencer from '@jest/test-sequencer';
+import { useGlobalJest } from '../mocks/jestGlobals.mts';
 
 reportFileTiming(import.meta.url);
+
+test('SWC registers imported Jest mocks before loading their target without changing other imports', () => {
+  let registered = false;
+  const source = `import { jest, expect } from '@jest/globals';
+    import { value } from 'fixture';
+    jest.mock('fixture', () => ({ value: 9 }));
+    expect(value).toBe(9);`;
+  const transform: TransformConfig & { hidden: { jest: boolean } } = { hidden: { jest: true } };
+  const transformed = transformSync(source, { plugin: useGlobalJest,
+    jsc: { parser: { syntax: 'typescript' }, target: 'es2022', transform },
+    module: { type: 'commonjs' } });
+  const context = createContext({
+    exports: {},
+    jest: { mock: () => { registered = true; } },
+    require: (name: string) => {
+      if (name === '@jest/globals') return { expect: (value: number) => ({ toBe: (expected: number) => assert.equal(value, expected) }) };
+      assert.equal(name, 'fixture');
+      assert.equal(registered, true);
+      return { value: 9 };
+    },
+  });
+  runInContext(transformed.code, context);
+});
+
+test('validation fails before expensive work on audit failure and records the exact failed step', () => {
+  const called: string[] = [], reported: string[] = [];
+  let clock = 0;
+  const timings = runValidation(validationSteps, step => {
+    called.push(step); clock += step === 'audit:dependencies' ? 4500 : 1000;
+    return step === 'audit:dependencies' ? 7 : 0;
+  }, () => clock, timing => reported.push(`${timing.step}:${timing.status}`));
+  assert.deepEqual(called, ['check:install-scripts', 'audit:dependencies']);
+  assert.deepEqual(timings, [{ step: 'check:install-scripts', seconds: 1, status: 0 },
+    { step: 'audit:dependencies', seconds: 4.5, status: 7 }]);
+  assert.deepEqual(reported, ['check:install-scripts:0', 'audit:dependencies:7']);
+});
+
+test('successful validation retains every build and test gate exactly once', () => {
+  const called: string[] = [];
+  const timings = runValidation(validationSteps, step => { called.push(step); return 0; }, () => 0, () => {});
+  assert.deepEqual(called, ['check:install-scripts', 'audit:dependencies', 'typecheck', 'lint', 'build:bundle', 'test:unit', 'test:tooling']);
+  assert.equal(timings.length, called.length);
+  assert.ok(timings.every(timing => timing.status === 0));
+});
+
+test('release preparation derives padded versions and resumes pending releases without another bump', () => {
+  const source = (version: string) => `export const APP_VERSION = '${version}';`;
+  assert.deepEqual(releasePlan(source('1.01.58'), source('1.01.58'), 'main', 'Fix gates'), {
+    version: '1.01.59', bump: true, title: 'Release 1.01.59: Fix gates', branch: 'release/1.01.59/fix-gates',
+  });
+  assert.deepEqual(releasePlan(source('1.01.58'), source('1.01.59'), 'release/1.01.59/cloud-backup-and-license', 'Fix gates'), {
+    version: '1.01.59', bump: false, title: 'Release 1.01.59: Fix gates', branch: 'release/1.01.59/cloud-backup-and-license',
+  });
+  assert.equal(releasePlan(source('1.01.99'), source('1.01.99'), 'manual-patch', 'Fix gates').version, '1.02.00');
+  assert.throws(() => releasePlan(source('1.01.58'), source('1.01.58'), 'main', ' '), /nonempty/);
+});
+
+test('owner-policy repair is idempotent and only permits trusted workflow events on the exact workflow', () => {
+  const calls: { path: string; method: string }[] = [];
+  let stored: OwnerPolicy = { name: 'Allow trusted owner review workflow events', target: 'actions', enforcement: 'disabled',
+    conditions: { workflow_path: { include: ['.github/workflows/review-policy.yml'], exclude: [] } },
+    rules: [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }] };
+  const api = (path: string, method = 'GET', body?: OwnerPolicy) => {
+    calls.push({ path, method });
+    if (path.includes('?')) return JSON.stringify({ policies: [{ id: 42, name: stored.name }] });
+    if (body) stored = body;
+    return JSON.stringify(stored);
+  };
+  assert.equal(ensureOwnerPolicy('fixture/repo', api), true);
+  assert.equal(ownerPolicyMatches(stored), true);
+  assert.deepEqual(stored.conditions?.workflow_path?.include, ['.github/workflows/review-policy.yml']);
+  assert.deepEqual(stored.rules?.[0]?.parameters?.allowed_events, ['pull_request_target', 'workflow_run', 'workflow_dispatch']);
+  assert.equal(ensureOwnerPolicy('fixture/repo', api), false);
+  assert.equal(calls.filter(call => call.method !== 'GET').length, 1);
+  assert.equal(ownerPolicyMatches({ ...stored, conditions: { workflow_path: { include: ['*'], exclude: [] } } }), false);
+});
 
 test('the Jest five-second target never blocks validation', () => {
   interface Reporter {
